@@ -1,5 +1,5 @@
 // Контурные значки в едином стиле (сетка 24, толщина линии 1.8)
-const PATHS = {
+export const ICON_PATHS = {
   home: 'M4 10.5 12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5H14V15h-4v5.5H5.5A1.5 1.5 0 0 1 4 19z',
   events: 'M7 5h10a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM9.5 3.5h5v3h-5zM9 12h6M9 16h6',
   filter: 'M5 5h14v3l-5 5v6l-4 1.5V13L5 8z',
@@ -39,7 +39,7 @@ export default function Icon({ name }) {
       strokeLinejoin="round"
       aria-hidden="true"
     >
-      <path d={PATHS[name]} />
+      <path d={ICON_PATHS[name]} />
     </svg>
   );
 }

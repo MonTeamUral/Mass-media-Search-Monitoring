@@ -1,23 +1,26 @@
 import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useApp } from '../AppContext.jsx';
-import { ARCHIVE, EVENTS, PERIODS, TOPIC_GROUPS, TRENDS } from '../data.js';
+import { ARCHIVE, EVENTS, PERIODS, TOPIC_GROUPS, TRENDS, UPDATED, nowWithZone } from '../data.js';
 import { matchesTopics } from '../filters.js';
+import { downloadReport } from '../report/download.js';
 import EventList from '../components/EventList.jsx';
 import Icon from '../components/Icon.jsx';
 import InstallCard from '../components/InstallCard.jsx';
 
 const KEY_EVENTS = 5;
 const PRIORITY_ORDER = { high: 0, medium: 1, low: 2 };
+const byPriority = (a, b) => PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority];
 const CATEGORIES = TOPIC_GROUPS.filter((group) => group.category);
 const formatNumber = (value) => value.toLocaleString('ru-RU');
-const DOWNLOAD_NOTE = 'В макете файл не скачивается. В рабочей версии сводка сохранится в виде документа.';
 
 export default function Home() {
   const { notify, dismissed } = useApp();
   const [periodId, setPeriodId] = useState(PERIODS[0].id);
   // выбранная категория; null значит «Все»
   const [category, setCategory] = useState(null);
+  // какая сводка сейчас готовится к скачиванию: id периода или дата из архива
+  const [preparing, setPreparing] = useState(null);
   const trendsRef = useRef(null);
   const period = PERIODS.find((item) => item.id === periodId);
 
@@ -31,7 +34,7 @@ export default function Home() {
   const keyEvents = EVENTS
     .filter((event) => !period.dates || period.dates.includes(event.date))
     .filter((event) => !dismissed.includes(event.id) && matchesTopics(event, topics))
-    .sort((a, b) => PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority])
+    .sort(byPriority)
     .slice(0, KEY_EVENTS);
 
   const stats = [
@@ -40,6 +43,42 @@ export default function Home() {
     { icon: 'trend', color: 'green', label: 'Тенденции', value: trends.length, hint: 'выявлено за неделю' },
     { to: '/events?type=tender', icon: 'tender', color: 'purple', label: 'Тендеры', value: count(period.tenders), hint: category ? 'в этой категории' : 'по всем темам' },
   ];
+
+  async function download(key, report) {
+    setPreparing(key);
+    try {
+      await downloadReport({ ...report, updated: `${UPDATED.date}, ${UPDATED.time}` });
+      notify(`Сводка сохранена в загрузки: файл «${report.fileName}».`);
+    } catch {
+      notify('Не удалось подготовить файл сводки. Попробуйте ещё раз.');
+    }
+    setPreparing(null);
+  }
+
+  // в файле то же, что на экране: выбранный период и категория
+  const downloadPeriod = () => download(period.id, {
+    title: `Сводка ${period.title}`,
+    days: period.days,
+    category: category ? `Категория: ${category.category}` : 'Все категории',
+    fileName: `Сводка за ${period.days}${category ? `, ${category.category}` : ''}.pdf`,
+    stats,
+    events: keyEvents,
+    emptyText: 'В этой категории за выбранный период событий нет.',
+    trends,
+  });
+
+  const downloadArchive = (item) => download(item.date, {
+    title: 'Сводка за день',
+    days: item.date,
+    category: 'Все категории',
+    fileName: `Сводка за ${item.date}.pdf`,
+    stats: [
+      { icon: 'doc', color: '', label: 'Событий в сводке', value: item.events, hint: 'отобрано системой' },
+      { icon: 'user', color: 'red', label: 'Важных событий', value: item.important, hint: 'требовали внимания' },
+    ],
+    events: EVENTS.filter((event) => event.date === item.date && !dismissed.includes(event.id)).sort(byPriority),
+    emptyText: 'В демонстрационных данных событий за этот день нет.',
+  });
 
   return (
     <>
@@ -50,14 +89,14 @@ export default function Home() {
         </div>
         <div className="page-head-side">
           <div className="updated">
-            <strong>26 сентября 2026</strong>
-            Обновлено 10:42
+            <strong>{UPDATED.date}</strong>
+            Обновлено {UPDATED.time} ({UPDATED.zone})
           </div>
           <button
             className="icon-btn"
             aria-label="Обновить данные"
             title="Обновить данные"
-            onClick={() => notify('Данные обновлены в 10:42. Новых событий нет.')}
+            onClick={() => notify(`Данные обновлены в ${nowWithZone()}. Новых событий нет.`)}
           >
             <Icon name="refresh" />
           </button>
@@ -72,8 +111,8 @@ export default function Home() {
             </button>
           ))}
         </div>
-        <button className="btn btn-primary" onClick={() => notify(DOWNLOAD_NOTE)}>
-          <Icon name="download" /> Скачать сводку {period.title}
+        <button className="btn btn-primary" disabled={preparing !== null} onClick={downloadPeriod}>
+          <Icon name="download" /> {preparing === period.id ? 'Готовим файл…' : `Скачать сводку ${period.title}`}
         </button>
       </div>
 
@@ -145,7 +184,9 @@ export default function Home() {
               <div className="event-title">{item.date}</div>
               <div className="small muted">Событий: {item.events}, из них важных: {item.important}</div>
             </div>
-            <button className="btn" onClick={() => notify(DOWNLOAD_NOTE)}>Скачать</button>
+            <button className="btn" disabled={preparing !== null} onClick={() => downloadArchive(item)}>
+              {preparing === item.date ? 'Готовим файл…' : 'Скачать'}
+            </button>
           </div>
         ))}
       </div>

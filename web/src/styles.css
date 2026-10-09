@@ -244,6 +244,8 @@ button.stat { text-align: left; cursor: pointer; }
 .btn:hover { border-color: var(--accent); color: var(--accent-dark); }
 .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .btn-primary:hover { background: var(--accent-dark); border-color: var(--accent-dark); color: #fff; }
+/* кнопка недоступна, пока готовится файл */
+.btn:disabled { opacity: 0.6; cursor: default; pointer-events: none; }
 .btn-row { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 20px; }
 
 .icon-btn {

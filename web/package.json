@@ -9,6 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@react-pdf/renderer": "^4.9.0",
     "lato-font": "^3.0.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",

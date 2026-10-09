@@ -13,11 +13,31 @@ export const PRIORITY_LABELS = {
   low: 'Низкий приоритет',
 };
 
-// Периоды сводки. dates: за какие дни показывать события (null = за все)
+// Даты считаются от текущего дня, чтобы макет всегда показывал сегодняшнюю дату
+const MONTHS = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+const fmt = (d) => `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+const daysAgo = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return d; };
+const TODAY = fmt(daysAgo(0));
+const YESTERDAY = fmt(daysAgo(1));
+const DAY_2 = fmt(daysAgo(2));
+const DAY_3 = fmt(daysAgo(3));
+const weekFrom = daysAgo(6);
+const WEEK = weekFrom.getMonth() === new Date().getMonth()
+  ? `${weekFrom.getDate()}-${TODAY}`
+  : `${weekFrom.getDate()} ${MONTHS[weekFrom.getMonth()]} - ${TODAY}`;
+
+// Когда данные обновлялись в последний раз
+const clock = () => new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+const zone = () => new Intl.DateTimeFormat('ru-RU', { timeZoneName: 'short' }).formatToParts(new Date()).find((p) => p.type === 'timeZoneName').value.replace('GMT', 'UTC');
+export const UPDATED = { date: TODAY, time: clock(), zone: zone() };
+// Текущее время с часовым поясом, для уведомления при ручном обновлении
+export const nowWithZone = () => `${clock()} (${zone()})`;
+
+// Периоды сводки. dates: за какие дни показывать события (null = за все); days: те же дни словами, для файла сводки
 export const PERIODS = [
-  { id: 'today', label: 'Сегодня', title: 'за сегодня', dates: ['26 сентября 2026'], total: 1248, important: 37, tenders: 12 },
-  { id: 'yesterday', label: 'Вчера', title: 'за вчера', dates: ['25 сентября 2026'], total: 1173, important: 29, tenders: 9 },
-  { id: 'week', label: 'Неделя', title: 'за неделю', dates: null, total: 8416, important: 214, tenders: 58 },
+  { id: 'today', label: 'Сегодня', title: 'за сегодня', days: TODAY, dates: [TODAY], total: 1248, important: 37, tenders: 12 },
+  { id: 'yesterday', label: 'Вчера', title: 'за вчера', days: YESTERDAY, dates: [YESTERDAY], total: 1173, important: 29, tenders: 9 },
+  { id: 'week', label: 'Неделя', title: 'за неделю', days: WEEK, dates: null, total: 8416, important: 214, tenders: 58 },
 ];
 
 export const EVENTS = [
@@ -25,7 +45,7 @@ export const EVENTS = [
     id: 1,
     title: 'Минпромторг анонсировал новые меры поддержки машиностроительной отрасли',
     type: 'news', source: 'ТАСС', link: 'tass.ru/ekonomika/…', url: 'https://tass.ru/ekonomika',
-    date: '26 сентября 2026', time: '10:12', priority: 'high',
+    date: TODAY, time: '10:12', priority: 'high',
     topics: ['Экономика', 'Промышленность', 'Господдержка', 'Машиностроение'],
     summary: 'Минпромторг России представил новый пакет мер поддержки машиностроительной отрасли: субсидирование процентных ставок по кредитам и расширение программы льготного лизинга. По данным ведомства, это позволит предприятиям увеличить объёмы производства и сохранить рабочие места.',
     why: [
@@ -38,7 +58,7 @@ export const EVENTS = [
     id: 2,
     title: 'Спрос на IT-специалистов в России вырос на 18% в 2026 году',
     type: 'news', source: 'РБК', link: 'rbc.ru/economics/…', url: 'https://www.rbc.ru/economics',
-    date: '26 сентября 2026', time: '09:47', priority: 'medium',
+    date: TODAY, time: '09:47', priority: 'medium',
     topics: ['Рынок труда', 'IT', 'Образование'],
     summary: 'По данным сервисов по поиску работы, число вакансий для IT-специалистов за девять месяцев 2026 года выросло на 18% к прошлому году. Быстрее всего растёт спрос на разработчиков и специалистов по защите информации.',
     why: [
@@ -50,7 +70,7 @@ export const EVENTS = [
     id: 3,
     title: 'В России завершается подготовка к запуску нового нацпроекта «Технологии»',
     type: 'news', source: 'Известия', link: 'iz.ru/ekonomika/…', url: 'https://iz.ru',
-    date: '26 сентября 2026', time: '09:32', priority: 'medium',
+    date: TODAY, time: '09:32', priority: 'medium',
     topics: ['Государство', 'Нацпроекты', 'Инновации'],
     summary: 'Правительство завершает согласование паспорта нового национального проекта. Документ предусматривает поддержку разработчиков отечественного оборудования и программного обеспечения.',
     why: [
@@ -62,7 +82,7 @@ export const EVENTS = [
     id: 4,
     title: 'Крупный инвестор планирует строительство логистического хаба в Свердловской области',
     type: 'news', source: 'Коммерсантъ', link: 'kommersant.ru/doc/…', url: 'https://www.kommersant.ru',
-    date: '26 сентября 2026', time: '08:56', priority: 'low',
+    date: TODAY, time: '08:56', priority: 'low',
     topics: ['Инвестиции', 'Регион', 'Логистика'],
     summary: 'Компания объявила о намерении построить логистический комплекс под Екатеринбургом. Объём вложений оценивается в 14 млрд рублей, запуск первой очереди намечен на 2028 год.',
     why: [
@@ -75,7 +95,7 @@ export const EVENTS = [
     id: 5,
     title: 'Рост цен на нефть может повлиять на инфляционные ожидания в России',
     type: 'news', source: 'Ведомости', link: 'vedomosti.ru/economics/…', url: 'https://www.vedomosti.ru/economics',
-    date: '26 сентября 2026', time: '08:21', priority: 'low',
+    date: TODAY, time: '08:21', priority: 'low',
     topics: ['Экономика', 'Энергоресурсы', 'Инфляция'],
     summary: 'Аналитики отмечают, что рост мировых цен на нефть может отразиться на стоимости топлива и на инфляционных ожиданиях населения в четвёртом квартале.',
     why: ['Тема входит в список отслеживаемых: «Инфляция».'],
@@ -84,7 +104,7 @@ export const EVENTS = [
     id: 6,
     title: 'Объявлен тендер на строительство подъездной дороги к индустриальному парку',
     type: 'tender', source: 'ЕИС «Закупки»', link: 'zakupki.gov.ru/…', url: 'https://zakupki.gov.ru',
-    date: '26 сентября 2026', time: '08:05', priority: 'high',
+    date: TODAY, time: '08:05', priority: 'high',
     topics: ['Регион', 'Инфраструктура', 'Промышленность'],
     summary: 'Размещена закупка на строительство дороги протяжённостью 4,2 км к индустриальному парку. Начальная цена контракта: 612 млн рублей, заявки принимаются до 28 октября 2026 года.',
     why: [
@@ -96,7 +116,7 @@ export const EVENTS = [
     id: 7,
     title: 'Число запросов «субсидии для производителей» выросло в три раза за неделю',
     type: 'query', source: 'Статистика поисковых запросов', link: 'wordstat.yandex.ru/…', url: 'https://wordstat.yandex.ru',
-    date: '26 сентября 2026', time: '07:40', priority: 'medium',
+    date: TODAY, time: '07:40', priority: 'medium',
     topics: ['Господдержка', 'Промышленность'],
     summary: 'За последние семь дней пользователи стали в три раза чаще искать информацию о субсидиях для производственных предприятий. Рост начался после сообщений о новых мерах поддержки.',
     why: [
@@ -108,7 +128,7 @@ export const EVENTS = [
     id: 8,
     title: 'Опубликован отраслевой отчёт о состоянии рынка труда в промышленности',
     type: 'report', source: 'Росстат', link: 'rosstat.gov.ru/…', url: 'https://rosstat.gov.ru',
-    date: '25 сентября 2026', time: '17:30', priority: 'medium',
+    date: YESTERDAY, time: '17:30', priority: 'medium',
     topics: ['Рынок труда', 'Промышленность'],
     summary: 'В отчёте приведены данные о численности занятых и уровне зарплат в обрабатывающих производствах за третий квартал 2026 года. Отмечен рост числа незакрытых вакансий рабочих специальностей.',
     why: ['Содержит свежие данные по отслеживаемой отрасли.'],
@@ -117,7 +137,7 @@ export const EVENTS = [
     id: 9,
     title: 'Банк России сохранил ключевую ставку без изменений',
     type: 'news', source: 'Интерфакс', link: 'interfax.ru/business/…', url: 'https://www.interfax.ru/business',
-    date: '25 сентября 2026', time: '13:35', priority: 'low',
+    date: YESTERDAY, time: '13:35', priority: 'low',
     topics: ['Экономика', 'Финансы и банки'],
     summary: 'Совет директоров Банка России принял решение сохранить ключевую ставку на прежнем уровне. Следующее заседание по ставке запланировано на декабрь.',
     why: ['Тема входит в список отслеживаемых: «Финансы и банки».'],
@@ -126,7 +146,7 @@ export const EVENTS = [
     id: 10,
     title: 'Объявлен тендер на поставку оборудования для центра обработки данных',
     type: 'tender', source: 'ЕИС «Закупки»', link: 'zakupki.gov.ru/…', url: 'https://zakupki.gov.ru',
-    date: '25 сентября 2026', time: '11:10', priority: 'low',
+    date: YESTERDAY, time: '11:10', priority: 'low',
     topics: ['IT', 'Инфраструктура'],
     summary: 'Размещена закупка серверного оборудования. Начальная цена контракта: 86 млн рублей, заявки принимаются до 20 октября 2026 года.',
     why: ['Закупка по отслеживаемой теме «IT».'],
@@ -169,9 +189,9 @@ export const SOURCES = [
 
 // Архив ежедневных сводок
 export const ARCHIVE = [
-  { date: '25 сентября 2026', events: 34, important: 29 },
-  { date: '24 сентября 2026', events: 29, important: 22 },
-  { date: '23 сентября 2026', events: 41, important: 31 },
+  { date: YESTERDAY, events: 34, important: 29 },
+  { date: DAY_2, events: 29, important: 22 },
+  { date: DAY_3, events: 41, important: 31 },
 ];
 
 // Ассистент в макете отвечает только на эти вопросы
