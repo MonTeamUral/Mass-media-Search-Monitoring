@@ -1,0 +1,20 @@
+{
+  "name": "Мониторинг СМИ и запросов | Минэкономики",
+  "short_name": "Мониторинг СМИ",
+  "description": "Сводка значимых событий, тенденций и тендеров для сотрудников Министерства экономики",
+  "lang": "ru",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f2f6fa",
+  "theme_color": "#f2f6fa",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "События", "url": "./#/events" },
+    { "name": "ИИ-ассистент", "url": "./#/assistant" }
+  ]
+}
