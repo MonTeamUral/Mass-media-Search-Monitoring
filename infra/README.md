@@ -10,6 +10,7 @@ docker-compose.prod.yml      сервер: Caddy на порту 80 и ежед�
 db/migrations/               SQL-миграции, применяются автоматически при старте
 infra/rabbitmq/init.sh       очереди и пользователи RabbitMQ, запускается автоматически
 infra/garage/                конфиг Garage и разовая инициализация
+infra/check.sh               проверка всей инфраструктуры
 infra/caddy/Caddyfile        маршруты: /api и /mcp → backend, остальное → web
 infra/certs/                 корневой сертификат Минцифры для GigaChat
 ```
@@ -27,7 +28,11 @@ infra/certs/                 корневой сертификат Минциф�
    ```bash
    ./infra/garage/init.sh
    ```
-4. Проверить: `docker compose ps -a`. Сервисы `migrations` и `rabbitmq-init` должны завершиться с кодом 0, остальные — работать со статусом `healthy`.
+4. Проверить:
+   ```bash
+   ./infra/check.sh local
+   ```
+   Скрипт проверяет контейнеры, схему базы, очереди и права RabbitMQ, запись в Garage и соединение с GigaChat и по каждой проверке пишет OK или FAIL.
 
 Свой сервис удобно запускать прямо из IDE, подключаясь к инфраструктуре через localhost. Когда у сервиса появится Dockerfile, всё целиком поднимается так:
 
@@ -85,6 +90,7 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile app up -d --build
 ```
 
+- После обновления или перезагрузки сервера: `./infra/check.sh`. На сервере он дополнительно проверяет свежесть бэкапа и то, что база, очередь и S3 не открыты наружу.
 - Сервер доступен только в локальной сети, поэтому proxy работает по HTTP на порту 80. Когда появится домен, HTTPS включается в `infra/caddy/Caddyfile`.
 - Бэкап базы делается раз в сутки в `~/msmm/backups`, хранятся последние 7 дней.
 - Сейчас файлы на сервер копируются вручную. Следующий шаг — deploy key, чтобы обновлять сервер через `git pull`.
