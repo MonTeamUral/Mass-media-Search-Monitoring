@@ -1,0 +1,48 @@
+# Сервер: reverse proxy и ежедневный бэкап базы.
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile app up -d
+# Наружу открыт только порт 80 у proxy. Когда появится домен, в Caddyfile включается HTTPS
+# и сюда добавляется порт 443.
+
+services:
+  proxy:
+    image: caddy:2.11-alpine
+    profiles: ["app"]
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    volumes:
+      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - backend
+      - web
+    mem_limit: 128m
+
+  pg-backup:
+    image: pgvector/pgvector:0.8.7-pg16
+    restart: unless-stopped
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: ${POSTGRES_DB}
+    volumes:
+      - ./backups:/backups
+    # раз в сутки сжатый дамп, храним последние 7 дней
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        while true; do
+        pg_dump --no-owner | gzip > /backups/msmm_$$(date +%F).sql.gz &&
+        find /backups -name 'msmm_*.sql.gz' -mtime +7 -delete;
+        sleep 86400;
+        done
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 128m
+
+volumes:
+  caddy-data:
+  caddy-config:
