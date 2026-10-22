@@ -3,8 +3,16 @@
 # Наружу открыт только порт 80 у proxy. Когда появится домен, в Caddyfile включается HTTPS
 # и сюда добавляется порт 443.
 
+# Логи контейнеров: до 3 файлов по 10 МБ на контейнер, чтобы не забить диск
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   proxy:
+    logging: *logging
     image: caddy:2.11-alpine
     profiles: ["app"]
     restart: unless-stopped
@@ -20,6 +28,7 @@ services:
     mem_limit: 128m
 
   pg-backup:
+    logging: *logging
     image: pgvector/pgvector:0.8.7-pg16
     restart: unless-stopped
     environment:

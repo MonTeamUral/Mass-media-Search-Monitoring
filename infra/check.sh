@@ -31,9 +31,18 @@ health() { docker inspect -f '{{.State.Health.Status}}' "$("${dc[@]}" ps -q "$1"
 exited_ok() { [ "$("${dc[@]}" ps -a --format '{{.State}} {{.ExitCode}}' "$1" 2>/dev/null)" = "exited 0" ]; }
 rmq() { "${dc[@]}" exec -T rabbitmq rabbitmqctl -q "$@" 2>/dev/null; }
 garage() { "${dc[@]}" exec -T garage /garage "$@" 2>/dev/null; }
+# S3-запрос из контейнера в той же сети, что и garage (имя сети зависит от имени проекта compose)
 s3() {
-    docker run --rm --network msmm_default curlimages/curl:8.21.0 -fsS \
+    local net
+    net=$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$("${dc[@]}" ps -q garage)" | awk '{print $1}')
+    docker run --rm --network "$net" curlimages/curl:8.21.0 -fsS \
         --aws-sigv4 aws:amz:garage:s3 --user "$S3_ACCESS_KEY_ID:$S3_SECRET_ACCESS_KEY" "$@"
+}
+s3_roundtrip() {
+    local url="http://garage:3900/$S3_BUCKET/check/probe-$(date +%s).txt"
+    s3 -X PUT --data-binary probe "$url" &&
+        [ "$(s3 "$url")" = probe ] &&
+        s3 -X DELETE "$url"
 }
 
 echo "Контейнеры"
@@ -63,22 +72,18 @@ check "пользователь ai-worker есть" grep -qE "^$RABBITMQ_WORKER_
 echo "Garage"
 check "узел в раскладке" grep -q "dc1" <<<"$(garage status)"
 check "у collector права RW на $S3_BUCKET" grep -qE "RW\s+$S3_ACCESS_KEY_ID" <<<"$(garage bucket info "$S3_BUCKET")"
-probe="check/probe-$(date +%s).txt"
-check "запись, чтение и удаление файла по ключу collector" bash -c "
-    $(declare -f s3)
-    S3_ACCESS_KEY_ID=$S3_ACCESS_KEY_ID S3_SECRET_ACCESS_KEY=$S3_SECRET_ACCESS_KEY
-    s3 -X PUT --data-binary probe http://garage:3900/$S3_BUCKET/$probe &&
-    [ \"\$(s3 http://garage:3900/$S3_BUCKET/$probe)\" = probe ] &&
-    s3 -X DELETE http://garage:3900/$S3_BUCKET/$probe"
+check "запись, чтение и удаление файла по ключу collector" s3_roundtrip
 
 echo "GigaChat"
-gigachat() {
-    curl -sS -o /dev/null -w '%{http_code}' --max-time 10 --retry 1 --retry-all-errors \
-        --cacert infra/certs/russian_trusted_root_ca.crt https://gigachat.devices.sberbank.ru/api/v1/models 2>&1
-}
-code=$(gigachat)
-# без ключа API отвечает 401 — значит, TLS-соединение установилось
-check "TLS с сертификатом Минцифры (ответ: ${code:0:120})" grep -qE '^[1-5][0-9]{2}$' <<<"$code"
+if [ "${CHECK_SKIP_GIGACHAT:-}" = 1 ]; then
+    # в CI на серверах GitHub API Сбера может быть недоступен
+    echo "  SKIP  TLS с сертификатом Минцифры (CHECK_SKIP_GIGACHAT=1)"
+else
+    code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 --retry 1 --retry-all-errors \
+        --cacert infra/certs/russian_trusted_root_ca.crt https://gigachat.devices.sberbank.ru/api/v1/models 2>&1)
+    # без ключа API отвечает 401 — значит, TLS-соединение установилось
+    check "TLS с сертификатом Минцифры (ответ: ${code:0:120})" grep -qE '^[1-5][0-9]{2}$' <<<"$code"
+fi
 
 if [ "$mode" != "local" ]; then
     echo "Сервер"
