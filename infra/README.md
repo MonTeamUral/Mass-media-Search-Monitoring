@@ -119,7 +119,7 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 P="docker compose -f docker-compose.yml -f docker-compose.prod.yml"
 $P stop backend ai-worker collector pg-backup
 $P exec -T postgres sh -c 'dropdb -U "$POSTGRES_USER" "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" "$POSTGRES_DB"'
-gunzip -c backups/msmm_ГГГГ-ММ-ДД.sql.gz | $P exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -q'
+gunzip -c backups/msmm_ГГГГ-ММ-ДД.sql.gz | $P exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -q' >/dev/null
 $P --profile app up -d
 ./infra/check.sh
 ```
