@@ -108,6 +108,8 @@ ssh kaban@192.168.102.24
 cd ~/msmm
 git pull
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+# свежий бэкап уже с новой схемой: после миграций вчерашний бэкап вернул бы старую
+docker compose -f docker-compose.yml -f docker-compose.prod.yml restart pg-backup
 ./infra/check.sh
 ```
 
