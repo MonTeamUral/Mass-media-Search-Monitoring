@@ -17,13 +17,18 @@ if [ -z "$dump" ] || [ ! -f "$dump" ]; then
     exit 1
 fi
 
+if ! gunzip -c "$dump" | tail -n 5 | grep -q 'PostgreSQL database dump complete'; then
+    echo "  FAIL  $dump пустой или оборван: в конце нет отметки о завершении pg_dump" >&2
+    exit 1
+fi
+
 tmp=restore_check
 pg() { docker compose -f docker-compose.yml exec -T postgres "$@"; }
 sql() { pg psql -U "$POSTGRES_USER" -v ON_ERROR_STOP=1 -X "$@"; }
 # схема без комментариев и без строк \restrict/\unrestrict, в которых pg_dump пишет случайный ключ
 schema() { pg pg_dump -U "$POSTGRES_USER" --schema-only --no-owner -d "$1" | grep -vE '^(--|\\(un)?restrict )' | grep -v '^$'; }
 
-sql -d postgres -qc "DROP DATABASE IF EXISTS $tmp" -c "CREATE DATABASE $tmp"
+sql -d postgres -q -c "SET client_min_messages TO warning" -c "DROP DATABASE IF EXISTS $tmp" -c "CREATE DATABASE $tmp"
 trap 'sql -d postgres -qc "DROP DATABASE IF EXISTS $tmp" >/dev/null 2>&1 || true' EXIT
 
 echo "Восстанавливаю $dump во временную базу $tmp"

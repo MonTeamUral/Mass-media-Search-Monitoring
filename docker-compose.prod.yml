@@ -38,14 +38,25 @@ services:
       PGDATABASE: ${POSTGRES_DB}
     volumes:
       - ./backups:/backups
-    # раз в сутки сжатый дамп, храним последние 7 дней
-    entrypoint: ["/bin/sh", "-c"]
+    # Раз в сутки сжатый дамп, храним последние 7 дней.
+    # После перезагрузки сервера контейнер может стартовать раньше базы, поэтому ждём pg_isready.
+    # Дамп пишется во временный файл и подменяет готовый только при успехе; при ошибке — повтор через 5 минут.
+    entrypoint: ["/bin/bash", "-c"]
     command:
-      - >-
+      - |
+        set -o pipefail
         while true; do
-        pg_dump --no-owner | gzip > /backups/msmm_$$(date +%F).sql.gz &&
-        find /backups -name 'msmm_*.sql.gz' -mtime +7 -delete;
-        sleep 86400;
+          until pg_isready -q; do sleep 5; done
+          f=/backups/msmm_$$(date +%F).sql.gz
+          if pg_dump --no-owner | gzip > "$$f.tmp" && mv "$$f.tmp" "$$f"; then
+            echo "бэкап готов: $$f"
+            find /backups -name 'msmm_*.sql.gz' -mtime +7 -delete
+            sleep 86400
+          else
+            echo "бэкап не удался, повтор через 5 минут" >&2
+            rm -f "$$f.tmp"
+            sleep 300
+          fi
         done
     depends_on:
       postgres:

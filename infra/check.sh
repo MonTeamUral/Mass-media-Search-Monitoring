@@ -87,7 +87,10 @@ fi
 
 if [ "$mode" != "local" ]; then
     echo "Сервер"
-    check "свежий бэкап базы (не старше 2 суток)" bash -c "find backups -name 'msmm_*.sql.gz' -mtime -2 | grep -q ."
+    latest=$(find backups -name 'msmm_*.sql.gz' -mtime -2 2>/dev/null | sort | tail -1)
+    check "свежий бэкап базы (не старше 2 суток)" test -n "$latest"
+    # pg_dump пишет эту строку последней: если её нет, дамп пустой или оборван
+    check "бэкап полный: ${latest:-нет файла}" bash -c "gunzip -c '$latest' | tail -n 5 | grep -q 'PostgreSQL database dump complete'"
     check "база, очередь и S3 не открыты наружу" bash -c "! ss -ltnH | grep -qE ':(5432|5672|15672|3900)\s'"
 fi
 

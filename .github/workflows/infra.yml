@@ -55,11 +55,11 @@ jobs:
           docker compose run --rm --no-deps migrations up
           docker compose run --rm --no-deps migrations status --exit-code
 
-      - name: Сделать бэкап и восстановить его
+      - name: Сделать бэкап сервисом pg-backup и восстановить его
         run: |
-          mkdir -p backups
-          docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner' | gzip > backups/msmm_ci.sql.gz
-          ./infra/restore-check.sh backups/msmm_ci.sql.gz
+          docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d pg-backup
+          timeout 120 bash -c 'until ls backups/msmm_*.sql.gz >/dev/null 2>&1; do sleep 2; done'
+          ./infra/restore-check.sh
 
       - name: Логи контейнеров при ошибке
         if: failure()
