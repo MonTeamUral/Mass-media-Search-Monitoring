@@ -1,7 +1,7 @@
 import { Link, useLocation } from 'react-router-dom';
 import Icon from './Icon.jsx';
 import { Brand, SystemStatus } from './Sidebar.jsx';
-import { NAV } from '../nav.js';
+import { NAV, inCabinet } from '../nav.js';
 
 // Шапка для телефона: показывается вместо бокового меню
 export function MobileHeader() {
@@ -19,6 +19,7 @@ export function BottomNav() {
 
   function isActive(item) {
     if (item.to === '/events') return pathname === '/events' || pathname.startsWith('/event/');
+    if (item.to === '/cabinet') return inCabinet(pathname);
     return pathname === item.to;
   }
 
