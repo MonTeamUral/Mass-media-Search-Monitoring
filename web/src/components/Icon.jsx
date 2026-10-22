@@ -25,6 +25,10 @@ export const ICON_PATHS = {
   menu: 'M4 7h16M4 12h16M4 17h16',
   download: 'M12 4v11M7 11l5 5 5-5M5 20h14',
   spark: 'M12 4v16M4 12h16M6.5 6.5l11 11M17.5 6.5l-11 11',
+  key: 'M8 21a5 5 0 1 0 0-10 5 5 0 0 0 0 10zM11.5 12.5 20 4M17 7l2.5 2.5M14.5 9.5l2 2',
+  copy: 'M9 9h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V10a1 1 0 0 1 1-1zM5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1',
+  logout: 'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9',
+  plug: 'M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4',
 };
 
 export default function Icon({ name }) {
