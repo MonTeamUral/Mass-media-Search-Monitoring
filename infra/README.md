@@ -6,6 +6,7 @@
 docker-compose.yml           все сервисы; инфраструктура стартует всегда, сервисы команды — с профилем app
 docker-compose.override.yml  локальная разработка: открывает порты на 127.0.0.1
 docker-compose.prod.yml      сервер: Caddy на порту 80 и ежедневный бэкап базы
+docker-compose.lan.yml       сервер, по желанию: база, панель RabbitMQ и Swagger эмбеддингов в локальную сеть
 .env.example                 все переменные окружения, копируется в .env
 db/migrations/               SQL-миграции, применяются автоматически при старте
 infra/rabbitmq/init.sh       очереди и пользователи RabbitMQ, запускается автоматически
@@ -101,21 +102,37 @@ GigaChat используется в ai-worker для выжимки и опре
 
 Виртуалка `192.168.102.24`, пользователь `kaban`. В `~/msmm` лежит клон репозитория, там же `.env` с боевыми секретами и бэкапы (в git не попадают). Сервер забирает код с GitHub по deploy key только на чтение.
 
+Какие compose-файлы использовать, на сервере задано в `.env` строкой `COMPOSE_FILE`, поэтому все команды пишутся просто `docker compose ...`, без `-f`:
+
+```
+COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml:docker-compose.lan.yml
+```
+
+`docker-compose.lan.yml` открывает в локальную сеть PostgreSQL, панель RabbitMQ и Swagger эмбеддингов — чтобы смотреть их со своего компьютера:
+
+| Адрес | Что там |
+|---|---|
+| http://192.168.102.24:15672 | панель RabbitMQ: очереди, пользователи, сообщения. Логин `RABBITMQ_DEFAULT_USER`, пароль `RABBITMQ_DEFAULT_PASS` |
+| http://192.168.102.24:8080/docs | Swagger embedder: можно отправить текст и получить вектор |
+| `192.168.102.24:5432` | PostgreSQL для DBeaver или pgAdmin: база и пользователь из `POSTGRES_DB` / `POSTGRES_USER` |
+
+Их видит любой компьютер в локальной сети. Чтобы закрыть, уберите `:docker-compose.lan.yml` из `COMPOSE_FILE` и выполните `docker compose up -d`. Порт сообщений RabbitMQ (5672) и S3 (3900) в сеть не открываются никогда.
+
 Обновить сервер до свежего кода:
 
 ```bash
 ssh kaban@192.168.102.24
 cd ~/msmm
 git pull
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+docker compose up -d
 # свежий бэкап уже с новой схемой: после миграций вчерашний бэкап вернул бы старую
-docker compose -f docker-compose.yml -f docker-compose.prod.yml restart pg-backup
+docker compose restart pg-backup
 ./infra/check.sh
 ```
 
 Чтобы поднять вместе с сервисами команды и proxy, к `up` добавляется `--profile app --build`.
 
-- После обновления или перезагрузки сервера запускайте `./infra/check.sh`. На сервере он дополнительно проверяет свежесть бэкапа и то, что база, очередь и S3 не открыты наружу.
+- После обновления или перезагрузки сервера запускайте `./infra/check.sh`. На сервере он дополнительно проверяет свежесть бэкапа и то, что в сеть открыто только разрешённое.
 - Сервер доступен только в локальной сети, поэтому proxy работает по HTTP на порту 80. Когда появится домен, HTTPS включается в `infra/caddy/Caddyfile`.
 - Бэкап базы делается раз в сутки в `~/msmm/backups`, хранятся последние 7 дней. Логи контейнеров ограничены: до 3 файлов по 10 МБ на контейнер.
 
@@ -132,7 +149,7 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml restart pg-backu
 Восстановить рабочую базу из бэкапа (все данные после даты бэкапа пропадут):
 
 ```bash
-P="docker compose -f docker-compose.yml -f docker-compose.prod.yml"
+P="docker compose"
 $P stop backend ai-worker collector pg-backup
 $P exec -T postgres sh -c 'dropdb -U "$POSTGRES_USER" "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" "$POSTGRES_DB"'
 gunzip -c backups/msmm_ГГГГ-ММ-ДД.sql.gz | $P exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -q' >/dev/null
