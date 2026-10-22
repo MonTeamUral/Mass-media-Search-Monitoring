@@ -19,7 +19,11 @@ infra/certs/                 корневой сертификат Минциф�
 
 Нужен Docker (на Windows — Docker Desktop).
 
-1. Скопировать `.env.example` в `.env` и заполнить пароли и секреты. Подсказки, как их сгенерировать, есть в самом файле.
+1. Создать `.env` со случайными паролями и секретами:
+   ```bash
+   ./infra/gen-env.sh
+   ```
+   Ключ GigaChat API (`GIGACHAT_CREDENTIALS`) вписывается вручную, когда он будет.
 2. Поднять инфраструктуру:
    ```bash
    docker compose up -d
@@ -97,4 +101,29 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 
 - После обновления или перезагрузки сервера запускайте `./infra/check.sh`. На сервере он дополнительно проверяет свежесть бэкапа и то, что база, очередь и S3 не открыты наружу.
 - Сервер доступен только в локальной сети, поэтому proxy работает по HTTP на порту 80. Когда появится домен, HTTPS включается в `infra/caddy/Caddyfile`.
-- Бэкап базы делается раз в сутки в `~/msmm/backups`, хранятся последние 7 дней.
+- Бэкап базы делается раз в сутки в `~/msmm/backups`, хранятся последние 7 дней. Логи контейнеров ограничены: до 3 файлов по 10 МБ на контейнер.
+
+## Бэкап и восстановление
+
+Раз в месяц и после изменений схемы проверяйте, что бэкап действительно восстанавливается:
+
+```bash
+./infra/restore-check.sh
+```
+
+Скрипт разворачивает последний дамп во временную базу, сравнивает её схему с рабочей и показывает, сколько строк восстановилось, а потом удаляет временную базу. Рабочую базу он не меняет. Это же делается в CI на каждый PR.
+
+Восстановить рабочую базу из бэкапа (все данные после даты бэкапа пропадут):
+
+```bash
+P="docker compose -f docker-compose.yml -f docker-compose.prod.yml"
+$P stop backend ai-worker collector pg-backup
+$P exec -T postgres sh -c 'dropdb -U "$POSTGRES_USER" "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" "$POSTGRES_DB"'
+gunzip -c backups/msmm_ГГГГ-ММ-ДД.sql.gz | $P exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -q' >/dev/null
+$P --profile app up -d
+./infra/check.sh
+```
+
+## CI
+
+`.github/workflows/infra.yml` запускается на каждый PR, который меняет compose-файлы, миграции или `infra/`. Он поднимает инфраструктуру на чистой машине, прогоняет `check.sh`, откатывает и заново применяет все миграции, делает бэкап сервисом `pg-backup` и восстанавливает его. Проверка соединения с GigaChat в CI пропускается: с серверов GitHub API Сбера может быть недоступен.
