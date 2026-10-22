@@ -1,0 +1,100 @@
+# Инфраструктура
+
+Всё, на чём работают сервисы команды: PostgreSQL с pgvector, RabbitMQ, хранилище оригиналов Garage (S3) и reverse proxy Caddy. Архитектура и контракты описаны на странице архитектуры и в `docs/`.
+
+```
+docker-compose.yml           все сервисы; инфраструктура стартует всегда, сервисы команды — с профилем app
+docker-compose.override.yml  локальная разработка: открывает порты на 127.0.0.1
+docker-compose.prod.yml      сервер: Caddy на порту 80 и ежедневный бэкап базы
+.env.example                 все переменные окружения, копируется в .env
+db/migrations/               SQL-миграции, применяются автоматически при старте
+infra/rabbitmq/init.sh       очереди и пользователи RabbitMQ, запускается автоматически
+infra/garage/                конфиг Garage и разовая инициализация
+infra/check.sh               проверка всей инфраструктуры
+infra/caddy/Caddyfile        маршруты: /api и /mcp → backend, остальное → web
+infra/certs/                 корневой сертификат Минцифры для GigaChat
+```
+
+## Локальный запуск
+
+Нужен Docker (на Windows — Docker Desktop).
+
+1. Скопировать `.env.example` в `.env` и заполнить пароли и секреты. Подсказки, как их сгенерировать, есть в самом файле.
+2. Поднять инфраструктуру:
+   ```bash
+   docker compose up -d
+   ```
+3. Один раз после первого запуска настроить Garage (на Windows — из Git Bash):
+   ```bash
+   ./infra/garage/init.sh
+   ```
+4. Проверить:
+   ```bash
+   ./infra/check.sh local
+   ```
+   Скрипт проверяет контейнеры, схему базы, очереди и права RabbitMQ, запись в Garage и соединение с GigaChat и по каждой проверке пишет OK или FAIL.
+
+Свой сервис удобно запускать прямо из IDE, подключаясь к инфраструктуре через localhost. Когда у сервиса появится Dockerfile, всё целиком поднимается так:
+
+```bash
+docker compose --profile app up -d --build
+```
+
+## Как подключаться
+
+| Что | Из IDE (локально) | Из контейнера | Учётные данные |
+|---|---|---|---|
+| PostgreSQL | `localhost:5432` | `postgres:5432` | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` |
+| RabbitMQ | `localhost:5672` | `rabbitmq:5672` | collector и ai-worker — свои пользователи из `.env` |
+| Панель RabbitMQ | http://localhost:15672 | — | `RABBITMQ_DEFAULT_USER` / `RABBITMQ_DEFAULT_PASS` |
+| Garage (S3) | `http://localhost:3900` | `http://garage:3900` | `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, регион `garage` |
+
+Какие переменные получает каждый сервис в контейнере, видно в `docker-compose.yml`: это и есть контракт.
+
+**Garage** работает только с path-style адресами (`http://garage:3900/raw-pages/ключ`). В AWS SDK for Java это `forcePathStyle(true)`.
+
+## RabbitMQ
+
+- `news_indexing` — задачи индексации, тело `{"news_id": 12345}`. Отклонённые сообщения (`reject` / `nack` без `requeue`) сами уходят в `news_indexing.dlq`.
+- Очереди создаёт `rabbitmq-init`. В коде объявляйте очередь пассивно (`passive=True`) или с теми же аргументами, иначе RabbitMQ ответит `PRECONDITION_FAILED`.
+- Права: collector может только публиковать в `news_indexing`; ai-worker читает `news_indexing` и `news_indexing.dlq` и может публиковать (повторная постановка задач).
+
+## Миграции
+
+Схема базы меняется только миграциями. Новая миграция — файл `db/migrations/ГГГГММДДччммсс_описание.sql` с двумя секциями:
+
+```sql
+-- migrate:up
+ALTER TABLE news ADD COLUMN lang text;
+
+-- migrate:down
+ALTER TABLE news DROP COLUMN lang;
+```
+
+Применяется автоматически при следующем `docker compose up`. Уже применённые миграции не редактировать — только добавлять новые.
+
+## GigaChat и сертификат Минцифры
+
+API GigaChat работает на сертификатах Минцифры, без корневого сертификата соединение падает с `CERTIFICATE_VERIFY_FAILED`. Файл лежит в `infra/certs/russian_trusted_root_ca.crt`. В контейнерах backend и ai-worker он подключён, а переменная `GIGACHAT_CA_BUNDLE_FILE` указывает на него, SDK `gigachat` подхватывает её сам. Отключать проверку SSL не нужно.
+
+Локально задайте ту же переменную с путём к файлу в репозитории. Если обращаетесь к API без SDK, передайте путь в `verify=` у httpx или requests.
+
+## Сервер
+
+Виртуалка `192.168.102.24`, пользователь `kaban`. В `~/msmm` лежит клон репозитория, там же `.env` с боевыми секретами и бэкапы (в git не попадают). Сервер забирает код с GitHub по deploy key только на чтение.
+
+Обновить сервер до свежего кода:
+
+```bash
+ssh kaban@192.168.102.24
+cd ~/msmm
+git pull
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+./infra/check.sh
+```
+
+Чтобы поднять вместе с сервисами команды и proxy, к `up` добавляется `--profile app --build`.
+
+- После обновления или перезагрузки сервера запускайте `./infra/check.sh`. На сервере он дополнительно проверяет свежесть бэкапа и то, что база, очередь и S3 не открыты наружу.
+- Сервер доступен только в локальной сети, поэтому proxy работает по HTTP на порту 80. Когда появится домен, HTTPS включается в `infra/caddy/Caddyfile`.
+- Бэкап базы делается раз в сутки в `~/msmm/backups`, хранятся последние 7 дней.

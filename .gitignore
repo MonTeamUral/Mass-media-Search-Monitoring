@@ -140,6 +140,8 @@ celerybeat.pid
 mnesia/
 rabbitmq/
 rabbitmq-data/
+# конфиги RabbitMQ в infra — не данные, их храним
+!infra/rabbitmq/
 
 # ActiveMQ
 activemq-data/
@@ -216,3 +218,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Бэкапы базы на сервере
+backups/
