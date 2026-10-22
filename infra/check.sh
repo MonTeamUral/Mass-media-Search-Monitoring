@@ -31,12 +31,17 @@ health() { docker inspect -f '{{.State.Health.Status}}' "$("${dc[@]}" ps -q "$1"
 exited_ok() { [ "$("${dc[@]}" ps -a --format '{{.State}} {{.ExitCode}}' "$1" 2>/dev/null)" = "exited 0" ]; }
 rmq() { "${dc[@]}" exec -T rabbitmq rabbitmqctl -q "$@" 2>/dev/null; }
 garage() { "${dc[@]}" exec -T garage /garage "$@" 2>/dev/null; }
-# S3-запрос из контейнера в той же сети, что и garage (имя сети зависит от имени проекта compose)
-s3() {
+# curl из контейнера во внутренней сети compose (имя сети зависит от имени проекта)
+net_curl() {
     local net
     net=$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$("${dc[@]}" ps -q garage)" | awk '{print $1}')
-    docker run --rm --network "$net" curlimages/curl:8.21.0 -fsS \
-        --aws-sigv4 aws:amz:garage:s3 --user "$S3_ACCESS_KEY_ID:$S3_SECRET_ACCESS_KEY" "$@"
+    docker run --rm --network "$net" curlimages/curl:8.21.0 -fsS "$@"
+}
+s3() { net_curl --aws-sigv4 aws:amz:garage:s3 --user "$S3_ACCESS_KEY_ID:$S3_SECRET_ACCESS_KEY" "$@"; }
+# размер вектора, который embedder возвращает для короткого текста
+embedding_dim() {
+    net_curl -H 'Content-Type: application/json' -d '{"model":"deepvk/USER-bge-m3","input":["проверка эмбеддинга"]}' \
+        http://embedder:80/v1/embeddings | grep -o '"embedding":\[[^]]*\]' | tr ',' '\n' | wc -l | tr -d ' '
 }
 s3_roundtrip() {
     local url="http://garage:3900/$S3_BUCKET/check/probe-$(date +%s).txt"
@@ -46,7 +51,7 @@ s3_roundtrip() {
 }
 
 echo "Контейнеры"
-for s in postgres rabbitmq garage; do
+for s in postgres rabbitmq garage embedder; do
     check "$s работает (healthy)" test "$(health "$s")" = healthy
 done
 check "migrations завершились без ошибок" exited_ok migrations
@@ -58,7 +63,7 @@ fi
 echo "База"
 check "6 таблиц схемы" test "$(q "select count(*) from pg_tables where schemaname = 'public' and tablename <> 'schema_migrations'")" = 6
 check "справочник отраслей заполнен" test "$(q "select count(*) >= 14 from industries")" = t
-check "news.embedding — halfvec(2560)" test "$(q "select format_type(atttypid, atttypmod) from pg_attribute where attrelid = 'news'::regclass and attname = 'embedding'")" = "halfvec(2560)"
+check "news.embedding — vector(1024)" test "$(q "select format_type(atttypid, atttypmod) from pg_attribute where attrelid = 'news'::regclass and attname = 'embedding'")" = "vector(1024)"
 check "HNSW-индекс по embedding" grep -q hnsw <<<"$(q "select indexdef from pg_indexes where indexname = 'news_embedding_idx'")"
 check "нет непримененных миграций" "${dc[@]}" run --rm --no-deps migrations status --exit-code
 
@@ -73,6 +78,9 @@ echo "Garage"
 check "узел в раскладке" grep -q "dc1" <<<"$(garage status)"
 check "у collector права RW на $S3_BUCKET" grep -qE "RW\s+$S3_ACCESS_KEY_ID" <<<"$(garage bucket info "$S3_BUCKET")"
 check "запись, чтение и удаление файла по ключу collector" s3_roundtrip
+
+echo "Эмбеддинги"
+check "embedder возвращает вектор размером 1024" test "$(embedding_dim)" = 1024
 
 echo "GigaChat"
 if [ "${CHECK_SKIP_GIGACHAT:-}" = 1 ]; then
