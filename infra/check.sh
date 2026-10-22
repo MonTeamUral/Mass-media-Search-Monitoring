@@ -11,7 +11,8 @@ set -a
 set +a
 
 mode=${1:-server}
-if [ "$mode" = "local" ]; then
+if [ "$mode" = "local" ] || [ -n "${COMPOSE_FILE:-}" ]; then
+    # на сервере набор файлов задаёт COMPOSE_FILE в .env
     dc=(docker compose)
 else
     dc=(docker compose -f docker-compose.yml -f docker-compose.prod.yml)
@@ -99,7 +100,14 @@ if [ "$mode" != "local" ]; then
     check "свежий бэкап базы (не старше 2 суток)" test -n "$latest"
     # pg_dump пишет эту строку последней: если её нет, дамп пустой или оборван
     check "бэкап полный: ${latest:-нет файла}" bash -c "gunzip -c '$latest' | tail -n 5 | grep -q 'PostgreSQL database dump complete'"
-    check "база, очередь и S3 не открыты наружу" bash -c "! ss -ltnH | grep -qE ':(5432|5672|15672|3900)\s'"
+    # открытым в сеть считается любой порт, слушающий не только 127.0.0.1 / ::1
+    closed='5432|5672|15672|3900|8080'
+    if [[ "${COMPOSE_FILE:-}" == *docker-compose.lan.yml* ]]; then
+        closed='5672|3900'
+        echo "  INFO  открыты в локальную сеть (docker-compose.lan.yml): 5432, 15672, 8080"
+    fi
+    check "закрыты для сети: ${closed//|/, }" bash -c \
+        "! ss -ltnH | awk '{print \$4}' | grep -vE '^(127\.0\.0\.1|\[::1\]):' | grep -qE ':($closed)\$'"
 fi
 
 echo

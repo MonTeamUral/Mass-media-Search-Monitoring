@@ -1,5 +1,6 @@
 # Сервер: reverse proxy и ежедневный бэкап базы.
 #   docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile app up -d
+# (на сервере файлы перечислены в COMPOSE_FILE в .env, там достаточно docker compose --profile app up -d)
 # Наружу открыт только порт 80 у proxy. Когда появится домен, в Caddyfile включается HTTPS
 # и сюда добавляется порт 443.
 
