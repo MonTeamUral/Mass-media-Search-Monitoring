@@ -5,3 +5,6 @@
 *.yml text eol=lf
 Caddyfile text eol=lf
 .env.example text eol=lf
+
+# Сертификаты храним побайтово, как скачаны
+*.crt -text
