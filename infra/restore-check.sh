@@ -34,6 +34,16 @@ trap 'sql -d postgres -qc "DROP DATABASE IF EXISTS $tmp" >/dev/null 2>&1 || true
 echo "Восстанавливаю $dump во временную базу $tmp"
 gunzip -c "$dump" | sql -d "$tmp" -q >/dev/null
 
+version() { sql -d "$1" -Atc "select coalesce(max(version), '') from schema_migrations"; }
+backup_version=$(version "$tmp")
+live_version=$(version "$POSTGRES_DB")
+if [ "$backup_version" != "$live_version" ]; then
+    echo "  FAIL  бэкап сделан до миграции: в нём версия схемы $backup_version, в рабочей базе $live_version."
+    echo "        Сам дамп восстанавливается, но вернёт старую схему. Сделайте свежий бэкап:"
+    echo "        docker compose -f docker-compose.yml -f docker-compose.prod.yml restart pg-backup"
+    exit 1
+fi
+
 if diff <(schema "$POSTGRES_DB") <(schema "$tmp") >/dev/null; then
     echo "  OK    схема восстановленной базы совпадает с рабочей"
 else
