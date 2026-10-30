@@ -1,0 +1,22 @@
+# Пока сервер доступен только в локальной сети и без домена, работаем по HTTP.
+# Когда появится домен: убрать auto_https off и заменить :80 на имя домена,
+# Caddy сам получит сертификат Let's Encrypt (и открыть порт 443 в docker-compose.prod.yml).
+{
+	auto_https off
+}
+
+:80 {
+	handle /api/* {
+		reverse_proxy backend:8000
+	}
+
+	# MCP работает поверх HTTP со стримингом (SSE): Caddy отдаёт такие ответы без буферизации
+	handle /mcp* {
+		reverse_proxy backend:8000
+	}
+
+	handle {
+		encode gzip
+		reverse_proxy web:80
+	}
+}

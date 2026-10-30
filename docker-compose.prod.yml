@@ -1,0 +1,69 @@
+# Сервер: reverse proxy и ежедневный бэкап базы.
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile app up -d
+# (на сервере файлы перечислены в COMPOSE_FILE в .env, там достаточно docker compose --profile app up -d)
+# Наружу открыт только порт 80 у proxy. Когда появится домен, в Caddyfile включается HTTPS
+# и сюда добавляется порт 443.
+
+# Логи контейнеров: до 3 файлов по 10 МБ на контейнер, чтобы не забить диск
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  proxy:
+    logging: *logging
+    image: caddy:2.11-alpine
+    profiles: ["app"]
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    volumes:
+      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - backend
+      - web
+    mem_limit: 128m
+
+  pg-backup:
+    logging: *logging
+    image: pgvector/pgvector:0.8.7-pg16
+    restart: unless-stopped
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: ${POSTGRES_DB}
+    volumes:
+      - ./backups:/backups
+    # Раз в сутки сжатый дамп, храним последние 7 дней.
+    # После перезагрузки сервера контейнер может стартовать раньше базы, поэтому ждём pg_isready.
+    # Дамп пишется во временный файл и подменяет готовый только при успехе; при ошибке — повтор через 5 минут.
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -o pipefail
+        while true; do
+          until pg_isready -q; do sleep 5; done
+          f=/backups/msmm_$$(date +%F).sql.gz
+          if pg_dump --no-owner | gzip > "$$f.tmp" && mv "$$f.tmp" "$$f"; then
+            echo "бэкап готов: $$f"
+            find /backups -name 'msmm_*.sql.gz' -mtime +7 -delete
+            sleep 86400
+          else
+            echo "бэкап не удался, повтор через 5 минут" >&2
+            rm -f "$$f.tmp"
+            sleep 300
+          fi
+        done
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 128m
+
+volumes:
+  caddy-data:
+  caddy-config:

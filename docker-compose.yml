@@ -1,0 +1,219 @@
+# Система мониторинга СМИ: все сервисы.
+#
+# Инфраструктура (postgres, migrations, rabbitmq, garage, embedder) запускается всегда:
+#   docker compose up -d
+# Сервисы команды помечены профилем app и запускаются, когда у них есть Dockerfile:
+#   docker compose --profile app up -d
+# На сервере дополнительно подключается docker-compose.prod.yml (см. infra/README.md).
+
+name: msmm
+
+# Логи контейнеров: до 3 файлов по 10 МБ на контейнер, чтобы не забить диск
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # --- Инфраструктура ---
+
+  postgres:
+    logging: *logging
+    image: pgvector/pgvector:0.8.7-pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 3g
+
+  migrations:
+    logging: *logging
+    image: ghcr.io/amacneil/dbmate:2.37.0
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable
+      DBMATE_MIGRATIONS_DIR: /db/migrations
+      DBMATE_NO_DUMP_SCHEMA: "true"
+    volumes:
+      - ./db/migrations:/db/migrations:ro
+    command: ["up"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  rabbitmq:
+    logging: *logging
+    image: rabbitmq:4.3.6-management
+    restart: unless-stopped
+    # имя узла RabbitMQ зависит от hostname, без фиксированного имени данные теряются при пересоздании
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS}
+    volumes:
+      - rabbitdata:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+    mem_limit: 512m
+
+  # Создаёт очереди news_indexing и news_indexing.dlq и пользователей collector и ai-worker
+  rabbitmq-init:
+    logging: *logging
+    image: curlimages/curl:8.21.0
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS}
+      RABBITMQ_COLLECTOR_USER: ${RABBITMQ_COLLECTOR_USER}
+      RABBITMQ_COLLECTOR_PASS: ${RABBITMQ_COLLECTOR_PASS}
+      RABBITMQ_WORKER_USER: ${RABBITMQ_WORKER_USER}
+      RABBITMQ_WORKER_PASS: ${RABBITMQ_WORKER_PASS}
+    volumes:
+      - ./infra/rabbitmq/init.sh:/init.sh:ro
+    entrypoint: ["sh", "/init.sh"]
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+
+  garage:
+    logging: *logging
+    image: dxflrs/garage:v2.4.1
+    restart: unless-stopped
+    environment:
+      GARAGE_RPC_SECRET: ${GARAGE_RPC_SECRET}
+    volumes:
+      - ./infra/garage/garage.toml:/etc/garage.toml:ro
+      - garage-meta:/var/lib/garage/meta
+      - garage-data:/var/lib/garage/data
+    healthcheck:
+      test: ["CMD", "/garage", "status"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    mem_limit: 256m
+
+  # Эмбеддинги: открытая модель deepvk/USER-bge-m3 на процессоре, вектор 1024, API как у OpenAI (/v1/embeddings).
+  # Тексты длиннее 1024 токенов обрезаются: на CPU время растёт квадратично от длины, а для поиска
+  # по новостям хватает заголовка, выжимки и начала статьи. Замер на сервере: ~6 с на статью, ~0,1 с на запрос.
+  # Первый запуск скачивает модель (~2,3 ГБ) в том embedder-data.
+  embedder:
+    logging: *logging
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.4
+    restart: unless-stopped
+    command:
+      - --model-id=deepvk/USER-bge-m3
+      - --revision=0cc6cfe48e260fb0474c753087a69369e88709ae
+      - --max-batch-tokens=1024
+      - --max-client-batch-size=16
+      - --max-concurrent-requests=64
+    volumes:
+      - embedder-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:80/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15m
+    # пик памяти на сервере — 1,75 ГБ; без свопа, чтобы при сбое падал контейнер, а не весь сервер
+    mem_limit: 3g
+    memswap_limit: 3g
+    # Пониженный приоритет вместо жёсткого лимита ядер: когда процессор свободен, embedder берёт все ядра,
+    # при конкуренции база и остальные сервисы получают процессор первыми (у них вес по умолчанию 1024).
+    # Жёсткий лимит cpus не подходит: на машине с меньшим числом ядер (CI, ноутбук) контейнер не стартует.
+    cpu_shares: 256
+
+  # --- Сервисы команды (профиль app) ---
+  # Переменные окружения ниже — контракт: каждый сервис получает только то, что ему нужно.
+
+  backend:
+    logging: *logging
+    build: ./backend
+    profiles: ["app"]
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      EMBEDDINGS_URL: http://embedder:80/v1/embeddings
+      EMBEDDINGS_MODEL: deepvk/USER-bge-m3
+      EMBEDDINGS_DIM: "1024"
+      JWT_SECRET: ${JWT_SECRET}
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+      embedder:
+        condition: service_healthy
+    mem_limit: 512m
+
+  ai-worker:
+    logging: *logging
+    build: ./ai-worker
+    profiles: ["app"]
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      AMQP_URL: amqp://${RABBITMQ_WORKER_USER}:${RABBITMQ_WORKER_PASS}@rabbitmq:5672/
+      GIGACHAT_CREDENTIALS: ${GIGACHAT_CREDENTIALS}
+      GIGACHAT_SCOPE: ${GIGACHAT_SCOPE}
+      GIGACHAT_MODEL: ${GIGACHAT_MODEL}
+      GIGACHAT_MAX_CONCURRENCY: ${GIGACHAT_MAX_CONCURRENCY}
+      GIGACHAT_CA_BUNDLE_FILE: /certs/russian_trusted_root_ca.crt
+      EMBEDDINGS_URL: http://embedder:80/v1/embeddings
+      EMBEDDINGS_MODEL: deepvk/USER-bge-m3
+      EMBEDDINGS_DIM: "1024"
+    volumes:
+      - ./infra/certs:/certs:ro
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+      rabbitmq-init:
+        condition: service_completed_successfully
+      embedder:
+        condition: service_healthy
+    mem_limit: 512m
+
+  collector:
+    logging: *logging
+    build: ./collector
+    profiles: ["app"]
+    restart: unless-stopped
+    environment:
+      JDBC_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      AMQP_URL: amqp://${RABBITMQ_COLLECTOR_USER}:${RABBITMQ_COLLECTOR_PASS}@rabbitmq:5672/
+      S3_ENDPOINT: http://garage:3900
+      S3_REGION: garage
+      S3_BUCKET: ${S3_BUCKET}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY}
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+      rabbitmq-init:
+        condition: service_completed_successfully
+      garage:
+        condition: service_healthy
+    mem_limit: 1g
+
+  web:
+    logging: *logging
+    build: ./web
+    profiles: ["app"]
+    restart: unless-stopped
+    mem_limit: 64m
+
+volumes:
+  pgdata:
+  rabbitdata:
+  garage-meta:
+  garage-data:
+  embedder-data:

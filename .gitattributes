@@ -1,0 +1,10 @@
+# Скрипты и конфиги исполняются в Linux-контейнерах: только LF
+*.sh text eol=lf
+*.sql text eol=lf
+*.toml text eol=lf
+*.yml text eol=lf
+Caddyfile text eol=lf
+.env.example text eol=lf
+
+# Сертификаты храним побайтово, как скачаны
+*.crt -text

@@ -1,0 +1,69 @@
+# Проверка инфраструктуры на каждый PR: compose собирается, инфраструктура поднимается на чистой машине,
+# миграции применяются и откатываются, бэкап восстанавливается.
+name: infra
+
+on:
+  pull_request:
+    paths:
+      - "docker-compose*.yml"
+      - ".env.example"
+      - "db/**"
+      - "infra/**"
+      - ".github/workflows/infra.yml"
+  push:
+    branches: [main]
+    paths:
+      - "docker-compose*.yml"
+      - ".env.example"
+      - "db/**"
+      - "infra/**"
+      - ".github/workflows/infra.yml"
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Создать .env со случайными секретами
+        run: ./infra/gen-env.sh
+
+      - name: Проверить конфигурацию compose
+        run: |
+          docker compose config -q
+          docker compose --profile app config -q
+          docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile app config -q
+
+      - name: Поднять инфраструктуру
+        run: |
+          docker compose up -d
+          docker compose wait migrations rabbitmq-init
+          # embedder при первом запуске скачивает модель (~2,3 ГБ)
+          for s in garage embedder; do
+            timeout 900 bash -c "until [ \"\$(docker inspect -f '{{.State.Health.Status}}' \$(docker compose ps -q $s))\" = healthy ]; do sleep 5; done"
+          done
+
+      - name: Инициализировать Garage
+        run: ./infra/garage/init.sh
+
+      - name: Проверить инфраструктуру
+        env:
+          CHECK_SKIP_GIGACHAT: "1"
+        run: ./infra/check.sh local
+
+      - name: Откатить все миграции и применить заново
+        run: |
+          for _ in db/migrations/*.sql; do docker compose run --rm --no-deps migrations rollback; done
+          docker compose run --rm --no-deps migrations up
+          docker compose run --rm --no-deps migrations status --exit-code
+
+      - name: Сделать бэкап сервисом pg-backup и восстановить его
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d pg-backup
+          timeout 120 bash -c 'until ls backups/msmm_*.sql.gz >/dev/null 2>&1; do sleep 2; done'
+          ./infra/restore-check.sh
+
+      - name: Логи контейнеров при ошибке
+        if: failure()
+        run: docker compose logs --no-color --tail 100
