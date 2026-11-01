@@ -1,0 +1,5 @@
+aio-pika==9.6.2
+asyncpg==0.32.0
+gigachat==0.2.4
+httpx==0.28.1
+pydantic-settings==2.15.0

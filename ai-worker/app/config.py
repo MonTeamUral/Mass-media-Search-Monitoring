@@ -1,0 +1,40 @@
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    database_url: str
+    amqp_url: str
+    queue: str = "news_indexing"
+
+    # Без ключа воркер считает только векторы, выжимку и отрасли допишет, когда ключ появится
+    gigachat_credentials: str = ""
+    gigachat_scope: str = "GIGACHAT_API_PERS"
+    gigachat_model: str = "GigaChat-2"
+    # У ключа физлица один поток: запросы к GigaChat строго по одному
+    gigachat_max_concurrency: int = 1
+    gigachat_ca_bundle_file: str | None = None
+    gigachat_timeout: float = 60.0
+
+    embeddings_url: str = "http://localhost:8080/v1/embeddings"
+    embeddings_model: str = "deepvk/USER-bge-m3"
+    embeddings_dim: int = 1024
+
+    # Текст короче этого не обрабатывается: статус skipped
+    min_text_length: int = 200
+    # Попыток на временную ошибку (429, 5xx, таймаут), пауза растёт: 2, 4, 8 секунд
+    max_attempts: int = 4
+    retry_base_delay: float = 2.0
+
+    # Догонялка: заново ставит в очередь застрявшие новости
+    catchup_interval_sec: int = 600
+    catchup_new_after_min: int = 15
+    catchup_processing_after_min: int = 30
+    catchup_batch: int = 500
+
+    stats_interval_sec: int = 60
+
+    @property
+    def llm_enabled(self) -> bool:
+        return bool(self.gigachat_credentials.strip())
