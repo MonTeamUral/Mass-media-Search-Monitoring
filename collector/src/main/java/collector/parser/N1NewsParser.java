@@ -7,15 +7,20 @@ import org.springframework.stereotype.Component;
 import collector.repository.NewsPageRepository;
 
 import java.net.URI;
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeParseException;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /** Один парсер для E1.RU и 74.RU с одинаковой HTML-структурой. */
 @Component
 public class N1NewsParser extends AbstractNewsParser {
     private static final Set<String> SUPPORTED_HOSTS = Set.of("www.e1.ru", "e1.ru", "74.ru", "www.74.ru");
+    private static final Pattern DATE_PUBLISHED = Pattern.compile("\"datePublished\"\\s*:\\s*\"([^\"]+)\"");
 
     public N1NewsParser(NewsPageRepository pageRepository) {
         super(pageRepository);
@@ -65,5 +70,27 @@ public class N1NewsParser extends AbstractNewsParser {
                 .map(String::trim)
                 .filter(value -> !value.isBlank())
                 .collect(Collectors.joining("\n\n"));
+    }
+
+    /** Дата берётся из разметки schema.org (datePublished), запасной вариант: первый тег time с атрибутом datetime. */
+    @Override
+    protected OffsetDateTime extractPublishedAt(Document article) {
+        for (Element script : article.select("script[type=application/ld+json]")) {
+            Matcher matcher = DATE_PUBLISHED.matcher(script.data());
+            if (matcher.find()) {
+                OffsetDateTime date = parseDate(matcher.group(1));
+                if (date != null) return date;
+            }
+        }
+        Element time = article.selectFirst("time[datetime]");
+        return time == null ? null : parseDate(time.attr("datetime"));
+    }
+
+    private static OffsetDateTime parseDate(String value) {
+        try {
+            return OffsetDateTime.parse(value.trim());
+        } catch (DateTimeParseException ex) {
+            return null;
+        }
     }
 }

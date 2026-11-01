@@ -9,6 +9,7 @@ import collector.entity.NewsPage;
 import collector.repository.NewsPageRepository;
 
 import java.io.IOException;
+import java.time.OffsetDateTime;
 import java.util.List;
 
 /** Template Method: общий алгоритм, конкретный парсер задаёт правила извлечения. */
@@ -52,7 +53,14 @@ public abstract class AbstractNewsParser {
                         continue;
                     }
 
-                    pageRepository.save(new NewsPage(title, text, source, articleUrl));
+                    // в news дата публикации обязательна: если на странице её нет, берём время сбора
+                    OffsetDateTime publishedAt = extractPublishedAt(article);
+                    if (publishedAt == null) {
+                        log.info("No publication date, using collection time: {}", articleUrl);
+                        publishedAt = OffsetDateTime.now();
+                    }
+
+                    pageRepository.save(new NewsPage(title, text, source, articleUrl, publishedAt));
                     saved++;
                 } catch (InterruptedException ex) {
                     Thread.currentThread().interrupt();
@@ -80,6 +88,11 @@ public abstract class AbstractNewsParser {
     protected abstract List<String> extractArticleLinks(Document listing, String sourceUrl);
     protected abstract String extractTitle(Document article);
     protected abstract String extractText(Document article);
+
+    /** Дата публикации статьи или null, если на странице её нет. */
+    protected OffsetDateTime extractPublishedAt(Document article) {
+        return null;
+    }
 
     public record ParseResult(String source, int linksFound, int saved, int alreadyExists, int failed, String error) { }
 }
