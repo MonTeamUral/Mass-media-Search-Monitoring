@@ -1,0 +1,124 @@
+from dataclasses import dataclass
+
+import asyncpg
+
+
+@dataclass
+class NewsRow:
+    id: int
+    title: str
+    content: str
+    # статус до взятия в работу: на него новость возвращается, если обработку пришлось прервать
+    previous_status: str
+
+
+class Repository:
+    """Все запросы воркера к базе. Воркер пишет в news только поля обработки."""
+
+    def __init__(self, pool: asyncpg.Pool) -> None:
+        self._pool = pool
+
+    @classmethod
+    async def connect(cls, dsn: str) -> "Repository":
+        return cls(await asyncpg.create_pool(dsn, min_size=1, max_size=4))
+
+    async def close(self) -> None:
+        await self._pool.close()
+
+    async def industries(self) -> dict[str, str]:
+        rows = await self._pool.fetch("SELECT code, name FROM industries ORDER BY code")
+        return {row["code"]: row["name"] for row in rows}
+
+    async def claim(self, news_id: int, include_unsummarized: bool) -> NewsRow | None:
+        """Берёт новость в работу: status = processing, attempts + 1.
+
+        Возвращает None, если новость не найдена или уже обработана. Новость в indexed
+        без выжимки берётся заново, только когда есть ключ GigaChat.
+        """
+        row = await self._pool.fetchrow(
+            """
+            UPDATE news n
+            SET status = 'processing', attempts = n.attempts + 1
+            FROM (SELECT id, status FROM news WHERE id = $1 FOR UPDATE) old
+            WHERE n.id = old.id
+              AND (old.status IN ('new', 'processing', 'failed')
+                   OR ($2 AND old.status = 'indexed' AND n.summary IS NULL))
+            RETURNING n.id, n.title, n.content, old.status AS previous_status
+            """,
+            news_id,
+            include_unsummarized,
+        )
+        return NewsRow(**dict(row)) if row else None
+
+    async def release(self, row: NewsRow) -> None:
+        """Возвращает новость в прежний статус и не засчитывает попытку."""
+        await self._pool.execute(
+            """
+            UPDATE news SET status = $2, attempts = greatest(attempts - 1, 0)
+            WHERE id = $1 AND status = 'processing'
+            """,
+            row.id,
+            row.previous_status,
+        )
+
+    async def mark_skipped(self, news_id: int, reason: str) -> None:
+        await self._pool.execute(
+            "UPDATE news SET status = 'skipped', last_error = $2 WHERE id = $1", news_id, reason
+        )
+
+    async def mark_failed(self, news_id: int, reason: str) -> None:
+        await self._pool.execute(
+            "UPDATE news SET status = 'failed', last_error = $2 WHERE id = $1", news_id, reason
+        )
+
+    async def save_indexed(
+        self,
+        news_id: int,
+        summary: str | None,
+        industry_codes: list[str],
+        embedding: list[float],
+        embedding_model: str,
+    ) -> None:
+        # вектор передаётся текстом вида [0.1,0.2,...]: так не нужен отдельный кодек pgvector
+        await self._pool.execute(
+            """
+            UPDATE news
+            SET summary = $2, industry_codes = $3, embedding = $4::text::vector,
+                embedding_model = $5, indexed_at = now(), status = 'indexed', last_error = NULL
+            WHERE id = $1
+            """,
+            news_id,
+            summary,
+            industry_codes,
+            "[" + ",".join(repr(float(value)) for value in embedding) + "]",
+            embedding_model,
+        )
+
+    async def stale_ids(
+        self,
+        new_after_min: int,
+        processing_after_min: int,
+        include_unsummarized: bool,
+        limit: int,
+    ) -> list[int]:
+        """Новости, которые застряли: давно лежат в new или processing.
+
+        Отдельного времени взятия в работу в схеме нет, поэтому для processing
+        считается от collected_at. Новости, которые воркер обрабатывает прямо сейчас,
+        отсекаются в main.py.
+        """
+        rows = await self._pool.fetch(
+            """
+            SELECT id FROM news
+            WHERE (status = 'new' AND collected_at < now() - make_interval(mins => $1))
+               OR (status = 'processing' AND collected_at < now() - make_interval(mins => $2))
+               OR ($3 AND status = 'indexed' AND summary IS NULL)
+            ORDER BY published_at DESC
+            LIMIT $4
+            """,
+            new_after_min,
+            processing_after_min,
+            include_unsummarized,
+            limit,
+        )
+        return [row["id"] for row in rows]
