@@ -1,29 +1,67 @@
+import logging
 from contextlib import asynccontextmanager
 
+import httpx
 from fastapi import FastAPI
 
+from app.config import settings
 from app.db import engine
-from app.routers import industries, auth
 from app.errors import register_error_handlers
+from app.mcp_server import mcp_routes, session_manager, set_embeddings_client
+from app.routers import auth, focus, industries, system, tokens
+from app.services.embeddings import EmbeddingsClient
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # при старте: один HTTP-клиент на всё приложение (пул соединений к embedder)
+    # trust_env=False: embedder — внутренний сервис, к нему ходим напрямую, мимо системного прокси
+    # (из переменных HTTP_PROXY/HTTPS_PROXY). Иначе запрос на localhost уходит в прокси и зависает.
+    http = httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=3.0), trust_env=False)
+    app.state.embeddings = EmbeddingsClient(
+        http, settings.embeddings_url, settings.embeddings_model, settings.embeddings_dim
+    )
+    set_embeddings_client(app.state.embeddings)  # тот же клиент для MCP-инструментов
     try:
-        yield
+        # MCP SDK: менеджер Streamable HTTP должен работать всё время жизни приложения
+        async with session_manager.run():
+            yield
     finally:
+        # при остановке: закрыть соединения с embedder и с базой
+        await http.aclose()
         await engine.dispose()
 
+
+# Группы в /docs — как tags в contracts/openapi.yaml
+TAGS = [
+    {"name": "auth", "description": "Регистрация и вход"},
+    {"name": "focus", "description": "Рабочий фокус аналитика — отрасль и текущая задача"},
+    {"name": "tokens", "description": "Ключи доступа для подключения ИИ-ассистента по MCP"},
+    {"name": "system", "description": "Состояние системы"},
+]
+
 app = FastAPI(
-    title="Мониторинг СМИ - API личного кабинета",
+    title="Мониторинг СМИ — API личного кабинета",
     version="0.1.0",
+    description="REST API личного кабинета аналитика. Контракт: contracts/openapi.yaml. MCP-сервер для ИИ-ассистентов — /mcp.",
+    openapi_tags=TAGS,
+    # документация под /api: Caddy проксирует на backend только /api и /mcp
+    openapi_url="/api/openapi.json",
+    docs_url="/api/docs",
+    redoc_url=None,
     lifespan=lifespan,
 )
 
 register_error_handlers(app)
 
+app.include_router(system.router)
 app.include_router(auth.router)
 app.include_router(industries.router)
+app.include_router(focus.router)
+app.include_router(tokens.router)
 
-@app.get("/api/health", tags=["system"], summary="Сервис жив")
-def health_check() -> dict[str, str]:
-    return {"status": "ok"}
+# MCP для ИИ-ассистентов: /mcp (Streamable HTTP) и /mcp/sse (старые клиенты). В OpenAPI не попадает:
+# это не REST, а отдельный протокол со своим описанием инструментов.
+app.router.routes.extend(mcp_routes)

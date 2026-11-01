@@ -1,7 +1,11 @@
 from datetime import datetime
-from sqlalchemy import BigInteger, DateTime, Text, func
+from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Text, func
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column
+from pgvector.sqlalchemy import Vector
+
 from app.db import Base
+from app.config import settings
 
 class Industry(Base):
     __tablename__ = 'industries'
@@ -17,3 +21,62 @@ class User(Base):
     email: Mapped[str] = mapped_column(Text)
     password_hash: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class UserConfig(Base):
+    __tablename__ = "user_config"
+
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    industry_code: Mapped[str | None] = mapped_column(Text, ForeignKey("industries.code"))
+    task_text: Mapped[str] = mapped_column(Text, server_default="")
+    task_embedding: Mapped[list[float] | None] = mapped_column(Vector(settings.embeddings_dim))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ApiToken(Base):
+    """Ключ доступа для MCP. Хранится только SHA-256 хеш ключа, отзыв — через revoked_at."""
+
+    __tablename__ = "api_tokens"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(Text)
+    token_hash: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Source(Base):
+    """Источник новостей. Список ведёт тимлид, backend только читает (для /api/stats)."""
+
+    __tablename__ = "sources"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    name: Mapped[str] = mapped_column(Text)
+    enabled: Mapped[bool] = mapped_column(Boolean)
+
+
+class News(Base):
+    """Новость. Пишут collector и ai-worker, backend только читает.
+
+    Описаны не все колонки, а только нужные бэкенду (статистика и MCP-поиск):
+    модель не создаёт таблицу, поэтому лишние колонки в базе ей не мешают.
+    """
+
+    __tablename__ = "news"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    source_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("sources.id"))
+    url: Mapped[str] = mapped_column(Text)
+    title: Mapped[str] = mapped_column(Text)
+    content: Mapped[str] = mapped_column(Text, server_default="")
+    published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    collected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    status: Mapped[str] = mapped_column(Text)
+    summary: Mapped[str | None] = mapped_column(Text)
+    industry_codes: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default="{}")
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(settings.embeddings_dim))
+    indexed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

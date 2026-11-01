@@ -5,53 +5,55 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.schemas import Error
+
 logger = logging.getLogger(__name__)
 
 
 class AppError(Exception):
     status_code = 400
     code = "validation_error"
-    default_message = "Проверьте данные и попробуйте еще раз"
+    default_message = "Проверьте данные и попробуйте ещё раз."
     default_field: str | None = None
     headers: dict[str, str] | None = None
 
     def __init__(self, message: str | None = None, field: str | None = None):
-        self.message = message
-        self.field = field
+        self.message = message or self.default_message
+        self.field = field or self.default_field
         super().__init__(self.message)
 
 
 class UnauthorizedError(AppError):
     status_code = 401
     code = "unauthorized"
-    default_message = "Сеанс истек. Войдите снова"
+    default_message = "Сеанс истёк. Войдите снова."
     headers = {"WWW-Authenticate": "Bearer"}
 
 
 class InvalidCredentialsError(AppError):
     status_code = 401
     code = "invalid_credentials"
-    default_message = "Неверная почта или пароль. Проверьте раскладку и попробуйте еще раз"
+    default_message = "Неверная почта или пароль. Проверьте раскладку и попробуйте ещё раз."
 
 
 class EmailTakenError(AppError):
     status_code = 409
     code = "email_taken"
-    default_message = "Эта почта уже зарегистрирована. Войдите с ней или укажите другую"
+    default_message = "Эта почта уже зарегистрирована. Войдите с ней или укажите другую."
     default_field = "email"
 
 
 class UnknownIndustryError(AppError):
     status_code = 422
     code = "unknown_industry"
-    default_message = "Такой отрасли нет в списке. Обновите страницу и выберите отрасль заново"
+    default_message = "Такой отрасли нет в списке. Обновите страницу и выберите отрасль заново."
     default_field = "industry_code"
 
 
 class NotFoundError(AppError):
     status_code = 404
     code = "not_found"
-    default_message = "Не найдено"
+    default_message = "Не найдено."
 
 
 def error_response(
@@ -65,6 +67,11 @@ def error_response(
     if field:
         error["field"] = field
     return JSONResponse({"error": error}, status_code=status_code, headers=headers)
+
+
+def responses(*status_codes: int) -> dict:
+    """Описание ошибок для OpenAPI: responses=responses(401, 404) — в /docs появится схема Error."""
+    return {code: {"model": Error} for code in status_codes}
 
 
 FIELD_MESSAGES = {
