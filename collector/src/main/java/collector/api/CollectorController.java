@@ -32,7 +32,8 @@ public class CollectorController {
     @PostMapping("/run")
     public List<AbstractNewsParser.ParseResult> run() {
         List<AbstractNewsParser.ParseResult> results = new ArrayList<>();
-        for (NewsSource source : sourceRepository.findAllByOrderByIdAsc()) {
+        // выключенные в sources источники не опрашиваются
+        for (NewsSource source : sourceRepository.findAllByEnabledTrueOrderByIdAsc()) {
             AbstractNewsParser parser = parsers.stream()
                     .filter(candidate -> candidate.supports(source))
                     .findFirst().orElse(null);
