@@ -1,0 +1,363 @@
+openapi: 3.1.0
+info:
+  title: Мониторинг СМИ — API личного кабинета
+  version: 0.1.0
+  description: |
+    REST API, которым пользуется личный кабинет аналитика (`web/`). Реализует backend (FastAPI), фронт работает
+    по этому контракту с заглушкой (`web/src/mocks/`), пока backend не готов.
+
+    Договорённости:
+    - Все пути начинаются с `/api`. Тела запросов и ответов — JSON, поля в snake_case, даты — ISO 8601 с часовым поясом.
+    - Вход в кабинет — JWT в заголовке `Authorization: Bearer <access_token>`. Токен выдают `/api/auth/register`
+      и `/api/auth/login`. Если токена нет, он истёк или неверный — ответ `401`, кабинет отправляет на страницу входа.
+    - Ошибки всегда в одном формате `Error`: машинный `code` и `message` для человека, на русском, его фронт
+      показывает как есть. Сообщение говорит, что случилось и что делать.
+    - MCP-сервер (`/mcp`) в этот контракт не входит: он работает по протоколу MCP и принимает не JWT кабинета,
+      а ключи доступа, которые аналитик создаёт здесь же через `/api/tokens`.
+servers:
+  - url: /
+tags:
+  - name: auth
+    description: Регистрация и вход
+  - name: focus
+    description: Рабочий фокус аналитика — отрасль и текущая задача
+  - name: tokens
+    description: Ключи доступа для подключения ИИ-ассистента по MCP
+  - name: system
+    description: Состояние системы
+
+paths:
+  /api/health:
+    get:
+      operationId: health
+      tags: [system]
+      summary: Сервис жив
+      security: []
+      responses:
+        "200":
+          description: Backend отвечает
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, const: ok }
+
+  /api/auth/register:
+    post:
+      operationId: register
+      tags: [auth]
+      summary: Регистрация
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Credentials" }
+      responses:
+        "201":
+          description: Пользователь создан, сразу выдан токен входа
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuthResponse" }
+        "409":
+          description: Почта уже зарегистрирована (`code` = `email_taken`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /api/auth/login:
+    post:
+      operationId: login
+      tags: [auth]
+      summary: Вход
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Credentials" }
+      responses:
+        "200":
+          description: Вход выполнен
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuthResponse" }
+        "401":
+          description: Неверная почта или пароль (`code` = `invalid_credentials`). Какое именно поле неверно, не сообщаем.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /api/me:
+    get:
+      operationId: getMe
+      tags: [auth]
+      summary: Текущий пользователь
+      responses:
+        "200":
+          description: Пользователь, которому выдан токен
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/industries:
+    get:
+      operationId: listIndustries
+      tags: [focus]
+      summary: Справочник отраслей
+      description: Отрасли из таблицы `industries`, в порядке для показа в списке.
+      security: []
+      responses:
+        "200":
+          description: Все отрасли
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Industry" }
+
+  /api/focus:
+    get:
+      operationId: getFocus
+      tags: [focus]
+      summary: Фокус пользователя
+      description: Если фокус ещё не задан — `industry_code` равен `null`, `task_text` пустой, `updated_at` равен `null`.
+      responses:
+        "200":
+          description: Текущий фокус
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Focus" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    put:
+      tags: [focus]
+      operationId: updateFocus
+      summary: Сохранить фокус
+      description: |
+        Полностью заменяет фокус. Backend сразу считает вектор задачи (`user_config.task_embedding`) через сервис
+        эмбеддингов, поэтому ответ может прийти не мгновенно — до секунды.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/FocusUpdate" }
+      responses:
+        "200":
+          description: Фокус сохранён
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Focus" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422":
+          description: Неизвестная отрасль (`code` = `unknown_industry`) или слишком длинная задача (`validation_error`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /api/tokens:
+    get:
+      operationId: listTokens
+      tags: [tokens]
+      summary: Ключи доступа пользователя
+      description: Только действующие ключи, новые сверху. Сам ключ не возвращается — он показывается один раз при создании.
+      responses:
+        "200":
+          description: Список ключей
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ApiToken" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [tokens]
+      operationId: createToken
+      summary: Создать ключ доступа
+      description: Возвращает ключ целиком один раз. В базе хранится только его хеш.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TokenCreate" }
+      responses:
+        "201":
+          description: Ключ создан
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiTokenCreated" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /api/tokens/{id}:
+    delete:
+      operationId: revokeToken
+      tags: [tokens]
+      summary: Отозвать ключ
+      description: Ключ перестаёт работать сразу. Строка в базе остаётся с заполненным `revoked_at`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "204":
+          description: Ключ отозван
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: Нет такого действующего ключа у этого пользователя (`code` = `not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /api/stats:
+    get:
+      operationId: getStats
+      tags: [system]
+      summary: Состояние базы новостей
+      responses:
+        "200":
+          description: Счётчики и время последних обновлений
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Stats" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+security:
+  - bearerAuth: []
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  responses:
+    Unauthorized:
+      description: Нет токена, он истёк или неверный (`code` = `unauthorized`)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    ValidationError:
+      description: Данные не прошли проверку (`code` = `validation_error`), в `field` — какое поле
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum: [validation_error, email_taken, invalid_credentials, unauthorized, not_found, unknown_industry]
+            message:
+              type: string
+              description: Текст для человека, на русском
+              examples: ["Неверная почта или пароль. Проверьте раскладку и попробуйте ещё раз."]
+            field:
+              type: string
+              description: Поле запроса, к которому относится ошибка (для validation_error)
+
+    Credentials:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, minLength: 8, maxLength: 128 }
+
+    AuthResponse:
+      type: object
+      required: [access_token, token_type, expires_in, user]
+      properties:
+        access_token: { type: string, description: JWT для заголовка Authorization }
+        token_type: { type: string, const: bearer }
+        expires_in: { type: integer, description: Через сколько секунд токен истечёт, examples: [604800] }
+        user: { $ref: "#/components/schemas/User" }
+
+    User:
+      type: object
+      required: [id, email, created_at]
+      properties:
+        id: { type: integer }
+        email: { type: string, format: email }
+        created_at: { type: string, format: date-time }
+
+    Industry:
+      type: object
+      required: [code, name]
+      properties:
+        code: { type: string, examples: [energy] }
+        name: { type: string, examples: [Энергетика] }
+
+    Focus:
+      type: object
+      required: [industry_code, task_text, updated_at]
+      properties:
+        industry_code: { type: [string, "null"], examples: [energy] }
+        task_text: { type: string, examples: [Анализ рисков Газпрома по поставкам газа в Европу] }
+        updated_at: { type: [string, "null"], format: date-time }
+
+    FocusUpdate:
+      type: object
+      required: [industry_code, task_text]
+      properties:
+        industry_code: { type: [string, "null"], description: "Код из /api/industries или null, чтобы снять отрасль" }
+        task_text: { type: string, maxLength: 2000 }
+
+    ApiToken:
+      type: object
+      required: [id, name, created_at, last_used_at]
+      properties:
+        id: { type: integer }
+        name: { type: string, examples: [Рабочий ноутбук] }
+        created_at: { type: string, format: date-time }
+        last_used_at:
+          type: [string, "null"]
+          format: date-time
+          description: Когда ассистент последний раз подключался с этим ключом; null — ещё ни разу
+
+    TokenCreate:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+
+    ApiTokenCreated:
+      allOf:
+        - $ref: "#/components/schemas/ApiToken"
+        - type: object
+          required: [token]
+          properties:
+            token:
+              type: string
+              description: Ключ целиком. Показывается один раз, потом его не получить.
+              examples: [msmm_3f9c2a7e5b1d4c8f9a0b6e2d7c1f4a3b]
+
+    Stats:
+      type: object
+      required: [news_total, news_by_status, sources_enabled, last_collected_at, last_indexed_at]
+      properties:
+        news_total: { type: integer, description: Всего новостей в базе }
+        news_by_status:
+          type: object
+          required: [new, processing, indexed, skipped, failed]
+          properties:
+            new: { type: integer, description: Ждут обработки }
+            processing: { type: integer }
+            indexed: { type: integer, description: Готовы к поиску }
+            skipped: { type: integer, description: Пустые или слишком короткие }
+            failed: { type: integer, description: Не удалось обработать }
+        sources_enabled: { type: integer, description: Сколько источников включено }
+        last_collected_at: { type: [string, "null"], format: date-time, description: Когда collector последний раз нашёл новость }
+        last_indexed_at: { type: [string, "null"], format: date-time, description: Когда ai-worker последний раз обработал новость }

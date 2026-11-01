@@ -1,0 +1,21 @@
+server:
+  port: 8081
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5433/parser_db
+    username: postgres
+    password: 123
+    hikari:
+      maximum-pool-size: 10
+springdoc:
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true
+  jpa:
+    hibernate:
+      ddl-auto: update
+    properties:
+      hibernate:
+        jdbc:
+          batch_size: 100

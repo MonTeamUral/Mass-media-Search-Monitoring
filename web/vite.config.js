@@ -1,5 +1,5 @@
 import { readdirSync } from 'node:fs';
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 
 // Пути всех файлов папки относительно неё самой
@@ -49,9 +49,17 @@ self.addEventListener('fetch', (event) => {
   };
 }
 
-export default defineConfig({
-  plugins: [react(), serviceWorker()],
-  // относительные пути, чтобы собранный макет работал из любой папки
-  base: './',
-  server: { port: 5173, strictPort: true },
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), '');
+  return {
+    plugins: [react(), serviceWorker()],
+    // относительные пути, чтобы собранный макет работал из любой папки
+    base: './',
+    server: {
+      port: 5173,
+      strictPort: true,
+      // когда заглушка API выключена, /api уходит на настоящий backend
+      proxy: { '/api': env.VITE_API_PROXY || 'http://localhost:8000' },
+    },
+  };
 });

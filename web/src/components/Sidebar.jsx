@@ -1,6 +1,6 @@
 import { NavLink, useLocation } from 'react-router-dom';
 import Icon from './Icon.jsx';
-import { LAST_UPDATE, NAV } from '../nav.js';
+import { LAST_UPDATE, NAV, inCabinet } from '../nav.js';
 import { useOnline } from '../pwa.js';
 // временная вырезка из шаблона; заменить на официальный файл герба
 import emblem from '../assets/emblem.png';
@@ -43,7 +43,9 @@ export default function Sidebar() {
             to={item.to}
             end={item.to === '/'}
             className={({ isActive }) =>
-              isActive || (inEvent && item.to === '/events') ? 'active' : undefined}
+              isActive || (inEvent && item.to === '/events') || (item.to === '/cabinet' && inCabinet(pathname))
+                ? 'active'
+                : undefined}
           >
             <Icon name={item.icon} />
             {item.label}

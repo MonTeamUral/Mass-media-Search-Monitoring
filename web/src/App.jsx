@@ -10,6 +10,10 @@ import Events from './pages/Events.jsx';
 import EventDetail from './pages/EventDetail.jsx';
 import Sources from './pages/Sources.jsx';
 import Assistant from './pages/Assistant.jsx';
+import Login from './pages/Login.jsx';
+import Cabinet from './pages/Cabinet.jsx';
+import Connect from './pages/Connect.jsx';
+import { RequireAuth } from './auth.jsx';
 
 const NOTICE_TIME = 5000;
 
@@ -60,6 +64,10 @@ export default function App() {
               <Route path="/event/:id" element={<EventDetail />} />
               <Route path="/sources" element={<Sources />} />
               <Route path="/assistant" element={<Assistant />} />
+              <Route path="/login" element={<Login mode="login" />} />
+              <Route path="/register" element={<Login mode="register" />} />
+              <Route path="/cabinet" element={<RequireAuth><Cabinet /></RequireAuth>} />
+              <Route path="/cabinet/connect" element={<RequireAuth><Connect /></RequireAuth>} />
               <Route path="*" element={<Home />} />
             </Routes>
           </div>
