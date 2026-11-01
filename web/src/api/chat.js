@@ -1,0 +1,38 @@
+// ТЕСТОВАЯ ВЕРСИЯ: разговор с ассистентом. Ответ приходит потоком событий (text/event-stream),
+// поэтому здесь не api() из client.js, а чтение ответа по кускам.
+
+export async function streamChat({ messages, articleId, onSources, onText, onReset }) {
+  const response = await fetch('/api/assistant/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+    body: JSON.stringify({ messages, article_id: articleId ?? null }),
+  });
+
+  if (!response.ok) {
+    const data = await response.json().catch(() => null);
+    throw new Error(data?.error?.message ?? 'Ассистент не ответил. Попробуйте ещё раз.');
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  // события разделены пустой строкой: «event: имя» и «data: json»
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let end;
+    while ((end = buffer.indexOf('\n\n')) !== -1) {
+      const block = buffer.slice(0, end);
+      buffer = buffer.slice(end + 2);
+      const name = block.match(/^event: (.*)$/m)?.[1];
+      const data = JSON.parse(block.match(/^data: (.*)$/m)?.[1] ?? '{}');
+      if (name === 'sources') onSources(data);
+      else if (name === 'delta') onText(data.text);
+      // модель сбилась на другой язык: начатый ответ стирается, следом придёт новый
+      else if (name === 'reset') onReset();
+      else if (name === 'error') throw new Error(data.message);
+    }
+  }
+}

@@ -1,29 +1,47 @@
+import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useApp } from '../AppContext.jsx';
-import { EVENTS } from '../data.js';
+import { api } from '../api/client.js';
+import { toEvent, useLive } from '../live.jsx';
 import { PriorityBadge, Tags } from '../components/EventList.jsx';
 import Icon from '../components/Icon.jsx';
 
-const RELATED_LIMIT = 4;
-
+// ТЕСТОВАЯ ВЕРСИЯ: статья целиком и похожие по смыслу из backend (/api/news/:id)
 export default function EventDetail() {
   const { id } = useParams();
   const { notify, dismissed, setDismissed } = useApp();
-  const event = EVENTS.find((item) => item.id === Number(id));
+  const { industries } = useLive();
+  const [state, setState] = useState({ loading: true, event: null, content: '', related: [] });
+
+  useEffect(() => {
+    let cancelled = false;
+    setState({ loading: true, event: null, content: '', related: [] });
+    api(`/news/${id}`)
+      .then((item) => {
+        if (cancelled) return;
+        setState({
+          loading: false,
+          event: toEvent(item, industries),
+          content: item.content,
+          related: item.similar.map((similar) => toEvent({ ...similar, url: item.url }, industries)),
+        });
+      })
+      .catch(() => !cancelled && setState({ loading: false, event: null, content: '', related: [] }));
+    return () => { cancelled = true; };
+  }, [id, industries]);
+
+  const { event, content, related } = state;
 
   if (!event) {
     return (
       <>
         <Link className="back-link" to="/events"><Icon name="arrowLeft" /> Назад к списку</Link>
-        <div className="card">Событие не найдено.</div>
+        <div className="card">{state.loading ? 'Загружаем статью...' : 'Статья не найдена.'}</div>
       </>
     );
   }
 
   const isDismissed = dismissed.includes(event.id);
-  const related = EVENTS
-    .filter((item) => item.id !== event.id && item.topics.some((topic) => event.topics.includes(topic)))
-    .slice(0, RELATED_LIMIT);
 
   function toggleDismissed() {
     if (isDismissed) {
@@ -57,23 +75,37 @@ export default function EventDetail() {
 
           <div className="card">
             <h2 className="h-small">Краткое содержание</h2>
-            <p>{event.summary}</p>
+            {event.hasSummary ? <p>{event.summary}</p> : (
+              <p className="muted">
+                Выжимку и отрасли составит GigaChat, ключ ещё не подключён. Ниже текст статьи, собранный с сайта.
+              </p>
+            )}
 
-            <div className="why">
-              <div className="icon-round"><Icon name="shield" /></div>
-              <div>
-                <h2>Почему важно</h2>
-                <ul>
-                  {event.why.map((reason) => <li key={reason}>{reason}</li>)}
-                </ul>
+            {event.why.length > 0 && (
+              <div className="why">
+                <div className="icon-round"><Icon name="shield" /></div>
+                <div>
+                  <h2>Почему важно</h2>
+                  <ul>
+                    {event.why.map((reason) => <li key={reason}>{reason}</li>)}
+                  </ul>
+                </div>
               </div>
-            </div>
+            )}
+          </div>
+
+          <div className="card">
+            <h2 className="h-small">Текст статьи</h2>
+            {content.split(/\n{2,}/).map((paragraph, index) => <p className="article-paragraph" key={index}>{paragraph}</p>)}
           </div>
 
           <div className="btn-row">
             <a className="btn btn-primary" href={event.url} target="_blank" rel="noopener noreferrer">
               Открыть первоисточник <Icon name="external" />
             </a>
+            <Link className="btn" to={`/assistant?article=${event.id}`}>
+              <Icon name="assistant" /> Спросить ассистента
+            </Link>
             <button className="btn" onClick={toggleDismissed}>
               {isDismissed ? 'Вернуть в сводку' : 'Это не важно'}
             </button>
@@ -83,8 +115,8 @@ export default function EventDetail() {
         <div>
           <div className="card">
             <div className="side-head"><PriorityBadge priority={event.priority} /></div>
-            <h2 className="h-small">Другие события по этим темам</h2>
-            {related.length === 0 && <p className="muted">Других событий по этим темам пока нет.</p>}
+            <h2 className="h-small">Похожие по смыслу</h2>
+            {related.length === 0 && <p className="muted">Похожих статей пока нет.</p>}
             <ul className="side-list">
               {related.map((item) => (
                 <li key={item.id}>
@@ -92,7 +124,7 @@ export default function EventDetail() {
                     <div className="icon-box small"><Icon name="doc" /></div>
                     <div>
                       {item.title}
-                      <div className="small muted">{item.time} · {item.source}</div>
+                      <div className="small muted">{item.date}, {item.time} · {item.source}</div>
                     </div>
                   </Link>
                 </li>

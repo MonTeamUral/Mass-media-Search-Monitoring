@@ -7,6 +7,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import collector.entity.NewsPage;
 import collector.repository.NewsPageRepository;
+import collector.pipeline.IndexingQueue;
+import collector.pipeline.RawPageStorage;
 
 import java.io.IOException;
 import java.time.OffsetDateTime;
@@ -16,9 +18,13 @@ import java.util.List;
 public abstract class AbstractNewsParser {
     private static final Logger log = LoggerFactory.getLogger(AbstractNewsParser.class);
     private final NewsPageRepository pageRepository;
+    private final RawPageStorage rawPages;
+    private final IndexingQueue indexingQueue;
 
-    protected AbstractNewsParser(NewsPageRepository pageRepository) {
+    protected AbstractNewsParser(NewsPageRepository pageRepository, RawPageStorage rawPages, IndexingQueue indexingQueue) {
         this.pageRepository = pageRepository;
+        this.rawPages = rawPages;
+        this.indexingQueue = indexingQueue;
     }
 
     /** Позволяет добавить другой тип сайта без изменения контроллера. */
@@ -60,7 +66,15 @@ public abstract class AbstractNewsParser {
                         publishedAt = OffsetDateTime.now();
                     }
 
-                    pageRepository.save(new NewsPage(title, text, source, articleUrl, publishedAt));
+                    if (pageRepository.existsByTitle(title)) {
+                        log.debug("Duplicate title, already saved from another source: {}", articleUrl);
+                        skipped++;
+                        continue;
+                    }
+
+                    String rawKey = rawPages.save(source.getId(), articleUrl, article.outerHtml());
+                    NewsPage page = pageRepository.save(new NewsPage(title, text, source, articleUrl, publishedAt, rawKey));
+                    indexingQueue.publish(page.getId());
                     saved++;
                 } catch (InterruptedException ex) {
                     Thread.currentThread().interrupt();

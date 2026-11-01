@@ -17,6 +17,14 @@ class Settings(BaseSettings):
     gigachat_ca_bundle_file: str | None = None
     gigachat_timeout: float = 60.0
 
+    # ТЕСТОВАЯ ВЕРСИЯ: выжимка через любую модель с API в формате OpenAI (например, локальная Ollama).
+    # gigachat (по умолчанию) или openai
+    llm_provider: str = "gigachat"
+    llm_base_url: str = "http://localhost:11434/v1"
+    llm_model: str = "qwen2.5:7b"
+    llm_api_key: str = "ollama"
+    llm_timeout: float = 120.0
+
     embeddings_url: str = "http://localhost:8080/v1/embeddings"
     embeddings_model: str = "deepvk/USER-bge-m3"
     embeddings_dim: int = 1024
@@ -37,4 +45,6 @@ class Settings(BaseSettings):
 
     @property
     def llm_enabled(self) -> bool:
+        if self.llm_provider == "openai":
+            return True
         return bool(self.gigachat_credentials.strip())

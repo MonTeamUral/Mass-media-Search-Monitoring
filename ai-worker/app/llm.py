@@ -137,3 +137,65 @@ class GigaChatAnnotator:
 
     async def aclose(self) -> None:
         await self._client.aclose()
+
+
+class OpenAICompatibleAnnotator:
+    """ТЕСТОВАЯ ВЕРСИЯ: та же выжимка и отрасли через модель с API в формате OpenAI.
+
+    Временная замена GigaChat, пока нет ключа: например, локальная Ollama с qwen2.5:7b.
+    Ошибки переводятся в те же виды, поэтому повторы и DLQ работают как с GigaChat.
+    """
+
+    def __init__(self, settings: Settings, industries: dict[str, str],
+                 transport: httpx.AsyncBaseTransport | None = None) -> None:
+        self._industries = industries
+        self._schema = response_schema(list(industries))
+        self._system = SYSTEM_PROMPT.format(
+            industries="\n".join(f"{code}: {name}" for code, name in industries.items())
+        ) + "\n\nОтветь только JSON с полями summary и industry_codes."
+        self._model = settings.llm_model
+        self._semaphore = asyncio.Semaphore(settings.gigachat_max_concurrency)
+        self._http = httpx.AsyncClient(
+            base_url=settings.llm_base_url.rstrip("/") + "/",
+            headers={"Authorization": f"Bearer {settings.llm_api_key}"},
+            timeout=settings.llm_timeout,
+            transport=transport,
+        )
+
+    async def annotate(self, title: str, content: str) -> tuple[Annotation, int]:
+        payload = {
+            "model": self._model,
+            "messages": [
+                {"role": "system", "content": self._system},
+                {"role": "user", "content": f"{title}\n\n{content[:MAX_ARTICLE_CHARS]}"},
+            ],
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {"name": "annotation", "schema": self._schema, "strict": True},
+            },
+            "temperature": 0.2,
+        }
+        async with self._semaphore:
+            try:
+                response = await self._http.post("chat/completions", json=payload)
+            except (httpx.TimeoutException, httpx.TransportError) as exc:
+                raise TransientError(f"модель недоступна: {exc!r}") from exc
+
+        if response.status_code == 401:
+            raise AuthError("модель отклонила ключ (401)")
+        if response.status_code == 429 or response.status_code >= 500:
+            raise TransientError(f"модель ответила {response.status_code}")
+        if response.status_code >= 400:
+            raise PermanentError(f"модель отклонила запрос ({response.status_code}): {response.text[:200]}")
+
+        data = response.json()
+        choices = data.get("choices") or []
+        if not choices:
+            raise BadResponseError("модель вернула пустой список ответов")
+        if choices[0].get("finish_reason") == "length":
+            raise BadResponseError("ответ модели обрезан по лимиту токенов")
+        annotation = parse_annotation(choices[0]["message"].get("content"), self._industries)
+        return annotation, (data.get("usage") or {}).get("total_tokens", 0)
+
+    async def aclose(self) -> None:
+        await self._http.aclose()

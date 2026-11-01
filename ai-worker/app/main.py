@@ -13,7 +13,7 @@ from app.config import Settings
 from app.db import Repository
 from app.embedder import EmbeddingsClient
 from app.errors import AuthError
-from app.llm import GigaChatAnnotator
+from app.llm import GigaChatAnnotator, OpenAICompatibleAnnotator
 from app.processor import Outcome, Processor
 
 logger = logging.getLogger("ai_worker")
@@ -34,7 +34,12 @@ class Worker:
         embedder = EmbeddingsClient(settings.embeddings_url, settings.embeddings_model, settings.embeddings_dim)
 
         annotator = None
-        if settings.llm_enabled:
+        if settings.llm_provider == "openai":
+            industries = await repo.industries()
+            annotator = OpenAICompatibleAnnotator(settings, industries)
+            logger.warning("ТЕСТОВАЯ ВЕРСИЯ: вместо GigaChat модель %s через %s, отраслей в справочнике: %s",
+                           settings.llm_model, settings.llm_base_url, len(industries))
+        elif settings.llm_enabled:
             industries = await repo.industries()
             annotator = GigaChatAnnotator(settings, industries)
             logger.info("GigaChat включён: модель %s, отраслей в справочнике: %s",
@@ -159,7 +164,7 @@ class Worker:
     def _log_stats(self) -> None:
         stats = self._stats
         logger.info(
-            "Итого: обработано %s, пропущено %s, ошибок %s, уже были готовы %s, токенов GigaChat %s",
+            "Итого: обработано %s, пропущено %s, ошибок %s, уже были готовы %s, токенов модели %s",
             stats["indexed"], stats["skipped"], stats["failed"], stats["already_done"], stats["tokens"],
         )
 

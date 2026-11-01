@@ -1,7 +1,9 @@
-import { SOURCES } from '../data.js';
+import { useLive } from '../live.jsx';
 import Icon from '../components/Icon.jsx';
 
 export default function Sources() {
+  // ТЕСТОВАЯ ВЕРСИЯ: источники из таблицы sources
+  const { sources: SOURCES } = useLive();
   return (
     <>
       <div className="page-head">
@@ -15,7 +17,7 @@ export default function Sources() {
         <table className="table">
           <thead>
             <tr>
-              <th>Источник</th><th>Вид</th><th>Состояние</th><th>Последний сбор</th><th>Найдено за сутки</th>
+              <th>Источник</th><th>Вид</th><th>Состояние</th><th>Последний сбор</th><th>Найдено за сутки</th><th>Всего</th>
             </tr>
           </thead>
           <tbody>
@@ -30,11 +32,12 @@ export default function Sources() {
                 <td data-label="Вид">{source.kind}</td>
                 <td data-label="Состояние">
                   {source.ok
-                    ? <span className="priority priority-low">Работает</span>
-                    : <span className="priority priority-high">Нет связи</span>}
+                    ? <span className="priority priority-low">Включён</span>
+                    : <span className="priority priority-high">Выключен</span>}
                 </td>
                 <td data-label="Последний сбор">{source.last}</td>
                 <td data-label="Найдено за сутки">{source.found}</td>
+                <td data-label="Всего">{source.total}</td>
               </tr>
             ))}
           </tbody>

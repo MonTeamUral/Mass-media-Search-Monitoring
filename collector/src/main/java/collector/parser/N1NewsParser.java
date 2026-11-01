@@ -5,6 +5,8 @@ import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
 import org.springframework.stereotype.Component;
 import collector.repository.NewsPageRepository;
+import collector.pipeline.IndexingQueue;
+import collector.pipeline.RawPageStorage;
 
 import java.net.URI;
 import java.time.OffsetDateTime;
@@ -22,8 +24,8 @@ public class N1NewsParser extends AbstractNewsParser {
     private static final Set<String> SUPPORTED_HOSTS = Set.of("www.e1.ru", "e1.ru", "74.ru", "www.74.ru");
     private static final Pattern DATE_PUBLISHED = Pattern.compile("\"datePublished\"\\s*:\\s*\"([^\"]+)\"");
 
-    public N1NewsParser(NewsPageRepository pageRepository) {
-        super(pageRepository);
+    public N1NewsParser(NewsPageRepository pageRepository, RawPageStorage rawPages, IndexingQueue indexingQueue) {
+        super(pageRepository, rawPages, indexingQueue);
     }
 
     @Override
