@@ -1,0 +1,4 @@
+# Зависимости для разработки и тестов (в Docker-образ не попадают)
+-r requirements.txt
+pytest>=8.3
+pytest-asyncio>=1.0

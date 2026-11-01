@@ -1,0 +1,39 @@
+from typing import Annotated
+
+import httpx
+from fastapi import Depends, Request
+
+
+class EmbeddingsError(Exception):
+    """Сервис эмбеддингов недоступен или ответил не так, как ожидалось."""
+
+
+class EmbeddingsClient:
+    def __init__(self, http: httpx.AsyncClient, url: str, model: str, dim: int):
+        self.http = http
+        self.url = url
+        self.model = model
+        self.dim = dim
+
+    async def embed(self, texts: list[str]) -> list[list[float]]:
+        try:
+            response = await self.http.post(self.url, json={"input": texts, "model": self.model})
+            response.raise_for_status()
+            items = sorted(response.json()["data"], key=lambda item: item["index"])
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+            raise EmbeddingsError(f"embedder: {exc!r}") from exc
+
+        vectors = [item["embedding"] for item in items]
+        if len(vectors) != len(texts) or any(len(vector) != self.dim for vector in vectors):
+            raise EmbeddingsError("embedder вернул неожиданное число векторов или размерность")
+        return vectors
+
+    async def embed_one(self, text: str) -> list[float]:
+        return (await self.embed([text]))[0]
+
+
+def get_embeddings(request: Request) -> EmbeddingsClient:
+    return request.app.state.embeddings
+
+
+Embeddings = Annotated[EmbeddingsClient, Depends(get_embeddings)]
