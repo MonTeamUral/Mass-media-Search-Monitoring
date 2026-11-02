@@ -1,6 +1,10 @@
 package collector.parser;
 
+import collector.entity.NewsPage;
 import collector.entity.NewsSource;
+import collector.pipeline.IndexingQueue;
+import collector.pipeline.RawPageStorage;
+import collector.repository.NewsPageRepository;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.jsoup.parser.Parser;
@@ -10,12 +14,19 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 class RssNewsParserTest {
     private static final String FEED = """
@@ -102,9 +113,50 @@ class RssNewsParserTest {
         assertEquals("Власти опубликовали проект бюджета на 2027 год.\n\nДефицит снова будет.", article.text());
         assertEquals(OffsetDateTime.parse("2026-11-02T16:06:57+05:00"), article.publishedAt());
 
-        // статья из чужой рубрики не сохраняется, и ее страница больше не скачивается
+        // статья из чужой рубрики не сохраняется
         assertNull(parser.readArticle(source, feed, "https://news.test/4", 0));
-        assertEquals(List.of("https://news.test/1", "https://news.test/3"), parser.extractArticleLinks(feed, source));
+    }
+
+    @Test
+    void limitCountsOnlyDownloadedArticlesAndIgnoredAreNotDownloadedAgain() {
+        Set<String> savedUrls = new HashSet<>(Set.of("https://news.test/1"));
+        NewsPageRepository pages = mock(NewsPageRepository.class);
+        when(pages.existsByUrl(anyString())).thenAnswer(call -> savedUrls.contains(call.<String>getArgument(0)));
+        when(pages.save(any(NewsPage.class))).thenAnswer(call -> {
+            NewsPage page = call.getArgument(0);
+            ReflectionTestUtils.setField(page, "id", 100L);
+            savedUrls.add(page.getUrl());
+            return page;
+        });
+        IndexingQueue queue = mock(IndexingQueue.class);
+        RssNewsParser parser = new RssNewsParser(pages, mock(RawPageStorage.class), queue) {
+            @Override
+            protected Document loadListing(String url) {
+                return feed;
+            }
+
+            @Override
+            protected Document loadPage(String url) {
+                loaded.add(url);
+                return Jsoup.parse(PAGES.get(url), url);
+            }
+        };
+        NewsSource source = source("Экономика", "Финансы");
+        ReflectionTestUtils.setField(source, "id", 7L);
+
+        // статья 1 уже в базе и в лимит не входит: скачивается следующая, 3
+        var first = parser.parse(source, 1, 0);
+        assertEquals(1, first.saved());
+        assertEquals(1, first.alreadyExists());
+        verify(queue).publish(100L);
+
+        // на следующем обходе дочитывается 4, она из чужой рубрики
+        assertEquals(1, parser.parse(source, 1, 0).filtered());
+
+        // третий обход ничего не скачивает
+        var third = parser.parse(source, 1, 0);
+        assertEquals(3, third.alreadyExists());
+        assertEquals(List.of("https://news.test/3", "https://news.test/4"), loaded);
     }
 
     @Test

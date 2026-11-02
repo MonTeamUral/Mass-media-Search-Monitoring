@@ -15,7 +15,11 @@ import collector.pipeline.RawPageStorage;
 import java.io.IOException;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -23,9 +27,19 @@ import java.util.regex.Pattern;
 public abstract class AbstractNewsParser {
     private static final Logger log = LoggerFactory.getLogger(AbstractNewsParser.class);
     private static final Pattern DATE_PUBLISHED = Pattern.compile("\"datePublished\"\\s*:\\s*\"([^\"]+)\"");
+    private static final int IGNORED_LIMIT = 10_000;
     private final NewsPageRepository pageRepository;
     private final RawPageStorage rawPages;
     private final IndexingQueue indexingQueue;
+    // Статьи, которые скачивались, но не сохранены: дубль по заголовку или чужая рубрика. Запоминаются,
+    // чтобы не скачивать их на каждом обходе. После перезапуска список пустой, и они проверяются один раз заново.
+    private final Set<String> ignored = Collections.synchronizedSet(Collections.newSetFromMap(
+            new LinkedHashMap<>() {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
+                    return size() > IGNORED_LIMIT;
+                }
+            }));
 
     protected AbstractNewsParser(NewsPageRepository pageRepository, RawPageStorage rawPages, IndexingQueue indexingQueue) {
         this.pageRepository = pageRepository;
@@ -48,15 +62,21 @@ public abstract class AbstractNewsParser {
             List<String> articleUrls = extractArticleLinks(listing, source);
             found = articleUrls.size();
 
-            for (String articleUrl : articleUrls.stream().limit(maxArticles).toList()) {
+            // лимит считает только скачанные статьи: уже известные пропускаются без запроса к сайту,
+            // поэтому лента, где за 15 минут вышло больше статей, чем лимит, дочитывается на следующих обходах
+            int downloaded = 0;
+            for (String articleUrl : articleUrls) {
+                if (downloaded >= maxArticles) break;
                 try {
-                    if (pageRepository.existsByUrl(articleUrl)) {
+                    if (ignored.contains(articleUrl) || pageRepository.existsByUrl(articleUrl)) {
                         skipped++;
                         continue;
                     }
 
+                    downloaded++;
                     Article article = readArticle(source, listing, articleUrl, delayMs);
                     if (article == null) {
+                        ignored.add(articleUrl);
                         filtered++;
                         continue;
                     }
@@ -75,6 +95,7 @@ public abstract class AbstractNewsParser {
 
                     if (pageRepository.existsByTitle(article.title())) {
                         log.debug("Duplicate title, already saved from another source: {}", articleUrl);
+                        ignored.add(articleUrl);
                         skipped++;
                         continue;
                     }

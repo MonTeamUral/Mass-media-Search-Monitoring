@@ -18,12 +18,8 @@ import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -36,17 +32,7 @@ import java.util.stream.Stream;
  */
 @Component
 public class RssNewsParser extends AbstractNewsParser {
-    // статьи из чужих рубрик, узнанные по странице, запоминаются, чтобы не скачивать их на каждом обходе
-    private static final int REJECTED_LIMIT = 5000;
-
     private final ObjectMapper json = new ObjectMapper();
-    private final Set<String> rejected = Collections.synchronizedSet(Collections.newSetFromMap(
-            new LinkedHashMap<>() {
-                @Override
-                protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
-                    return size() > REJECTED_LIMIT;
-                }
-            }));
 
     public RssNewsParser(NewsPageRepository pageRepository, RawPageStorage rawPages, IndexingQueue indexingQueue) {
         super(pageRepository, rawPages, indexingQueue);
@@ -68,7 +54,7 @@ public class RssNewsParser extends AbstractNewsParser {
         LinkedHashSet<String> links = new LinkedHashSet<>();
         for (Element item : listing.select("item")) {
             String link = childText(item, "link");
-            if (link.isBlank() || rejected.contains(link)) continue;
+            if (link.isBlank()) continue;
             // рубрика есть в ленте: статьи из других рубрик даже не скачиваются
             List<String> categories = categories(item);
             if (!categories.isEmpty() && !accepts(source, categories)) continue;
@@ -93,10 +79,8 @@ public class RssNewsParser extends AbstractNewsParser {
 
         if (delayMs > 0) Thread.sleep(delayMs);
         Document page = loadPage(url);
-        if (categoryFromPage && !accepts(source, pageCategories(page))) {
-            rejected.add(url);
-            return null;
-        }
+        // чужая рубрика: базовый парсер запомнит адрес и больше эту страницу не скачает
+        if (categoryFromPage && !accepts(source, pageCategories(page))) return null;
         // в description бывает и анонс, и весь текст (Банк России): берется более длинный вариант
         String pageText = extractText(page);
         String text = pageText.length() >= feedText.length() ? pageText : feedText;
