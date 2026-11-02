@@ -46,14 +46,21 @@ RELEVANCE_MIN = 0.38
 # Код в ответе: модель всё-таки взялась за постороннюю задачу
 CODE = re.compile(r"```|^\s*(def |import |class |from \w+ import |print\()", re.MULTILINE)
 # Отдельный короткий запрос к модели перед ответом: относится ли вопрос к содержанию новостей.
-# Маленькая модель не всегда соблюдает запрет из основной инструкции, а на такой простой вопрос отвечает надёжно.
-TOPIC_CHECK_PROMPT = """Ты проверяешь сообщения пользователя для ассистента, который отвечает только по экономическим новостям.
-Подходит: вопрос о содержании новостей, просьба пересказать, объяснить, уточнить факты или цифры,
-сравнить статьи, оценить последствия для экономики, людей, отраслей или регионов, а также короткие уточнения
-вроде «а подробнее?» или «кого это коснётся?».
-Не подходит: просьба написать программный код, стихи, рассказ, шутку, решить задачу или пример,
-перевести текст, поговорить на темы, не связанные с новостями.
+# Маленькая модель не всегда соблюдает запрет из основной инструкции, а на такой простой вопрос отвечает надежно.
+# Модель видит статьи разговора и прошлые вопросы: без них GigaChat отказывал на вопросы по теме статьи
+# («как ИИ влияет на пенсии» в разговоре о статье про ИИ и пенсии). Отсекаются только явно посторонние просьбы.
+TOPIC_CHECK_PROMPT = """Ты проверяешь сообщения пользователя для ассистента, который отвечает по собранным экономическим новостям.
+Тебе дают статьи, о которых идет разговор, прошлые вопросы пользователя и новое сообщение.
+Подходит любой вопрос, связанный с этими статьями, их темой или экономикой: пересказать, объяснить,
+уточнить факты и цифры, сравнить, оценить последствия для экономики, денег, пенсий, цен, работы, людей,
+отраслей или регионов, в том числе влияние технологий, ИИ, законов и событий. Подходят и короткие
+уточнения вроде «а подробнее?» или «кого это коснется?».
+Не подходит только явно посторонняя просьба: написать программный код, стихи, рассказ или шутку,
+решить задачу или пример, перевести текст, поговорить на тему, никак не связанную с новостями.
+Если сомневаешься, считай, что подходит.
 Ответь JSON с полем on_topic: true, если сообщение подходит, иначе false."""
+# сколько прошлых вопросов пользователя видит проверка
+TOPIC_CHECK_HISTORY = 2
 TOPIC_CHECK_SCHEMA = {"type": "object", "properties": {"on_topic": {"type": "boolean"}},
                       "required": ["on_topic"], "additionalProperties": False}
 
@@ -124,11 +131,25 @@ async def find_articles(request: ChatRequest) -> list:
     return [row for row in rows if row["similarity"] >= RELEVANCE_MIN]
 
 
-async def is_on_topic(question: str) -> bool:
+def topic_check_context(request: ChatRequest, articles: list) -> str:
+    """Что видит проверка темы: статьи разговора, прошлые вопросы и новое сообщение."""
+    questions = [message.content for message in request.messages if message.role == "user"]
+    parts = ["Статьи, о которых идет разговор:\n" + "\n".join(f"- «{row['title']}»" for row in articles)]
+    previous = questions[:-1][-TOPIC_CHECK_HISTORY:]
+    if previous:
+        parts.append("Прошлые вопросы пользователя:\n" + "\n".join(f"- {question}" for question in previous))
+    parts.append(f"Новое сообщение: {questions[-1]}")
+    return "\n\n".join(parts)
+
+
+async def is_on_topic(request: ChatRequest, articles: list) -> bool:
     """True, если вопрос о новостях. При сбое модели пропускаем: дальше сработают инструкция и проверка кода."""
     payload = {
         "model": settings.llm_model,
-        "messages": [{"role": "system", "content": TOPIC_CHECK_PROMPT}, {"role": "user", "content": question}],
+        "messages": [
+            {"role": "system", "content": TOPIC_CHECK_PROMPT},
+            {"role": "user", "content": topic_check_context(request, articles)},
+        ],
         "response_format": {"type": "json_schema",
                             "json_schema": {"name": "topic_check", "schema": TOPIC_CHECK_SCHEMA, "strict": True}},
         "temperature": 0,
@@ -155,7 +176,7 @@ async def stream_answer(request: ChatRequest, articles: list) -> AsyncIterator[s
         for n, row in enumerate(articles, start=1)
     ]
     # на постороннюю просьбу отказ без списка источников: отказ ни на какую статью не опирается
-    if not articles or not await is_on_topic(request.messages[-1].content):
+    if not articles or not await is_on_topic(request, articles):
         yield event("sources", [])
         yield event("delta", {"text": OFF_TOPIC})
         yield event("done", {})
