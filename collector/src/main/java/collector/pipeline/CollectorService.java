@@ -45,7 +45,7 @@ public class CollectorService {
 
     public List<AbstractNewsParser.ParseResult> runAll() {
         if (!running.tryLock()) {
-            return List.of(new AbstractNewsParser.ParseResult("all", 0, 0, 0, 0, "Обход уже идёт"));
+            return List.of(new AbstractNewsParser.ParseResult("all", 0, 0, 0, 0, 0, "Обход уже идёт"));
         }
         try {
             List<AbstractNewsParser.ParseResult> results = new ArrayList<>();
@@ -56,7 +56,7 @@ public class CollectorService {
                         .findFirst().orElse(null);
 
                 if (parser == null) {
-                    results.add(new AbstractNewsParser.ParseResult(source.getName(), 0, 0, 0, 0, "No parser supports this source"));
+                    results.add(new AbstractNewsParser.ParseResult(source.getName(), 0, 0, 0, 0, 0, "No parser supports this source"));
                     continue;
                 }
                 results.add(parser.parse(source, articlesPerSource, delayMs));

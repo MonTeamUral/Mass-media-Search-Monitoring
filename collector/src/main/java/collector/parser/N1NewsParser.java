@@ -9,20 +9,17 @@ import collector.pipeline.IndexingQueue;
 import collector.pipeline.RawPageStorage;
 
 import java.net.URI;
-import java.time.OffsetDateTime;
-import java.time.format.DateTimeParseException;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Set;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
-/** Один парсер для E1.RU и 74.RU с одинаковой HTML-структурой. */
+/**
+ * Разделы экономики городов сети N1 (E1.RU, 74.RU, 72.RU, 59.RU, UFA1.RU и другие): верстка у всех одна.
+ * Сайт сети узнается по адресу раздела /text/economics/, поэтому новый город добавляется только строкой в sources.
+ */
 @Component
 public class N1NewsParser extends AbstractNewsParser {
-    private static final Set<String> SUPPORTED_HOSTS = Set.of("www.e1.ru", "e1.ru", "74.ru", "www.74.ru");
-    private static final Pattern DATE_PUBLISHED = Pattern.compile("\"datePublished\"\\s*:\\s*\"([^\"]+)\"");
+    private static final String SECTION = "/text/economics/";
 
     public N1NewsParser(NewsPageRepository pageRepository, RawPageStorage rawPages, IndexingQueue indexingQueue) {
         super(pageRepository, rawPages, indexingQueue);
@@ -32,16 +29,15 @@ public class N1NewsParser extends AbstractNewsParser {
     public boolean supports(NewsSource source) {
         try {
             URI uri = URI.create(source.getUrl());
-            return SUPPORTED_HOSTS.contains(uri.getHost()) &&
-                    "/text/economics/".equals(uri.getPath());
+            return "html".equals(source.getKind()) && SECTION.equals(uri.getPath());
         } catch (IllegalArgumentException ex) {
             return false;
         }
     }
 
     @Override
-    protected List<String> extractArticleLinks(Document listing, String sourceUrl) {
-        String host = URI.create(sourceUrl).getHost();
+    protected List<String> extractArticleLinks(Document listing, NewsSource source) {
+        String host = URI.create(source.getUrl()).getHost();
         LinkedHashSet<String> links = new LinkedHashSet<>();
         for (Element link : listing.select("a[href]")) {
             try {
@@ -72,27 +68,5 @@ public class N1NewsParser extends AbstractNewsParser {
                 .map(String::trim)
                 .filter(value -> !value.isBlank())
                 .collect(Collectors.joining("\n\n"));
-    }
-
-    /** Дата берётся из разметки schema.org (datePublished), запасной вариант: первый тег time с атрибутом datetime. */
-    @Override
-    protected OffsetDateTime extractPublishedAt(Document article) {
-        for (Element script : article.select("script[type=application/ld+json]")) {
-            Matcher matcher = DATE_PUBLISHED.matcher(script.data());
-            if (matcher.find()) {
-                OffsetDateTime date = parseDate(matcher.group(1));
-                if (date != null) return date;
-            }
-        }
-        Element time = article.selectFirst("time[datetime]");
-        return time == null ? null : parseDate(time.attr("datetime"));
-    }
-
-    private static OffsetDateTime parseDate(String value) {
-        try {
-            return OffsetDateTime.parse(value.trim());
-        } catch (DateTimeParseException ex) {
-            return null;
-        }
     }
 }

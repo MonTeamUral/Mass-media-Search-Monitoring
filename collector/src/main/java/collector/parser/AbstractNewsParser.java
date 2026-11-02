@@ -1,8 +1,10 @@
 package collector.parser;
 
 import collector.entity.NewsSource;
+import org.jsoup.Connection;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
+import org.jsoup.nodes.Element;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import collector.entity.NewsPage;
@@ -12,11 +14,15 @@ import collector.pipeline.RawPageStorage;
 
 import java.io.IOException;
 import java.time.OffsetDateTime;
+import java.time.format.DateTimeParseException;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** Template Method: общий алгоритм, конкретный парсер задаёт правила извлечения. */
 public abstract class AbstractNewsParser {
     private static final Logger log = LoggerFactory.getLogger(AbstractNewsParser.class);
+    private static final Pattern DATE_PUBLISHED = Pattern.compile("\"datePublished\"\\s*:\\s*\"([^\"]+)\"");
     private final NewsPageRepository pageRepository;
     private final RawPageStorage rawPages;
     private final IndexingQueue indexingQueue;
@@ -34,11 +40,12 @@ public abstract class AbstractNewsParser {
         int found = 0;
         int saved = 0;
         int skipped = 0;
+        int filtered = 0;
         int failed = 0;
 
         try {
-            Document listing = loadPage(source.getUrl());
-            List<String> articleUrls = extractArticleLinks(listing, source.getUrl());
+            Document listing = loadListing(source.getUrl());
+            List<String> articleUrls = extractArticleLinks(listing, source);
             found = articleUrls.size();
 
             for (String articleUrl : articleUrls.stream().limit(maxArticles).toList()) {
@@ -48,65 +55,109 @@ public abstract class AbstractNewsParser {
                         continue;
                     }
 
-                    if (delayMs > 0) Thread.sleep(delayMs);
-                    Document article = loadPage(articleUrl);
-                    String title = extractTitle(article);
-                    String text = extractText(article);
-
-                    if (title.isBlank() || text.isBlank()) {
+                    Article article = readArticle(source, listing, articleUrl, delayMs);
+                    if (article == null) {
+                        filtered++;
+                        continue;
+                    }
+                    if (article.title().isBlank() || article.text().isBlank()) {
                         log.warn("Missing title or content: {}", articleUrl);
                         failed++;
                         continue;
                     }
 
                     // в news дата публикации обязательна: если на странице её нет, берём время сбора
-                    OffsetDateTime publishedAt = extractPublishedAt(article);
+                    OffsetDateTime publishedAt = article.publishedAt();
                     if (publishedAt == null) {
                         log.info("No publication date, using collection time: {}", articleUrl);
                         publishedAt = OffsetDateTime.now();
                     }
 
-                    if (pageRepository.existsByTitle(title)) {
+                    if (pageRepository.existsByTitle(article.title())) {
                         log.debug("Duplicate title, already saved from another source: {}", articleUrl);
                         skipped++;
                         continue;
                     }
 
-                    String rawKey = rawPages.save(source.getId(), articleUrl, article.outerHtml());
-                    NewsPage page = pageRepository.save(new NewsPage(title, text, source, articleUrl, publishedAt, rawKey));
+                    String rawKey = rawPages.save(source.getId(), articleUrl, article.raw());
+                    NewsPage page = pageRepository.save(
+                            new NewsPage(article.title(), article.text(), source, articleUrl, publishedAt, rawKey));
                     indexingQueue.publish(page.getId());
                     saved++;
                 } catch (InterruptedException ex) {
                     Thread.currentThread().interrupt();
-                    return new ParseResult(source.getName(), found, saved, skipped, failed + 1,
+                    return new ParseResult(source.getName(), found, saved, skipped, filtered, failed + 1,
                             "Interrupted");
                 } catch (IOException | RuntimeException ex) {
                     failed++;
                     log.warn("Failed article {}: {}", articleUrl, ex.toString());
                 }
             }
-            return new ParseResult(source.getName(), found, saved, skipped, failed, null);
+            return new ParseResult(source.getName(), found, saved, skipped, filtered, failed, null);
         } catch (IOException | RuntimeException ex) {
             log.warn("Failed source {}: {}", source.getUrl(), ex.toString());
-            return new ParseResult(source.getName(), found, saved, skipped, failed, ex.getMessage());
+            return new ParseResult(source.getName(), found, saved, skipped, filtered, failed, ex.getMessage());
         }
     }
 
-    protected Document loadPage(String url) throws IOException {
+    protected Connection connect(String url) {
         return Jsoup.connect(url)
                 .userAgent("Mozilla/5.0 (compatible; MSMMCollector/0.2; educational project)")
-                .timeout(15_000)
-                .get();
+                .timeout(15_000);
     }
 
-    protected abstract List<String> extractArticleLinks(Document listing, String sourceUrl);
+    protected Document loadPage(String url) throws IOException {
+        return connect(url).get();
+    }
+
+    /** Страница со списком статей. Парсер RSS читает ее как XML. */
+    protected Document loadListing(String url) throws IOException {
+        return loadPage(url);
+    }
+
+    /**
+     * Статья по адресу из списка. По умолчанию скачивается ее страница. Возвращает null, если статья
+     * не из нужных рубрик источника: такие не сохраняются и не считаются ошибкой.
+     */
+    protected Article readArticle(NewsSource source, Document listing, String url, long delayMs)
+            throws IOException, InterruptedException {
+        if (delayMs > 0) Thread.sleep(delayMs);
+        Document page = loadPage(url);
+        return new Article(extractTitle(page), extractText(page), extractPublishedAt(page), page.outerHtml());
+    }
+
+    protected abstract List<String> extractArticleLinks(Document listing, NewsSource source);
     protected abstract String extractTitle(Document article);
     protected abstract String extractText(Document article);
 
-    /** Дата публикации статьи или null, если на странице её нет. */
+    /**
+     * Дата публикации статьи или null, если на странице ее нет. Берется из разметки schema.org (datePublished),
+     * запасной вариант: первый тег time с атрибутом datetime.
+     */
     protected OffsetDateTime extractPublishedAt(Document article) {
-        return null;
+        for (Element script : article.select("script[type=application/ld+json]")) {
+            Matcher matcher = DATE_PUBLISHED.matcher(script.data());
+            if (matcher.find()) {
+                OffsetDateTime date = parseDate(matcher.group(1));
+                if (date != null) return date;
+            }
+        }
+        Element time = article.selectFirst("time[datetime]");
+        return time == null ? null : parseDate(time.attr("datetime"));
     }
 
-    public record ParseResult(String source, int linksFound, int saved, int alreadyExists, int failed, String error) { }
+    protected static OffsetDateTime parseDate(String value) {
+        try {
+            return OffsetDateTime.parse(value.trim());
+        } catch (DateTimeParseException ex) {
+            return null;
+        }
+    }
+
+    /** Статья перед сохранением. raw – то, что уходит копией в S3: страница статьи или элемент ленты. */
+    public record Article(String title, String text, OffsetDateTime publishedAt, String raw) { }
+
+    /** filtered: статьи не из нужных рубрик источника. */
+    public record ParseResult(String source, int linksFound, int saved, int alreadyExists, int filtered, int failed,
+                              String error) { }
 }
