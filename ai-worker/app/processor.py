@@ -11,7 +11,7 @@ from app.config import Settings
 from app.db import NewsRow
 from app.errors import AuthError, BadResponseError, PermanentError, TransientError
 from app.llm import Annotation, SummaryCheck
-from app.priority import OFFICIAL, priority
+from app.priority import OFFICIAL, confirm_region, priority
 
 logger = logging.getLogger(__name__)
 
@@ -148,7 +148,8 @@ class Processor:
                 check, spent = await self._verify(row, annotation.summary)
                 tokens += spent
 
-        factors = annotation.flags + ([OFFICIAL] if row.source_trust == OFFICIAL else [])
+        factors = (confirm_region(annotation.flags, row.title, row.content)
+                   + ([OFFICIAL] if row.source_trust == OFFICIAL else []))
         assessment = Assessment(
             priority=priority(factors),
             reasons=annotation.reasons,

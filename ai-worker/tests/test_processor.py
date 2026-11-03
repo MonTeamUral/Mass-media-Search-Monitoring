@@ -279,6 +279,29 @@ async def test_official_source_adds_factor():
     assert repo.assessment.factors == ["macro", "official"] and repo.assessment.priority == "medium"
 
 
+async def test_region_without_region_places_is_dropped():
+    roads = Annotation(summary="Правительство выделит средства на дороги в Дагестане.", industry_codes=["construction"],
+                       flags=["government", "region", "scale"], reasons=["Решение правительства."])
+    repo = FakeRepo(make_row())
+    processor, _ = make_processor(repo, FakeEmbedder(), FakeAnnotator(roads))
+
+    await processor.process(1)
+
+    assert repo.assessment.factors == ["government", "scale"]
+
+
+async def test_region_with_region_places_is_kept():
+    debt = Annotation(summary="Тюменская область увеличит госдолг.", industry_codes=["macro"],
+                      flags=["government", "region"], reasons=["Бюджет региона."])
+    row = make_row(content="Власти Тюменской области планируют выпустить облигации. " * 10)
+    repo = FakeRepo(row)
+    processor, _ = make_processor(repo, FakeEmbedder(), FakeAnnotator(debt))
+
+    await processor.process(1)
+
+    assert repo.assessment.factors == ["government", "region"] and repo.assessment.priority == "high"
+
+
 @pytest.mark.parametrize("factors, expected", [
     (["government", "scale"], "high"),
     (["region", "scale"], "high"),
