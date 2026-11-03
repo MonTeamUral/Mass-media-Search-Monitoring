@@ -38,13 +38,15 @@ export default function EventDetail() {
           event: toEvent(item, industries),
           content: item.content,
           related: item.similar.map((similar) => toEvent({ ...similar, url: item.url }, industries)),
+          // страница, которую скачал collector (Garage). Сайт мог ее изменить или удалить
+          hasOriginal: Boolean(item.raw_key),
         });
       })
       .catch(() => !cancelled && setState({ loading: false, event: null, content: '', related: [] }));
     return () => { cancelled = true; };
   }, [id, industries]);
 
-  const { event, content, related } = state;
+  const { event, content, related, hasOriginal } = state;
 
   if (!event) {
     return (
@@ -133,6 +135,11 @@ export default function EventDetail() {
             <a className="btn btn-primary" href={event.url} target="_blank" rel="noopener noreferrer">
               Открыть первоисточник <Icon name="external" />
             </a>
+            {hasOriginal && (
+              <a className="btn" href={`/api/news/${event.id}/original`} target="_blank" rel="noopener noreferrer">
+                Сохраненный оригинал <Icon name="external" />
+              </a>
+            )}
             <Link className="btn" to={`/assistant?article=${event.id}`}>
               <Icon name="assistant" /> Спросить ассистента
             </Link>

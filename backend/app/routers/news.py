@@ -1,8 +1,13 @@
 """Новости и источники для экранов кабинета. В контракте их пока нет: это тестовая версия."""
 
-from fastapi import APIRouter, Query
+import html
+import re
 
-from app import db
+import httpx
+from fastapi import APIRouter, Query
+from fastapi.responses import Response
+
+from app import db, raw_pages
 from app.embeddings import embed
 from app.errors import ApiError, not_found
 
@@ -67,6 +72,42 @@ async def get_news(news_id: int) -> dict:
         )
     item["similar"] = [news_item(similar_row) for similar_row in similar]
     return item
+
+
+# Чужая страница открывается с адреса кабинета, поэтому ее скрипты не должны выполняться: иначе они
+# прочитали бы токен входа из localStorage. sandbox запрещает скрипты и формы и дает странице отдельный
+# источник; ссылки в новой вкладке открываются уже без ограничений
+ORIGINAL_HEADERS = {
+    "Content-Security-Policy": "sandbox allow-popups allow-popups-to-escape-sandbox",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+}
+HEAD_TAG = re.compile(rb"<head(\s[^>]*)?>", re.IGNORECASE)
+
+
+@router.get("/news/{news_id}/original")
+async def original_page(news_id: int) -> Response:
+    """Страница статьи в том виде, в каком ее скачал collector."""
+    row = await db.pool().fetchrow("SELECT url, raw_key FROM news WHERE id = $1", news_id)
+    if row is None:
+        raise not_found("Новость не найдена: возможно, её удалили. Вернитесь к списку.")
+    if not row["raw_key"]:
+        raise not_found("Collector не сохранил страницу этой статьи. Откройте первоисточник.")
+    if not raw_pages.configured():
+        raise ApiError(503, "storage_unavailable", "Хранилище страниц не подключено к backend.")
+    try:
+        page = await raw_pages.fetch(row["raw_key"])
+    except raw_pages.RawPageMissing:
+        raise not_found("Сохраненной страницы нет в хранилище. Откройте первоисточник.")
+    except httpx.HTTPError:
+        raise ApiError(503, "storage_unavailable", "Хранилище страниц не отвечает. Попробуйте через минуту.")
+
+    # картинки и стили с относительными адресами грузятся с сайта статьи
+    base = f'<base href="{html.escape(row["url"])}">'.encode()
+    match = HEAD_TAG.search(page)
+    page = page[:match.end()] + base + page[match.end():] if match else base + page
+    # collector сохраняет текст в UTF-8, даже если в meta страницы указана другая кодировка
+    return Response(page, media_type="text/html; charset=utf-8", headers=ORIGINAL_HEADERS)
 
 
 @router.get("/sources")

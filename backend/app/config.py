@@ -17,6 +17,13 @@ class Settings(BaseSettings):
     llm_api_key: str = "ollama"
     # ТЕСТОВАЯ ВЕРСИЯ: поиск в интернете для чата (SearXNG). Пусто: ассистент отвечает только по статьям
     search_url: str = ""
+    # ТЕСТОВАЯ ВЕРСИЯ: сохраненные страницы статей в Garage (S3), ключ только на чтение.
+    # Пусто: ссылка «Сохраненный оригинал» отвечает, что хранилище не подключено
+    s3_endpoint: str = ""
+    s3_region: str = "garage"
+    s3_bucket: str = "raw-pages"
+    s3_access_key_id: str = ""
+    s3_secret_access_key: str = ""
 
     @property
     def async_database_url(self) -> str:

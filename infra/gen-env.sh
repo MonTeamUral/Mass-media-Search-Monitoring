@@ -21,6 +21,8 @@ sed -e "s/^POSTGRES_PASSWORD=$/POSTGRES_PASSWORD=$(hex 24)/" \
     -e "s/^GARAGE_RPC_SECRET=$/GARAGE_RPC_SECRET=$(hex 32)/" \
     -e "s/^S3_ACCESS_KEY_ID=$/S3_ACCESS_KEY_ID=GK$(hex 12)/" \
     -e "s/^S3_SECRET_ACCESS_KEY=$/S3_SECRET_ACCESS_KEY=$(hex 32)/" \
+    -e "s/^S3_BACKEND_ACCESS_KEY_ID=$/S3_BACKEND_ACCESS_KEY_ID=GK$(hex 12)/" \
+    -e "s/^S3_BACKEND_SECRET_ACCESS_KEY=$/S3_BACKEND_SECRET_ACCESS_KEY=$(hex 32)/" \
     -e "s/^JWT_SECRET=$/JWT_SECRET=$(hex 32)/" \
     .env.example >.env
 chmod 600 .env
