@@ -1,13 +1,19 @@
 """ТЕСТОВАЯ ВЕРСИЯ: поиск в интернете для чата ассистента.
 
 Поиск идет через SearXNG (сервис searxng в docker-compose.live-demo.yml): он опрашивает несколько поисковиков
-и отдает результаты в JSON. С первых страниц выдачи берется основной текст, чтобы модель могла объяснить то,
-чего нет в собранных статьях. Если страница не открылась, остается короткий фрагмент из выдачи поисковика.
+и отдает результаты в JSON. С первых страниц выдачи берется основной текст и дата публикации, чтобы модель
+могла объяснить то, чего нет в собранных статьях. Если страница не открылась, остается короткий фрагмент
+из выдачи поисковика.
+
+У каждого сайта есть надежность: официальный (госорганы, регуляторы, биржи), СМИ (крупные издания
+и информагентства) или прочее. Официальные и СМИ идут в ответ первыми. Соцсети, форумы и блог-платформы
+отбрасываются совсем: там пишет кто угодно, и проверить автора нельзя.
 """
 
 import asyncio
 import logging
 from dataclasses import dataclass
+from datetime import date, datetime, timedelta
 from urllib.parse import urlparse
 
 import httpx
@@ -17,14 +23,44 @@ from app.config import settings
 
 logger = logging.getLogger(__name__)
 
-# сколько результатов получает модель и сколько символов текста с каждой страницы
+# сколько результатов получает модель, из скольких первых результатов выдачи они выбираются
+# и сколько символов текста берется с каждой страницы
 RESULTS = 4
+CANDIDATES = 10
 PAGE_CHARS = 2500
 SEARCH_TIMEOUT = 15
 PAGE_TIMEOUT = 8
 # страницы больше этого не разбираются: скорее всего, это файлы, а не статьи
 PAGE_MAX_BYTES = 3_000_000
+# страница старше этого помечается для модели как, возможно, устаревшая
+OLD_AFTER = timedelta(days=365)
 USER_AGENT = "Mozilla/5.0 (compatible; MSMMAssistant/0.1; educational project)"
+
+OFFICIAL, MEDIA, OTHER = "official", "media", "other"
+TRUST_LABELS = {OFFICIAL: "официальный сайт", MEDIA: "СМИ", OTHER: "прочий сайт"}
+
+# Домены сравниваются вместе с поддоменами: rbc.ru подходит и для quote.rbc.ru
+OFFICIAL_DOMAINS = {
+    "gov.ru",  # федеральные органы власти: minfin.gov.ru, economy.gov.ru, rosstat.gov.ru, nalog.gov.ru и другие
+    "cbr.ru", "government.ru", "kremlin.ru", "fedstat.ru", "gks.ru",
+    "midural.ru",  # правительство Свердловской области и его министерства
+    "moex.com", "spbexchange.ru",
+}
+MEDIA_DOMAINS = {
+    "rbc.ru", "kommersant.ru", "vedomosti.ru", "interfax.ru", "tass.ru", "ria.ru", "1prime.ru", "iz.ru", "rg.ru",
+    "forbes.ru", "frankmedia.ru", "banki.ru", "finmarket.ru", "expert.ru", "bfm.ru", "lenta.ru", "gazeta.ru",
+    "e1.ru", "74.ru", "72.ru", "59.ru", "ufa1.ru", "ngs.ru", "ura.news", "ura.ru", "znak.com", "dk.ru",
+    "fontanka.ru", "cnews.ru",
+}
+BLOCKED_DOMAINS = {
+    "vk.com", "vk.ru", "ok.ru", "t.me", "telegram.me", "dzen.ru", "zen.yandex.ru", "youtube.com", "youtu.be",
+    "rutube.ru", "pikabu.ru", "otvet.mail.ru", "reddit.com", "facebook.com", "instagram.com", "x.com",
+    "twitter.com", "tiktok.com", "smart-lab.ru", "vc.ru", "habr.com", "livejournal.com", "teletype.in",
+    "dtf.ru", "thequestion.ru", "quora.com",
+}
+# разделы с записями пользователей на сайтах, которые в целом не блокируются
+BLOCKED_PATHS = {"tbank.ru": "/invest/social", "tinkoff.ru": "/invest/social", "banki.ru": "/forum",
+                 "yandex.ru": "/q/"}
 
 
 @dataclass
@@ -32,10 +68,44 @@ class WebResult:
     title: str
     url: str
     text: str
+    trust: str
+    published: date | None = None
 
     @property
     def site(self) -> str:
         return (urlparse(self.url).hostname or "").removeprefix("www.")
+
+    @property
+    def old(self) -> bool:
+        return self.published is not None and date.today() - self.published > OLD_AFTER
+
+
+def matches(host: str, domains) -> str | None:
+    """Домен из списка, которому принадлежит адрес (с поддоменами), или None."""
+    return next((domain for domain in domains if host == domain or host.endswith("." + domain)), None)
+
+
+def trust_of(url: str) -> str | None:
+    """Надежность сайта или None, если сайт отбрасывается."""
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if matches(host, BLOCKED_DOMAINS):
+        return None
+    blocked_path = BLOCKED_PATHS.get(matches(host, BLOCKED_PATHS) or "")
+    if blocked_path and parsed.path.startswith(blocked_path):
+        return None
+    if matches(host, OFFICIAL_DOMAINS):
+        return OFFICIAL
+    return MEDIA if matches(host, MEDIA_DOMAINS) else OTHER
+
+
+def parse_date(value) -> date | None:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(str(value)[:10]).date()
+    except ValueError:
+        return None
 
 
 async def search(query: str) -> list[WebResult]:
@@ -56,32 +126,45 @@ async def search(query: str) -> list[WebResult]:
         logger.warning("Поиск в интернете не ответил: %s", error)
         return []
 
-    found = [
-        WebResult(title=(item.get("title") or "").strip(), url=item["url"], text=(item.get("content") or "").strip())
-        for item in items
-        if str(item.get("url", "")).startswith(("http://", "https://"))
-    ][:RESULTS]
+    candidates = []
+    for item in items:
+        url = str(item.get("url", ""))
+        trust = trust_of(url) if url.startswith(("http://", "https://")) else None
+        if trust is None:
+            continue
+        candidates.append(WebResult(title=(item.get("title") or "").strip(), url=url,
+                                    text=(item.get("content") or "").strip(), trust=trust,
+                                    published=parse_date(item.get("publishedDate"))))
+        if len(candidates) == CANDIDATES:
+            break
+    # официальные сайты и СМИ вперед, внутри одной надежности порядок поисковика
+    order = {OFFICIAL: 0, MEDIA: 1, OTHER: 2}
+    found = sorted(candidates, key=lambda result: order[result.trust])[:RESULTS]
+
     async with httpx.AsyncClient(timeout=PAGE_TIMEOUT, follow_redirects=True,
                                  headers={"User-Agent": USER_AGENT}) as client:
-        texts = await asyncio.gather(*(page_text(client, result.url) for result in found))
-    for result, text in zip(found, texts):
+        pages = await asyncio.gather(*(page_text(client, result.url) for result in found))
+    for result, (text, published) in zip(found, pages):
         if len(text) > len(result.text):
             result.text = text
         result.text = result.text[:PAGE_CHARS]
+        result.published = published or result.published
     return [result for result in found if result.text]
 
 
-async def page_text(client: httpx.AsyncClient, url: str) -> str:
-    """Основной текст страницы без меню, рекламы и комментариев или пустая строка."""
+async def page_text(client: httpx.AsyncClient, url: str) -> tuple[str, date | None]:
+    """Основной текст страницы без меню, рекламы и комментариев и дата публикации, если они нашлись."""
     try:
         response = await client.get(url)
         response.raise_for_status()
     except httpx.HTTPError:
-        return ""
+        return "", None
     if "html" not in response.headers.get("content-type", "") or len(response.content) > PAGE_MAX_BYTES:
-        return ""
+        return "", None
     # байты, а не response.text: кодировку страницы trafilatura определяет сам, в том числе windows-1251.
     # Разбор занимает до десятых долей секунды, поэтому в отдельном потоке
-    text = await asyncio.to_thread(trafilatura.extract, response.content,
-                                   include_comments=False, include_tables=False)
-    return text or ""
+    document = await asyncio.to_thread(trafilatura.bare_extraction, response.content, with_metadata=True,
+                                       include_comments=False, include_tables=False)
+    if document is None:
+        return "", None
+    return document.text or "", parse_date(document.date)

@@ -18,6 +18,9 @@ const QUESTIONS = [
 
 const currentTime = () => formatTime(new Date());
 
+// надежность страницы из интернета (backend/app/web_search.py)
+const WEB_TRUST = { official: 'официальный сайт', media: 'СМИ', other: 'прочий сайт, не проверен' };
+
 // Ссылки [1], [2] в тексте ведут на статьи-источники или на страницы из интернета, **жирный** выделяется
 function Inline({ text, sources }) {
   const parts = text.split(/(\[\d+\]|\*\*[^*]+\*\*)/g);
@@ -257,7 +260,11 @@ export default function Assistant() {
                       {entry.sources.map((source) => (source.url ? (
                         <div className="msg-source-row" key={source.n}>
                           <a href={source.url} target="_blank" rel="noopener noreferrer">[{source.n}] {source.title}</a>
-                          <span className="small muted"> · {source.source}, из интернета</span>
+                          <span className="small muted">
+                            {' · из интернета: '}{source.source}
+                            {source.trust && `, ${WEB_TRUST[source.trust]}`}
+                            {source.date && `, ${formatDate(new Date(source.date))}`}
+                          </span>
                         </div>
                       ) : (
                         <div className="msg-source-row" key={source.n}>
