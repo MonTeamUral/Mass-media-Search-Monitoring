@@ -44,6 +44,8 @@ class Settings(BaseSettings):
     catchup_new_after_min: int = 15
     catchup_processing_after_min: int = 30
     catchup_batch: int = 500
+    # сколько всего попыток у статьи со статусом failed, считая первую
+    catchup_failed_attempts: int = 3
 
     stats_interval_sec: int = 60
 

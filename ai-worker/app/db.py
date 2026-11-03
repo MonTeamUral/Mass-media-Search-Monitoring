@@ -123,6 +123,7 @@ class Repository:
         processing_after_min: int,
         include_unsummarized: bool,
         limit: int,
+        failed_attempts: int,
     ) -> list[int]:
         """Новости, которые застряли: давно лежат в new или processing.
 
@@ -139,6 +140,9 @@ class Repository:
             WHERE (status = 'new' AND collected_at < now() - make_interval(mins => $1))
                OR (status = 'processing' AND collected_at < now() - make_interval(mins => $2))
                OR ($3 AND status = 'indexed' AND (summary IS NULL OR priority IS NULL))
+               -- неудачные пробуются еще раз: таймаут шлюза проходит сам. Статьи, на которые модель
+               -- не отвечает (политика, война), после failed_attempts попыток больше не тратят запросы
+               OR (status = 'failed' AND attempts < $5)
             ORDER BY published_at DESC
             LIMIT $4
             """,
@@ -146,5 +150,6 @@ class Repository:
             processing_after_min,
             include_unsummarized,
             limit,
+            failed_attempts,
         )
         return [row["id"] for row in rows]

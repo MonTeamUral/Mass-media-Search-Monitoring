@@ -139,6 +139,7 @@ class Worker:
             self._settings.catchup_processing_after_min,
             include_unsummarized=self._settings.llm_enabled,
             limit=self._settings.catchup_batch,
+            failed_attempts=self._settings.catchup_failed_attempts,
         )
         ids = [news_id for news_id in ids if news_id not in self._in_flight]
         for news_id in ids:
