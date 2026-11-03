@@ -11,8 +11,9 @@ router = APIRouter(prefix="/api", tags=["news"])
 EXCERPT_CHARS = 600
 
 LIST_COLUMNS = f"""
-    n.id, n.title, n.url, n.source_id, s.name AS source, n.published_at, n.collected_at, n.status,
-    n.summary, n.industry_codes, left(n.content, {EXCERPT_CHARS}) AS excerpt
+    n.id, n.title, n.url, n.source_id, s.name AS source, s.trust AS source_trust, n.published_at, n.collected_at,
+    n.status, n.summary, n.industry_codes, left(n.content, {EXCERPT_CHARS}) AS excerpt,
+    n.priority, n.priority_reasons, n.priority_factors, n.summary_check, n.summary_issues
 """
 
 
@@ -72,9 +73,12 @@ async def get_news(news_id: int) -> dict:
 async def sources() -> list[dict]:
     rows = await db.pool().fetch(
         """
-        SELECT s.id, s.name, s.kind, s.url, s.enabled, s.last_polled_at,
+        SELECT s.id, s.name, s.kind, s.url, s.enabled, s.trust, s.last_polled_at,
                count(n.id) AS news_total,
-               count(n.id) FILTER (WHERE n.collected_at > now() - interval '24 hours') AS news_24h
+               count(n.id) FILTER (WHERE n.collected_at > now() - interval '24 hours') AS news_24h,
+               -- сколько выжимок сверка нашла расхождения со статьей: так видно, где модель ошибается чаще
+               count(n.id) FILTER (WHERE n.summary_check = 'issues') AS summary_issues,
+               count(n.id) FILTER (WHERE n.priority = 'high') AS high_priority
         FROM sources s LEFT JOIN news n ON n.source_id = s.id
         GROUP BY s.id ORDER BY s.id
         """

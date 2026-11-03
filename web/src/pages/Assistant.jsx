@@ -22,19 +22,24 @@ const currentTime = () => formatTime(new Date());
 const WEB_TRUST = { official: 'официальный сайт', media: 'СМИ', other: 'прочий сайт, не проверен' };
 
 // Ссылки [1], [2] в тексте ведут на статьи-источники или на страницы из интернета, **жирный** выделяется
+function Cite({ n, source }) {
+  if (source.url) {
+    return (
+      <a className="cite" href={source.url} target="_blank" rel="noopener noreferrer"
+         title={`${source.title} (${source.source})`}>[{n}]</a>
+    );
+  }
+  return <Link className="cite" to={`/event/${source.id}`} title={source.title}>[{n}]</Link>;
+}
+
+// модель пишет ссылки и по одной, [1], и списком, [1, 3]
 function Inline({ text, sources }) {
-  const parts = text.split(/(\[\d+\]|\*\*[^*]+\*\*)/g);
+  const parts = text.split(/(\[\d+(?:,\s*\d+)*\]|\*\*[^*]+\*\*)/g);
   return parts.map((part, index) => {
-    const cite = part.match(/^\[(\d+)\]$/);
-    const source = cite && sources[Number(cite[1]) - 1];
-    if (source?.url) {
-      return (
-        <a className="cite" href={source.url} target="_blank" rel="noopener noreferrer"
-           title={`${source.title} (${source.source})`} key={index}>{part}</a>
-      );
-    }
-    if (source) {
-      return <Link className="cite" to={`/event/${source.id}`} title={source.title} key={index}>{part}</Link>;
+    const cite = part.match(/^\[(\d+(?:,\s*\d+)*)\]$/);
+    const numbers = cite ? cite[1].split(/,\s*/).map(Number) : [];
+    if (numbers.length && numbers.every((n) => sources[n - 1])) {
+      return <Fragment key={index}>{numbers.map((n) => <Cite n={n} source={sources[n - 1]} key={n} />)}</Fragment>;
     }
     if (/^\*\*[^*]+\*\*$/.test(part)) return <strong key={index}>{part.slice(2, -2)}</strong>;
     return <Fragment key={index}>{part}</Fragment>;

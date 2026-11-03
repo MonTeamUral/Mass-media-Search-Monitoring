@@ -466,6 +466,11 @@ input[type="checkbox"] { width: 18px; height: 18px; margin: 0; accent-color: var
 .source-link { display: inline-flex; align-items: center; gap: 10px; }
 .source-link .icon { width: 16px; height: 16px; }
 .side-head { display: flex; justify-content: flex-end; margin-bottom: 8px; }
+/* из каких признаков сложился приоритет: под меткой приоритета */
+.factors { margin: 0 0 16px; text-align: right; }
+/* результат сверки выжимки со статьей: метка состояния и пояснение */
+.summary-check { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 12px 0 0; }
+.summary-check ul { flex-basis: 100%; margin: 0; padding-left: 20px; color: var(--text-soft); }
 .side-list { list-style: none; margin: 0; padding: 0; }
 .side-list li + li { margin-top: 16px; }
 .side-list a { display: flex; gap: 12px; color: var(--text); font-weight: 500; line-height: 1.35; }

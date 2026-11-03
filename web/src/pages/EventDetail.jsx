@@ -2,9 +2,12 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useApp } from '../AppContext.jsx';
 import { api } from '../api/client.js';
-import { toEvent, useLive } from '../live.jsx';
+import { FACTOR_LABELS, toEvent, useLive } from '../live.jsx';
 import { PriorityBadge, Tags } from '../components/EventList.jsx';
 import Icon from '../components/Icon.jsx';
+
+// надежность источника рядом с его названием
+const SOURCE_TRUST = { official: 'официальный источник', media: 'СМИ', other: 'прочий источник' };
 
 // ТЕСТОВАЯ ВЕРСИЯ: статья целиком и похожие по смыслу из backend (/api/news/:id)
 export default function EventDetail() {
@@ -61,7 +64,10 @@ export default function EventDetail() {
           <h1>{event.title}</h1>
           <div className="detail-meta">
             <span className="source-mark" aria-hidden="true">{event.source.slice(0, 2).toUpperCase()}</span>
-            <span>{event.source}</span>
+            <span>
+              {event.source}
+              {SOURCE_TRUST[event.sourceTrust] && ` (${SOURCE_TRUST[event.sourceTrust]})`}
+            </span>
             <span aria-hidden="true">·</span>
             <span>{event.date}, {event.time}</span>
             <span aria-hidden="true">·</span>
@@ -79,6 +85,21 @@ export default function EventDetail() {
               <p className="muted">
                 Выжимку и отрасли составит GigaChat, ключ ещё не подключён. Ниже текст статьи, собранный с сайта.
               </p>
+            )}
+            {event.hasSummary && event.summaryCheck === 'ok' && (
+              <p className="summary-check">
+                <span className="priority priority-low">Выжимка сверена со статьей</span>
+                <span className="small muted">Все цифры и факты выжимки есть в тексте статьи.</span>
+              </p>
+            )}
+            {event.hasSummary && event.summaryCheck === 'issues' && (
+              <div className="summary-check">
+                <span className="priority priority-high">Выжимка расходится со статьей</span>
+                <span className="small muted">Сверьтесь с текстом статьи ниже. Проверка нашла:</span>
+                <ul className="small">
+                  {event.summaryIssues.map((issue) => <li key={issue}>{issue}</li>)}
+                </ul>
+              </div>
             )}
 
             {event.why.length > 0 && (
@@ -115,6 +136,11 @@ export default function EventDetail() {
         <div>
           <div className="card">
             <div className="side-head"><PriorityBadge priority={event.priority} /></div>
+            {event.factors.length > 0 && (
+              <p className="small muted factors">
+                Приоритет учитывает: {event.factors.map((factor) => FACTOR_LABELS[factor] || factor).join(', ')}.
+              </p>
+            )}
             <h2 className="h-small">Похожие по смыслу</h2>
             {related.length === 0 && <p className="muted">Похожих статей пока нет.</p>}
             <ul className="side-list">

@@ -10,6 +10,19 @@ export const formatTime = (d) => d.toLocaleTimeString('ru-RU', { hour: '2-digit'
 
 const KIND_LABELS = { html: 'Сайт', rss: 'RSS-лента', telegram: 'Telegram-канал' };
 
+// надежность источника (sources.trust)
+export const TRUST_LABELS = { official: 'Официальный', media: 'СМИ', other: 'Прочий' };
+
+// из каких признаков сложился приоритет (ai-worker/app/priority.py)
+export const FACTOR_LABELS = {
+  government: 'решение властей или Банка России',
+  macro: 'макроэкономические показатели',
+  region: 'касается Свердловской области или Урала',
+  scale: 'затрагивает отрасль или много людей',
+  official: 'официальный источник',
+  private: 'частная история или мелкое событие',
+};
+
 export function toEvent(item, industries = {}) {
   const published = new Date(item.published_at);
   const url = new URL(item.url);
@@ -24,9 +37,14 @@ export function toEvent(item, industries = {}) {
     date: formatDate(published),
     time: formatTime(published),
     publishedAt: published,
-    // приоритет и «почему важно» будет давать GigaChat, пока их нет
-    priority: null,
-    why: [],
+    // приоритет и «почему важно» ставит ai-worker по признакам новости и надежности источника
+    priority: item.priority || null,
+    why: item.priority_reasons || [],
+    factors: item.priority_factors || [],
+    sourceTrust: item.source_trust,
+    // сверка выжимки со статьей: ok, issues или null, если еще не проверялась
+    summaryCheck: item.summary_check || null,
+    summaryIssues: item.summary_issues || [],
     topics: (item.industry_codes || []).map((code) => industries[code] || code),
     industryCodes: item.industry_codes || [],
     summary: item.summary || item.excerpt,
@@ -47,6 +65,8 @@ function toSource(item) {
     last: polled ? (formatDate(polled) === today ? formatTime(polled) : `${formatDate(polled)}, ${formatTime(polled)}`) : 'ещё не опрашивался',
     found: item.news_24h,
     total: item.news_total,
+    trust: TRUST_LABELS[item.trust] || item.trust,
+    summaryIssues: item.summary_issues,
   };
 }
 

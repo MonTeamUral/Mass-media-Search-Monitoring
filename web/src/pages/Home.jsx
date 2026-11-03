@@ -10,6 +10,8 @@ import Icon from '../components/Icon.jsx';
 import InstallCard from '../components/InstallCard.jsx';
 
 const KEY_EVENTS = 5;
+const PRIORITY_ORDER = { high: 0, medium: 1, low: 2 };
+const byPriority = (a, b) => (PRIORITY_ORDER[a.priority] ?? 3) - (PRIORITY_ORDER[b.priority] ?? 3) || byDate(a, b);
 // ТЕСТОВАЯ ВЕРСИЯ: приоритета у настоящих новостей пока нет, сначала самые свежие
 const byDate = (a, b) => b.publishedAt - a.publishedAt;
 const DAY = 24 * 60 * 60 * 1000;
@@ -38,7 +40,7 @@ function pastDays(events) {
   const days = [...new Set(events.map((event) => event.date))].filter((date) => date !== today).slice(0, 3);
   return days.map((date) => {
     const dayEvents = events.filter((event) => event.date === date);
-    return { date, events: dayEvents.length, important: dayEvents.filter((event) => event.status === 'indexed').length };
+    return { date, events: dayEvents.length, important: dayEvents.filter((event) => event.priority === 'high').length };
   });
 }
 const CATEGORIES = TOPIC_GROUPS.filter((group) => group.category);
@@ -68,12 +70,13 @@ export default function Home() {
     .filter((event) => !period.dates || period.dates.includes(event.date))
     .filter((event) => !dismissed.includes(event.id) && matchesTopics(event, topics))
     .sort(byDate);
-  const keyEvents = periodEvents.slice(0, KEY_EVENTS);
+  // «Сначала важное»: ключевые события – с высоким приоритетом, внутри приоритета новые выше
+  const keyEvents = [...periodEvents].sort(byPriority).slice(0, KEY_EVENTS);
 
   const stats = [
     { to: '/events', icon: 'doc', color: '', label: 'Всего найдено', value: formatNumber(periodEvents.length), hint: `статей ${period.title}` },
-    { to: '/events', icon: 'shield', color: 'green', label: 'Готово к поиску', value: periodEvents.filter((event) => event.status === 'indexed').length, hint: 'обработано ИИ' },
-    { icon: 'trend', color: 'red', label: 'Тенденции', value: trends.length, hint: 'выявлено за неделю' },
+    { to: '/events', icon: 'user', color: 'red', label: 'Важных событий', value: periodEvents.filter((event) => event.priority === 'high').length, hint: 'с высоким приоритетом' },
+    { icon: 'trend', color: 'green', label: 'Тенденции', value: trends.length, hint: 'выявлено за неделю' },
     { to: '/sources', icon: 'sources', color: 'purple', label: 'Источники', value: live.sources.filter((source) => source.ok).length, hint: 'опрашиваются' },
   ];
 
@@ -217,7 +220,7 @@ export default function Home() {
             <div className="icon-box"><Icon name="reports" /></div>
             <div>
               <div className="event-title">{item.date}</div>
-              <div className="small muted">Статей: {item.events}, из них обработано ИИ: {item.important}</div>
+              <div className="small muted">Статей: {item.events}, из них с высоким приоритетом: {item.important}</div>
             </div>
             <button className="btn" disabled={preparing !== null} onClick={() => downloadArchive(item)}>
               {preparing === item.date ? 'Готовим файл…' : 'Скачать'}
