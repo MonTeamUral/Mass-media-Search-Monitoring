@@ -8,7 +8,9 @@ import Icon from '../components/Icon.jsx';
 // На сервере кабинет и MCP открываются с одного адреса; в разработке адрес задаётся в .env.development
 const MCP_URL = import.meta.env.VITE_MCP_URL || `${window.location.origin}/mcp`;
 const SERVER_NAME = 'monitoring-smi';
-const KEY_PLACEHOLDER = '<ваш ключ>';
+// Заглушка латиницей: русские буквы в заголовке HTTP Cursor не отправляет и падает с непонятной ошибкой
+// («Cannot convert argument to a ByteString»), а с этой заглушкой сервер честно ответит, что нужен ключ
+const KEY_PLACEHOLDER = 'msmm_xxxxxxxx';
 
 function cursorConfig(key) {
   return JSON.stringify({
@@ -54,7 +56,8 @@ export default function Connect() {
   }, []);
 
   async function copy(text, done) {
-    if (await copyText(text)) notify(done);
+    const reminder = text.includes(KEY_PLACEHOLDER) ? ` Замените в них ${KEY_PLACEHOLDER} на свой ключ.` : '';
+    if (await copyText(text)) notify(done + reminder);
     else notify('Не получилось скопировать автоматически. Выделите текст и скопируйте вручную.');
   }
 
@@ -106,7 +109,8 @@ export default function Connect() {
         <p className="small muted howto-note">
           {created
             ? 'В примеры ниже уже подставлен ваш новый ключ.'
-            : `Вместо «${KEY_PLACEHOLDER}» вставьте свой ключ: он показывается один раз при создании.`}
+            : `Вместо ${KEY_PLACEHOLDER} вставьте свой ключ: он показывается один раз при создании. Проще всего `
+              + 'создать новый ключ выше: он сам подставится в настройки ниже.'}
         </p>
 
         <h3 className="howto-title">Cursor</h3>
