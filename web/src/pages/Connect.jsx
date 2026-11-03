@@ -16,6 +16,22 @@ function cursorConfig(key) {
   }, null, 2);
 }
 
+// Codex (приложение, расширение в IDE и терминал) читает серверы из ~/.codex/config.toml. Ключ он берет
+// из переменной окружения, имя которой указано в bearer_token_env_var: так ключ не лежит в файле настроек
+const CODEX_KEY_VAR = 'MSMM_MCP_KEY';
+
+function codexKeyCommand(key) {
+  return `setx ${CODEX_KEY_VAR} "${key}"`;
+}
+
+function codexConfig() {
+  return `[mcp_servers.${SERVER_NAME}]\nurl = "${MCP_URL}"\nbearer_token_env_var = "${CODEX_KEY_VAR}"`;
+}
+
+function codexCommand() {
+  return `codex mcp add ${SERVER_NAME} --url ${MCP_URL} --bearer-token-env-var ${CODEX_KEY_VAR}`;
+}
+
 // Claude Desktop подключает удалённые серверы через mcp-remote; заголовок передаётся переменной без пробелов в аргументах
 function claudeConfig(key) {
   const args = ['-y', 'mcp-remote', MCP_URL, '--header', 'Authorization:${AUTH_HEADER}'];
@@ -99,6 +115,22 @@ export default function Connect() {
           {' '}<code>%USERPROFILE%\.cursor\mcp.json</code>) и перезапустите Cursor.
         </p>
         <Snippet text={cursorConfig(key)} onCopy={(text) => copy(text, 'Настройки для Cursor скопированы.')} />
+
+        <h3 className="howto-title">Codex</h3>
+        <p className="small">
+          Шаг 1. Сохраните ключ в переменной окружения: выполните команду в PowerShell или командной строке
+          Windows. На macOS и Linux вместо нее добавьте в файл <code>~/.zshrc</code> или <code>~/.bashrc</code> строку
+          {' '}<code>export {CODEX_KEY_VAR}="ключ"</code>.
+        </p>
+        <Snippet text={codexKeyCommand(key)} onCopy={(text) => copy(text, 'Команда для ключа скопирована.')} />
+        <p className="small">
+          Шаг 2. Добавьте сервер в файл <code>.codex/config.toml</code> в папке пользователя (на Windows:
+          {' '}<code>%USERPROFILE%\.codex\config.toml</code>). Настройки общие для приложения Codex, расширения в редакторе
+          и Codex в терминале. После этого полностью закройте и снова откройте Codex, чтобы он увидел ключ.
+        </p>
+        <Snippet text={codexConfig()} onCopy={(text) => copy(text, 'Настройки для Codex скопированы.')} />
+        <p className="small">Если пользуетесь Codex в терминале, вместо правки файла можно выполнить команду:</p>
+        <Snippet text={codexCommand()} onCopy={(text) => copy(text, 'Команда для Codex скопирована.')} />
 
         <h3 className="howto-title">Claude Desktop</h3>
         <p className="small">
