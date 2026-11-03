@@ -14,12 +14,16 @@ import java.util.List;
 import java.util.stream.Collectors;
 
 /**
- * Разделы экономики городов сети N1 (E1.RU, 74.RU, 72.RU, 59.RU, UFA1.RU и другие): верстка у всех одна.
- * Сайт сети узнается по адресу раздела /text/economics/, поэтому новый город добавляется только строкой в sources.
+ * Города сети N1 (E1.RU, 74.RU, 72.RU, 59.RU, UFA1.RU и другие): верстка у всех одна. Сайт сети узнается
+ * по адресу ленты /text/, поэтому новый город добавляется только строкой в sources.
+ * Источник https://74.ru/text/ – все новости сайта, https://74.ru/text/economics/ – только одна рубрика:
+ * берутся статьи, адрес которых начинается с адреса источника.
  */
 @Component
 public class N1NewsParser extends AbstractNewsParser {
-    private static final String SECTION = "/text/economics/";
+    private static final String FEED = "/text/";
+    // адрес статьи: /text/рубрика/год/месяц/день/номер/
+    private static final String ARTICLE_PATH = "/text/[a-z_]+/\\d{4}/\\d{2}/\\d{2}/\\d+/?";
 
     public N1NewsParser(NewsPageRepository pageRepository, RawPageStorage rawPages, IndexingQueue indexingQueue) {
         super(pageRepository, rawPages, indexingQueue);
@@ -29,7 +33,7 @@ public class N1NewsParser extends AbstractNewsParser {
     public boolean supports(NewsSource source) {
         try {
             URI uri = URI.create(source.getUrl());
-            return "html".equals(source.getKind()) && SECTION.equals(uri.getPath());
+            return "html".equals(source.getKind()) && uri.getPath().startsWith(FEED);
         } catch (IllegalArgumentException ex) {
             return false;
         }
@@ -37,13 +41,14 @@ public class N1NewsParser extends AbstractNewsParser {
 
     @Override
     protected List<String> extractArticleLinks(Document listing, NewsSource source) {
-        String host = URI.create(source.getUrl()).getHost();
+        URI sourceUri = URI.create(source.getUrl());
+        String host = sourceUri.getHost();
         LinkedHashSet<String> links = new LinkedHashSet<>();
         for (Element link : listing.select("a[href]")) {
             try {
                 URI uri = URI.create(link.absUrl("href"));
-                if (host.equalsIgnoreCase(uri.getHost()) &&
-                        uri.getPath().matches("/text/economics/\\d{4}/\\d{2}/\\d{2}/\\d+/?")) {
+                if (host.equalsIgnoreCase(uri.getHost()) && uri.getPath().startsWith(sourceUri.getPath())
+                        && uri.getPath().matches(ARTICLE_PATH)) {
                     links.add(uri.getScheme() + "://" + uri.getAuthority() + uri.getPath());
                 }
             } catch (IllegalArgumentException ignored) {
