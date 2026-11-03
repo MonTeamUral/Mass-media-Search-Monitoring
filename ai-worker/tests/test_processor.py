@@ -281,6 +281,9 @@ async def test_official_source_adds_factor():
 
 @pytest.mark.parametrize("factors, expected", [
     (["government", "scale"], "high"),
+    (["region", "scale"], "high"),
+    # мировые рынки и показатели без решения властей или региона: не выше среднего
+    (["macro", "scale", "official"], "medium"),
     (["region", "private"], "low"),
     (["macro", "official"], "medium"),
     (["official"], "low"),
