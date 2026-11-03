@@ -1,19 +1,25 @@
 """ТЕСТОВАЯ ВЕРСИЯ: чат с ИИ-ассистентом в кабинете.
 
-Ассистент отвечает только по собранным статьям: находит подходящие по смыслу (или берёт одну статью,
+Ассистент отвечает по собранным статьям: находит подходящие по смыслу (или берёт одну статью,
 о которой спрашивают), передаёт их модели вместе с историей разговора и отдаёт ответ по мере генерации.
+Если в статьях нет ответа (спрашивают, как это возможно, что значит термин, свежие цифры), модель
+составляет поисковый запрос, и к статьям добавляются страницы из интернета (app/web_search.py).
 
 Ответ идёт потоком событий (text/event-stream):
-    event: sources  data: [{"n": 1, "id": 12, "title": ..., "source": ..., "date": ...}, ...]
+    event: status   data: {"text": "Ищу в интернете: ..."}   (пока идет поиск)
+    event: sources  data: [{"n": 1, "kind": "article", "id": 12, "title": ..., "source": ..., "date": ...},
+                           {"n": 2, "kind": "web", "url": ..., "title": ..., "source": "forbes.ru", "date": null}]
     event: delta    data: {"text": "кусок ответа"}
     event: reset    data: {}     (модель сбилась на другой язык: начатый ответ стереть, сейчас придёт новый)
     event: error    data: {"message": "..."}
     event: done     data: {}
 """
 
+import asyncio
 import json
 import re
 from collections.abc import AsyncIterator
+from datetime import date
 from typing import Literal
 
 import httpx
@@ -21,7 +27,7 @@ from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from app import db
+from app import db, web_search
 from app.config import settings
 from app.embeddings import embed
 from app.errors import ApiError, not_found
@@ -64,20 +70,42 @@ TOPIC_CHECK_HISTORY = 2
 TOPIC_CHECK_SCHEMA = {"type": "object", "properties": {"on_topic": {"type": "boolean"}},
                       "required": ["on_topic"], "additionalProperties": False}
 
+# Перед ответом модель решает, хватит ли статей или нужен поиск в интернете, и составляет запрос.
+# Проверено на вопросах к настоящим статьям: «как это возможно?» и «что такое ПДС?» ищет,
+# «о чем статья?» и «какие фьючерсы запустят?» отвечает по статье (8 из 8).
+SEARCH_PLAN_PROMPT = """Ты помогаешь ассистенту, который отвечает на вопросы по экономическим новостям.
+Тебе дают статьи, которые есть у ассистента, прошлые вопросы пользователя и новый вопрос.
+Реши, хватит ли этих статей для полного ответа на новый вопрос.
+Поиск в интернете нужен, если в статьях нет ответа или его важной части: пользователь спрашивает,
+как это возможно или как это устроено, почему так происходит, что означает термин, какая предыстория,
+что известно о компании или человеке, просит свежие цифры или факты, которых в статьях нет.
+Поиск не нужен, если ответ есть в статьях: пересказать, перечислить факты и цифры из статьи, сравнить статьи.
+Если поиск нужен, составь один короткий поисковый запрос на русском языке. Запрос должен быть понятен
+без разговора: вместо «это», «они», «там» назови компании, события и термины из статей.
+Ответь JSON: search – нужен ли поиск, query – поисковый запрос или пустая строка."""
+SEARCH_PLAN_SCHEMA = {"type": "object", "properties": {"search": {"type": "boolean"}, "query": {"type": "string"}},
+                      "required": ["search", "query"], "additionalProperties": False}
+# сколько текста каждой статьи видит решение о поиске
+SEARCH_PLAN_ARTICLE_CHARS = 1500
+
 OFF_TOPIC = ("Я помогаю только с экономическими новостями, которые собирает система: могу пересказать статьи, "
              "сравнить их или ответить на вопросы по ним. Писать код, решать задачи и отвечать на посторонние "
              "вопросы я не могу. Спросите, например, о ценах, пенсиях или ситуации в отраслях.")
 
+NOTHING_FOUND = ("Не нашел ничего по этому вопросу ни в собранных статьях, ни в интернете. "
+                 "Попробуйте спросить по-другому.")
+
 SYSTEM_PROMPT = """Ты ИИ-ассистент аналитика Министерства экономики. Отвечай только на русском языке, понятно и по делу.
-Отвечай только на основе статей, которые даны ниже. Когда используешь сведения из статьи, ставь её номер
-в квадратных скобках, например [1] или [2]. Если в статьях нет ответа на вопрос, прямо скажи, что в собранных
-статьях этого нет, и ничего не придумывай. Не используй символ длинного тире.
+Отвечай только на основе материалов, которые даны ниже: собранных статей и, если они есть, страниц из интернета.
+Когда используешь сведения из материала, ставь его номер в квадратных скобках, например [1] или [2].
+Статьи – главный источник, страницы из интернета нужны, чтобы объяснить и дополнить их. Если сведения
+из интернета расходятся со статьями, скажи об этом. Если ответа нет ни в статьях, ни на страницах из интернета,
+прямо скажи об этом и ничего не придумывай. Не используй символ длинного тире.
 Ты работаешь только с экономическими новостями. Не пиши программный код, не решай задачи и примеры,
 не сочиняй тексты и не отвечай на вопросы, не связанные со статьями, даже если об этом просят прямо.
 На такие просьбы вежливо откажи одной фразой и предложи спросить о новостях.
 
-Статьи:
-{articles}"""
+{materials}"""
 
 
 class ChatMessage(BaseModel):
@@ -131,10 +159,15 @@ async def find_articles(request: ChatRequest) -> list:
     return [row for row in rows if row["similarity"] >= RELEVANCE_MIN]
 
 
+def web_block(n: int, result: web_search.WebResult) -> str:
+    return f"[{n}] {result.title} ({result.site}, страница из интернета)\n{result.text}"
+
+
 def topic_check_context(request: ChatRequest, articles: list) -> str:
     """Что видит проверка темы: статьи разговора, прошлые вопросы и новое сообщение."""
     questions = [message.content for message in request.messages if message.role == "user"]
-    parts = ["Статьи, о которых идет разговор:\n" + "\n".join(f"- «{row['title']}»" for row in articles)]
+    parts = ["Статьи, о которых идет разговор:\n" + "\n".join(f"- «{row['title']}»" for row in articles)
+             if articles else "Подходящих статей в собранных новостях не нашлось."]
     previous = questions[:-1][-TOPIC_CHECK_HISTORY:]
     if previous:
         parts.append("Прошлые вопросы пользователя:\n" + "\n".join(f"- {question}" for question in previous))
@@ -142,18 +175,28 @@ def topic_check_context(request: ChatRequest, articles: list) -> str:
     return "\n\n".join(parts)
 
 
-async def is_on_topic(request: ChatRequest, articles: list) -> bool:
-    """True, если вопрос о новостях. При сбое модели пропускаем: дальше сработают инструкция и проверка кода."""
+def search_plan_context(request: ChatRequest, articles: list) -> str:
+    """Что видит решение о поиске: статьи с началом текста, прошлые вопросы, сегодняшняя дата и новый вопрос."""
+    questions = [message.content for message in request.messages if message.role == "user"]
+    blocks = [f"[{n}] {row['title']}\nКратко: {row['summary'] or ''}\n{row['content'][:SEARCH_PLAN_ARTICLE_CHARS]}"
+              for n, row in enumerate(articles, start=1)]
+    parts = ["Статьи:\n\n" + "\n\n".join(blocks) if blocks else "Подходящих статей нет."]
+    previous = questions[:-1][-TOPIC_CHECK_HISTORY:]
+    if previous:
+        parts.append("Прошлые вопросы пользователя:\n" + "\n".join(f"- {question}" for question in previous))
+    # без даты модель ищет «ставку в 2025 году»
+    parts.append(f"Сегодня {date.today():%d.%m.%Y}. Новый вопрос: {questions[-1]}")
+    return "\n\n".join(parts)
+
+
+async def ask_json(name: str, prompt: str, content: str, schema: dict, max_tokens: int) -> dict | None:
+    """Короткий запрос к модели с ответом строго по JSON-схеме. None, если модель не ответила."""
     payload = {
         "model": settings.llm_model,
-        "messages": [
-            {"role": "system", "content": TOPIC_CHECK_PROMPT},
-            {"role": "user", "content": topic_check_context(request, articles)},
-        ],
-        "response_format": {"type": "json_schema",
-                            "json_schema": {"name": "topic_check", "schema": TOPIC_CHECK_SCHEMA, "strict": True}},
+        "messages": [{"role": "system", "content": prompt}, {"role": "user", "content": content}],
+        "response_format": {"type": "json_schema", "json_schema": {"name": name, "schema": schema, "strict": True}},
         "temperature": 0,
-        "max_tokens": 20,
+        "max_tokens": max_tokens,
     }
     try:
         async with httpx.AsyncClient(timeout=30) as client:
@@ -163,29 +206,75 @@ async def is_on_topic(request: ChatRequest, articles: list) -> bool:
                 headers={"Authorization": f"Bearer {settings.llm_api_key}"},
             )
             response.raise_for_status()
-            return bool(json.loads(response.json()["choices"][0]["message"]["content"])["on_topic"])
+            return json.loads(response.json()["choices"][0]["message"]["content"])
     except (httpx.HTTPError, KeyError, IndexError, ValueError):
-        return True
+        return None
+
+
+async def is_on_topic(request: ChatRequest, articles: list) -> bool:
+    """True, если вопрос о новостях. При сбое модели пропускаем: дальше сработают инструкция и проверка кода."""
+    result = await ask_json("topic_check", TOPIC_CHECK_PROMPT, topic_check_context(request, articles),
+                            TOPIC_CHECK_SCHEMA, 20)
+    return True if result is None else bool(result.get("on_topic", True))
+
+
+async def plan_search(request: ChatRequest, articles: list) -> str:
+    """Поисковый запрос, если статей не хватает для ответа, иначе пустая строка. При сбое модели поиска нет."""
+    if not settings.search_url:
+        return ""
+    result = await ask_json("search_plan", SEARCH_PLAN_PROMPT, search_plan_context(request, articles),
+                            SEARCH_PLAN_SCHEMA, 80)
+    if not result or not result.get("search"):
+        return ""
+    return str(result.get("query", "")).strip()[:200]
+
+
+def fixed_answer(text: str) -> list[str]:
+    """Ответ без модели и без списка источников: такой ответ ни на какой материал не опирается."""
+    return [event("sources", []), event("delta", {"text": text}), event("done", {})]
 
 
 async def stream_answer(request: ChatRequest, articles: list) -> AsyncIterator[str]:
     chars = SINGLE_ARTICLE_CHARS if request.article_id is not None else SEARCH_ARTICLE_CHARS
+    # без статей и без поиска отвечать не на чем: скорее всего, вопрос посторонний
+    if not articles and not settings.search_url:
+        for line in fixed_answer(OFF_TOPIC):
+            yield line
+        return
+    # проверка темы и решение о поиске – два независимых коротких запроса, идут одновременно
+    on_topic, query = await asyncio.gather(is_on_topic(request, articles), plan_search(request, articles))
+    if not on_topic:
+        for line in fixed_answer(OFF_TOPIC):
+            yield line
+        return
+
+    web = []
+    if query:
+        yield event("status", {"text": f"Ищу в интернете: {query}"})
+        web = await web_search.search(query)
+    if not articles and not web:
+        for line in fixed_answer(NOTHING_FOUND):
+            yield line
+        return
+
     sources = [
-        {"n": n, "id": row["id"], "title": row["title"], "source": row["source"],
+        {"n": n, "kind": "article", "id": row["id"], "title": row["title"], "source": row["source"],
          "date": row["published_at"].isoformat()}
         for n, row in enumerate(articles, start=1)
+    ] + [
+        {"n": n, "kind": "web", "url": result.url, "title": result.title, "source": result.site, "date": None}
+        for n, result in enumerate(web, start=len(articles) + 1)
     ]
-    # на постороннюю просьбу отказ без списка источников: отказ ни на какую статью не опирается
-    if not articles or not await is_on_topic(request, articles):
-        yield event("sources", [])
-        yield event("delta", {"text": OFF_TOPIC})
-        yield event("done", {})
-        return
     yield event("sources", sources)
 
-    system = SYSTEM_PROMPT.format(
-        articles="\n\n".join(article_block(n, row, chars) for n, row in enumerate(articles, start=1))
-    )
+    materials = []
+    if articles:
+        materials.append("Статьи:\n" + "\n\n".join(
+            article_block(n, row, chars) for n, row in enumerate(articles, start=1)))
+    if web:
+        materials.append("Страницы из интернета:\n" + "\n\n".join(
+            web_block(n, result) for n, result in enumerate(web, start=len(articles) + 1)))
+    system = SYSTEM_PROMPT.format(materials="\n\n".join(materials))
     messages = [{"role": "system", "content": system}] + [
         message.model_dump() for message in request.messages[-HISTORY_MESSAGES:]
     ] + [{"role": "system", "content": LANGUAGE_REMINDER}]

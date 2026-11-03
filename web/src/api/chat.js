@@ -1,7 +1,7 @@
 // ТЕСТОВАЯ ВЕРСИЯ: разговор с ассистентом. Ответ приходит потоком событий (text/event-stream),
 // поэтому здесь не api() из client.js, а чтение ответа по кускам.
 
-export async function streamChat({ messages, articleId, onSources, onText, onReset }) {
+export async function streamChat({ messages, articleId, onStatus, onSources, onText, onReset }) {
   const response = await fetch('/api/assistant/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
@@ -28,7 +28,9 @@ export async function streamChat({ messages, articleId, onSources, onText, onRes
       buffer = buffer.slice(end + 2);
       const name = block.match(/^event: (.*)$/m)?.[1];
       const data = JSON.parse(block.match(/^data: (.*)$/m)?.[1] ?? '{}');
-      if (name === 'sources') onSources(data);
+      // пока ассистент ищет в интернете: «Ищу в интернете: ...»
+      if (name === 'status') onStatus(data.text);
+      else if (name === 'sources') onSources(data);
       else if (name === 'delta') onText(data.text);
       // модель сбилась на другой язык: начатый ответ стирается, следом придёт новый
       else if (name === 'reset') onReset();

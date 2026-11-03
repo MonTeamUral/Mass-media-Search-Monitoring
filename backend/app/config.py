@@ -15,6 +15,8 @@ class Settings(BaseSettings):
     llm_base_url: str = "http://localhost:11434/v1"
     llm_model: str = "qwen2.5:7b"
     llm_api_key: str = "ollama"
+    # ТЕСТОВАЯ ВЕРСИЯ: поиск в интернете для чата (SearXNG). Пусто: ассистент отвечает только по статьям
+    search_url: str = ""
 
     @property
     def async_database_url(self) -> str:

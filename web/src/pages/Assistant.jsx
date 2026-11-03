@@ -7,8 +7,8 @@ import { formatDate, formatTime } from '../live.jsx';
 import { groupChats } from '../chatHistory.js';
 import Icon from '../components/Icon.jsx';
 
-// ТЕСТОВАЯ ВЕРСИЯ: настоящий разговор. Ассистент находит статьи по смыслу и отвечает по ним
-// локальной моделью; про одну статью можно расспросить отдельно, тогда модель видит её целиком.
+// ТЕСТОВАЯ ВЕРСИЯ: настоящий разговор. Ассистент находит статьи по смыслу и отвечает по ним, а если
+// в статьях нет ответа, ищет в интернете; про одну статью можно расспросить отдельно, тогда модель видит её целиком.
 // Разговоров может быть много, как вкладок в ChatGPT: к любому можно вернуться.
 const QUESTIONS = [
   'Что меняется для пенсионеров?',
@@ -18,12 +18,18 @@ const QUESTIONS = [
 
 const currentTime = () => formatTime(new Date());
 
-// Ссылки [1], [2] в тексте ведут на статьи-источники, **жирный** выделяется
+// Ссылки [1], [2] в тексте ведут на статьи-источники или на страницы из интернета, **жирный** выделяется
 function Inline({ text, sources }) {
   const parts = text.split(/(\[\d+\]|\*\*[^*]+\*\*)/g);
   return parts.map((part, index) => {
     const cite = part.match(/^\[(\d+)\]$/);
     const source = cite && sources[Number(cite[1]) - 1];
+    if (source?.url) {
+      return (
+        <a className="cite" href={source.url} target="_blank" rel="noopener noreferrer"
+           title={`${source.title} (${source.source})`} key={index}>{part}</a>
+      );
+    }
     if (source) {
       return <Link className="cite" to={`/event/${source.id}`} title={source.title} key={index}>{part}</Link>;
     }
@@ -163,6 +169,7 @@ export default function Assistant() {
       await streamChat({
         messages: [...history, { role: 'user', content: question }],
         articleId: active.articleId,
+        onStatus: (note) => updateLast(() => ({ note })),
         onSources: (sources) => updateLast(() => ({ sources })),
         onText: (chunk) => updateLast((entry) => ({ content: entry.content + chunk })),
         onReset: () => updateLast(() => ({ content: '' })),
@@ -240,13 +247,20 @@ export default function Assistant() {
                 <div className="icon-round"><Icon name="spark" /></div>
                 <div className="msg">
                   {entry.status === 'error' && <p>{entry.content}</p>}
-                  {entry.status !== 'error' && !entry.content && <p className="muted">Ищу в статьях и пишу ответ...</p>}
+                  {entry.status !== 'error' && !entry.content && (
+                    <p className="muted">{entry.note || 'Ищу в статьях и пишу ответ...'}</p>
+                  )}
                   {entry.status !== 'error' && entry.content && <Answer text={entry.content} sources={entry.sources} />}
                   {entry.status === 'done' && entry.sources.length > 0 && (
                     <div className="msg-sources">
                       <div className="msg-sources-title">Источники</div>
-                      {entry.sources.map((source) => (
-                        <div className="msg-source-row" key={source.id}>
+                      {entry.sources.map((source) => (source.url ? (
+                        <div className="msg-source-row" key={source.n}>
+                          <a href={source.url} target="_blank" rel="noopener noreferrer">[{source.n}] {source.title}</a>
+                          <span className="small muted"> · {source.source}, из интернета</span>
+                        </div>
+                      ) : (
+                        <div className="msg-source-row" key={source.n}>
                           <Link to={`/event/${source.id}`}>[{source.n}] {source.title}</Link>
                           <span className="small muted"> · {source.source}, {formatDate(new Date(source.date))}</span>
                           {source.id !== active.articleId && (
@@ -255,7 +269,7 @@ export default function Assistant() {
                             </button>
                           )}
                         </div>
-                      ))}
+                      )))}
                     </div>
                   )}
                 </div>
@@ -301,8 +315,8 @@ export default function Assistant() {
             </button>
           </form>
           <p className="small muted chat-note">
-            Ассистент отвечает только по собранным статьям и ставит ссылки на них. Проверяйте первоисточник перед тем,
-            как использовать ответ в работе. Сейчас отвечает локальная модель вместо GigaChat.
+            Ассистент отвечает по собранным статьям, а если в них нет ответа, ищет в интернете. Ссылки в ответе ведут
+            на статьи и найденные страницы. Проверяйте первоисточник перед тем, как использовать ответ в работе.
           </p>
         </section>
       </div>
