@@ -28,7 +28,7 @@ class Repo(Protocol):
     async def mark_failed(self, news_id: int, reason: str) -> None: ...
     async def save_indexed(
         self, news_id: int, summary: str | None, industry_codes: list[str],
-        embedding: list[float], embedding_model: str, assessment: "Assessment | None",
+        embedding: list[float], embedding_model: str, assessment: "Assessment | None", note: str | None = None,
     ) -> None: ...
 
 
@@ -102,9 +102,16 @@ class Processor:
             return Result(Outcome.SKIPPED, reason)
 
         try:
-            annotation, assessment, tokens = None, None, 0
+            annotation, assessment, tokens, note = None, None, 0, None
             if self._annotator is not None:
-                annotation, assessment, tokens = await self._annotate_and_check(row)
+                try:
+                    annotation, assessment, tokens = await self._annotate_and_check(row)
+                except BadResponseError as exc:
+                    # Модель дважды ответила не по схеме: так GigaChat отвечает на политические и военные темы,
+                    # отказом текстом вместо JSON. Статья все равно попадает в поиск по вектору, без выжимки
+                    # и приоритета; причина пишется в last_error, и догонялка не ставит статью в очередь снова
+                    note = f"выжимки нет: {exc}"
+                    logger.info("Новость %s: модель не составила выжимку, сохраняю без нее: %s", row.id, exc)
             summary = annotation.summary if annotation else None
             vectors = await self._with_retries(
                 lambda: self._embedder.embed([embedding_text(row, summary)])
@@ -116,8 +123,9 @@ class Processor:
                 vectors[0],
                 self._embedder.model,
                 assessment,
+                note,
             )
-            return Result(Outcome.INDEXED, tokens=tokens)
+            return Result(Outcome.INDEXED, reason=note, tokens=tokens)
         except AuthError:
             # ключ неверный: новость ни при чём, возвращаем её как было
             await self._repo.release(row)

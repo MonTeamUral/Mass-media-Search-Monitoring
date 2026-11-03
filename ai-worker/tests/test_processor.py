@@ -36,10 +36,11 @@ class FakeRepo:
     async def mark_failed(self, news_id, reason):
         self.status, self.reason = "failed", reason
 
-    async def save_indexed(self, news_id, summary, industry_codes, embedding, embedding_model, assessment):
+    async def save_indexed(self, news_id, summary, industry_codes, embedding, embedding_model, assessment, note=None):
         self.status = "indexed"
         self.saved = {"summary": summary, "codes": industry_codes, "dim": len(embedding), "model": embedding_model}
         self.assessment = assessment
+        self.note = note
 
 
 class FakeEmbedder:
@@ -202,13 +203,19 @@ async def test_bad_response_is_retried_once():
     assert annotator.calls == 2
 
 
-async def test_bad_response_twice_marks_failed():
+async def test_refusal_twice_indexes_without_summary():
+    # так GigaChat отвечает на политические и военные темы: текстом вместо JSON
     annotator = FakeAnnotator(BadResponseError("не JSON"), BadResponseError("опять не JSON"))
-    repo = FakeRepo(make_row())
-    processor, _ = make_processor(repo, FakeEmbedder(), annotator)
+    repo, embedder = FakeRepo(make_row()), FakeEmbedder()
+    processor, _ = make_processor(repo, embedder, annotator)
 
-    assert (await processor.process(1)).outcome is Outcome.FAILED
-    assert annotator.calls == 2 and repo.reason == "опять не JSON"
+    result = await processor.process(1)
+
+    assert result.outcome is Outcome.INDEXED and annotator.calls == 2
+    assert repo.saved["summary"] is None and repo.saved["dim"] == 1024 and repo.assessment is None
+    assert repo.note == "выжимки нет: опять не JSON"
+    # вектор считается по заголовку и тексту, статья попадает в поиск
+    assert embedder.texts[0].startswith("Льготный лизинг для машиностроения\n\n")
 
 
 async def test_auth_error_releases_news_and_stops():

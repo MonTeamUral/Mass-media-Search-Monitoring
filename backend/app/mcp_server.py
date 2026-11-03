@@ -1,8 +1,9 @@
 """ТЕСТОВАЯ ВЕРСИЯ: MCP-сервер для ИИ-ассистентов (Cursor, Claude, OpenClaw и других) поверх базы live-demo.
 
-Повторяет MCP-сервер из main (backend/app/mcp_server.py бэкендера): те же адреса, ключи и поиск с учетом
-фокуса пользователя, только на asyncpg, как остальной backend этой ветки. В результатах дополнительно
-приоритет новости, причины и надежность источника, есть инструмент «важные новости за период».
+Повторяет MCP-сервер из main (backend/app/mcp_server.py бэкендера): те же адреса и ключи, только на asyncpg,
+как остальной backend этой ветки. В отличие от main поиск идет по всем новостям: фокус пользователя (отрасль
+и задача) приходит в ответе, а отбирает и сортирует по нему клиент, то есть сам ИИ-ассистент. В результатах
+дополнительно отрасли, приоритет с причинами и надежность источника, есть инструмент «важные новости за период».
 
 Адреса (внутри того же FastAPI, что и REST):
 - /mcp            – Streamable HTTP (основной транспорт);
@@ -38,8 +39,8 @@ DEFAULT_DAYS = 30
 CANDIDATES = 50
 EXCERPT_CHARS = 300
 ARTICLE_MAX_CHARS = 20_000
-# итоговая оценка в поиске: близость к запросу, к задаче пользователя и свежесть
-WEIGHT_QUERY, WEIGHT_TASK, WEIGHT_FRESH = 0.6, 0.25, 0.15
+# итоговая оценка в поиске: близость к запросу и свежесть. Фокус пользователя в оценку не входит
+WEIGHT_QUERY, WEIGHT_FRESH = 0.8, 0.2
 FRESHNESS_HALF_LIFE_DAYS = 7
 TRUST_LABELS = {"official": "официальный источник", "media": "СМИ", "other": "прочий источник"}
 PRIORITY_ORDER = {"high": 0, "medium": 1, "low": 2}
@@ -48,9 +49,11 @@ PRIORITY_ORDER = {"high": 0, "medium": 1, "low": 2}
 current_user_id: contextvars.ContextVar[int | None] = contextvars.ContextVar("mcp_user_id", default=None)
 
 INSTRUCTIONS = """\
-Сервер ищет экономические новости российских СМИ для аналитика министерства экономики.
-Каждый пользователь заранее задал в личном кабинете фокус – отрасль и текущую задачу; поиск сам учитывает
-его, передавать отрасль не нужно. В ответе поиска поле focus показывает, какой фокус применен.
+Сервер ищет новости российских СМИ для аналитика министерства экономики. В базе все новости источников,
+не только экономические, и поиск идет по всем.
+Пользователь задал в личном кабинете фокус – отрасль и текущую задачу; он приходит в поле focus каждого ответа.
+Отбирай и сортируй по нему сам: ставь выше статьи его отрасли (поле industries у статьи) и близкие к его задаче,
+посторонние темы (спорт, происшествия без экономических последствий) не показывай, если о них не спросили.
 Порядок работы: search_economic_news – найти статьи по теме; get_important_news – что важного за период;
 get_news_article – прочитать полный текст нужной статьи по id. Отвечая пользователю, ссылайся на статьи по url.
 У статей есть priority (high, medium, low) с причинами и надежность источника: официальные источники
@@ -103,6 +106,8 @@ def article_item(row, with_excerpt: bool = True) -> dict[str, Any]:
         "summary_check": row["summary_check"],
         "priority": row["priority"],
         "priority_reasons": list(row["priority_reasons"]),
+        # по отраслям клиент сверяет статью с фокусом пользователя
+        "industries": list(row["industries"]),
     }
     if with_excerpt:
         item["excerpt"] = excerpt(row["content"])
@@ -112,22 +117,27 @@ def article_item(row, with_excerpt: bool = True) -> dict[str, Any]:
 async def load_focus(user_id: int) -> dict[str, Any]:
     row = await db.pool().fetchrow(
         """
-        SELECT uc.industry_code, i.name AS industry_name, uc.task_text, uc.task_embedding::text AS task_vector
+        SELECT uc.industry_code, i.name AS industry_name, uc.task_text
         FROM user_config uc LEFT JOIN industries i ON i.code = uc.industry_code WHERE uc.user_id = $1
         """,
         user_id,
     )
     if row is None:
-        return {"industry_code": None, "industry_name": None, "task_text": "", "task_vector": None}
+        return {"industry_code": None, "industry_name": None, "task_text": ""}
     return dict(row)
 
 
 ARTICLE_COLUMNS = """
     n.id, n.title, n.url, n.summary, n.summary_check, n.content, n.published_at, n.priority, n.priority_reasons,
-    s.name AS source, s.trust
+    s.name AS source, s.trust,
+    ARRAY(SELECT i.name FROM industries i WHERE i.code = ANY(n.industry_codes) ORDER BY i.name) AS industries
 """
-NO_FOCUS_NOTE = ("Фокус пользователя не задан: поиск шел по всем отраслям. Чтобы выдача учитывала отрасль "
-                 "и задачу, их можно выбрать в личном кабинете.")
+NO_FOCUS_NOTE = ("Фокус пользователя не задан: отбирай статьи только по запросу. Отрасль и задачу пользователь "
+                 "может выбрать в личном кабинете.")
+
+
+def focus_info(focus: dict[str, Any]) -> dict[str, Any]:
+    return {"industry": focus["industry_name"], "task": focus["task_text"] or None}
 
 
 @server.tool(title="Поиск экономических новостей", annotations=READ_ONLY)
@@ -141,19 +151,19 @@ async def search_economic_news(
         description="Конец периода, ГГГГ-ММ-ДД, включительно. Если не указано – сегодня.")] = None,
     limit: Annotated[int, Field(ge=1, le=10, description="Сколько статей вернуть, от 1 до 10. По умолчанию 5.")] = 5,
 ) -> dict[str, Any]:
-    """Ищет экономические новости по смыслу запроса с учетом фокуса пользователя.
+    """Ищет новости по смыслу запроса среди всех собранных новостей.
 
     Используй, когда пользователь спрашивает о новостях, событиях, ситуации на рынке, в отрасли или
     в компании за какой-то период: «что нового по…», «найди новости про…», «что писали за неделю о…».
     Поиск смысловой: запрос не обязан совпадать со словами в статьях.
 
-    Учитывает фокус пользователя из личного кабинета: показывает только новости его отрасли
-    и поднимает выше статьи, близкие к его текущей задаче. Если фокус не задан, ищет по всем отраслям
-    и сообщает об этом в поле note.
+    Фокус пользователя из личного кабинета (отрасль и задача) приходит в поле focus, но на выдачу не влияет:
+    отбирай и сортируй по нему сам, сверяя с полем industries у статей. Если фокус не задан, об этом скажет
+    поле note.
 
-    Возвращает: focus – примененный фокус; period – период поиска; results – статьи по убыванию relevance (0..1),
-    у каждой id, title, source, source_trust, published_at, url, summary, priority, priority_reasons и excerpt
-    (начало текста). Для полного текста вызови get_news_article(id).
+    Возвращает: focus – фокус пользователя; period – период поиска; results – статьи по убыванию relevance (0..1),
+    у каждой id, title, source, source_trust, published_at, url, summary, industries, priority, priority_reasons
+    и excerpt (начало текста). Для полного текста вызови get_news_article(id).
     """
     user_id = require_user_id()
     start, end, period = resolve_period(date_from, date_to, DEFAULT_DAYS)
@@ -167,33 +177,27 @@ async def search_economic_news(
         await connection.execute("SET LOCAL hnsw.iterative_scan = relaxed_order")
         rows = await connection.fetch(
             f"""
-            SELECT {ARTICLE_COLUMNS},
-                   1 - (n.embedding <=> $1::text::vector) AS sim_query,
-                   CASE WHEN $5::text IS NULL THEN NULL ELSE 1 - (n.embedding <=> $5::text::vector) END AS sim_task
+            SELECT {ARTICLE_COLUMNS}, 1 - (n.embedding <=> $1::text::vector) AS sim_query
             FROM news n JOIN sources s ON s.id = n.source_id
             WHERE n.status = 'indexed' AND n.embedding IS NOT NULL
               AND n.published_at >= $2 AND n.published_at < $3
-              AND ($4::text IS NULL OR n.industry_codes @> ARRAY[$4::text])
             ORDER BY n.embedding <=> $1::text::vector
             LIMIT {CANDIDATES}
             """,
-            db.vector_literal(vector), start, end, focus["industry_code"], focus["task_vector"],
+            db.vector_literal(vector), start, end,
         )
 
-    weight_task = WEIGHT_TASK if focus["task_vector"] else 0.0
-    total = WEIGHT_QUERY + weight_task + WEIGHT_FRESH
     now = datetime.now(timezone.utc)
     scored = []
     for row in rows:
         age_days = max(0.0, (now - row["published_at"]).total_seconds() / 86400)
         freshness = 0.5 ** (age_days / FRESHNESS_HALF_LIFE_DAYS)
-        score = (WEIGHT_QUERY * row["sim_query"] + weight_task * (row["sim_task"] or 0.0)
-                 + WEIGHT_FRESH * freshness) / total
+        score = (WEIGHT_QUERY * row["sim_query"] + WEIGHT_FRESH * freshness) / (WEIGHT_QUERY + WEIGHT_FRESH)
         scored.append((score, row))
     scored.sort(key=lambda item: item[0], reverse=True)
 
     result: dict[str, Any] = {
-        "focus": {"industry": focus["industry_name"], "task": focus["task_text"] or None},
+        "focus": focus_info(focus),
         "period": period,
         "results": [{**article_item(row), "relevance": round(max(0.0, min(1.0, score)), 2)}
                     for score, row in scored[:limit]],
@@ -218,14 +222,16 @@ async def get_important_news(
         description="Добавить новости среднего приоритета после высокого. По умолчанию только высокий.")] = False,
     limit: Annotated[int, Field(ge=1, le=20, description="Сколько статей вернуть, от 1 до 20. По умолчанию 10.")] = 10,
 ) -> dict[str, Any]:
-    """Новости с высоким приоритетом за период, в отрасли пользователя, если фокус задан.
+    """Новости с высоким приоритетом за период среди всех собранных новостей.
 
     Используй для вопросов «что важного сегодня», «главное за неделю», «что требует внимания».
     Приоритет ставит система: высокий – решения российских властей и Банка России и заметные события
     в регионе министерства (Свердловская область и Урал); средний – показатели, рынки, крупные компании.
+    Фокус пользователя приходит в поле focus: отбирай и сортируй по нему сам.
 
     Возвращает: focus, period и results – статьи от высокого приоритета к среднему, внутри приоритета новые
-    выше; у каждой id, title, source, source_trust, published_at, url, summary, priority и priority_reasons.
+    выше; у каждой id, title, source, source_trust, published_at, url, summary, industries, priority
+    и priority_reasons.
     """
     user_id = require_user_id()
     start, end, period = resolve_period(date_from, date_to, 0)
@@ -236,14 +242,13 @@ async def get_important_news(
         SELECT {ARTICLE_COLUMNS} FROM news n JOIN sources s ON s.id = n.source_id
         WHERE n.status = 'indexed' AND n.priority = ANY($3::text[])
           AND n.published_at >= $1 AND n.published_at < $2
-          AND ($4::text IS NULL OR n.industry_codes @> ARRAY[$4::text])
         ORDER BY array_position($3::text[], n.priority), n.published_at DESC
-        LIMIT $5
+        LIMIT $4
         """,
-        start, end, priorities, focus["industry_code"], limit,
+        start, end, priorities, limit,
     )
     result: dict[str, Any] = {
-        "focus": {"industry": focus["industry_name"], "task": focus["task_text"] or None},
+        "focus": focus_info(focus),
         "period": period,
         "results": [article_item(row, with_excerpt=False) for row in rows],
     }
@@ -272,8 +277,7 @@ async def get_news_article(
     require_user_id()
     row = await db.pool().fetchrow(
         f"""
-        SELECT {ARTICLE_COLUMNS}, n.summary_issues,
-               ARRAY(SELECT i.name FROM industries i WHERE i.code = ANY(n.industry_codes) ORDER BY i.name) AS industries
+        SELECT {ARTICLE_COLUMNS}, n.summary_issues
         FROM news n JOIN sources s ON s.id = n.source_id WHERE n.id = $1
         """,
         id,
@@ -285,7 +289,6 @@ async def get_news_article(
         **article_item(row, with_excerpt=False),
         "summary": row["summary"],
         "summary_issues": list(row["summary_issues"]),
-        "industries": list(row["industries"]),
         "content": content[:ARTICLE_MAX_CHARS],
         "truncated": len(content) > ARTICLE_MAX_CHARS,
     }
