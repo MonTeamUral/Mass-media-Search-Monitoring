@@ -7,7 +7,8 @@ import pytest
 from app.config import Settings
 from app.db import NewsRow
 from app.errors import AuthError, BadResponseError, PermanentError, TransientError
-from app.llm import Annotation, parse_annotation
+from app.llm import Annotation, SummaryCheck, parse_annotation, parse_check
+from app.priority import priority
 from app.processor import EMBEDDING_ARTICLE_CHARS, Outcome, Processor
 
 INDUSTRIES = {"finance": "Финансы и банки", "machinery": "Машиностроение", "other": "Прочее"}
@@ -35,9 +36,10 @@ class FakeRepo:
     async def mark_failed(self, news_id, reason):
         self.status, self.reason = "failed", reason
 
-    async def save_indexed(self, news_id, summary, industry_codes, embedding, embedding_model):
+    async def save_indexed(self, news_id, summary, industry_codes, embedding, embedding_model, assessment):
         self.status = "indexed"
         self.saved = {"summary": summary, "codes": industry_codes, "dim": len(embedding), "model": embedding_model}
+        self.assessment = assessment
 
 
 class FakeEmbedder:
@@ -55,25 +57,43 @@ class FakeEmbedder:
 
 
 class FakeAnnotator:
-    """Отдаёт по очереди заданные ответы: Annotation или исключение."""
+    """Отдаёт по очереди заданные ответы: Annotation или исключение. Сверка по умолчанию без замечаний."""
 
-    def __init__(self, *responses) -> None:
+    def __init__(self, *responses, checks=()) -> None:
         self.responses = list(responses)
+        self.checks = list(checks)
         self.calls = 0
+        self.verify_calls = 0
+        self.sources = []
+        self.feedback = []
 
-    async def annotate(self, title, content):
+    async def annotate(self, title, content, source, feedback=None):
         self.calls += 1
+        self.sources.append(source)
+        self.feedback.append(feedback)
         response = self.responses.pop(0)
         if isinstance(response, Exception):
             raise response
         return response, 150
 
+    async def verify(self, title, content, summary):
+        self.verify_calls += 1
+        response = self.checks.pop(0) if self.checks else SummaryCheck(ok=True, issues=[])
+        if isinstance(response, Exception):
+            raise response
+        return response, 50
 
-GOOD = Annotation(summary="Минпромторг расширил льготный лизинг. Это поддержит заводы.", industry_codes=["machinery"])
+
+GOOD = Annotation(summary="Минпромторг расширил льготный лизинг. Это поддержит заводы.", industry_codes=["machinery"],
+                  flags=["government", "scale"], reasons=["Господдержка целой отрасли."])
+WRONG = Annotation(summary="Минпромторг расширил лизинг на 900 млрд рублей.", industry_codes=["machinery"],
+                   flags=["government", "scale"], reasons=["Господдержка целой отрасли."])
+ISSUES = SummaryCheck(ok=False, issues=["В статье нет суммы 900 млрд рублей."])
 
 
-def make_row(content=LONG_TEXT, previous_status="new") -> NewsRow:
-    return NewsRow(id=1, title="Льготный лизинг для машиностроения", content=content, previous_status=previous_status)
+def make_row(content=LONG_TEXT, previous_status="new", source_trust="media") -> NewsRow:
+    return NewsRow(id=1, title="Льготный лизинг для машиностроения", content=content, previous_status=previous_status,
+                   source="ТАСС", source_trust=source_trust)
 
 
 def make_processor(repo, embedder, annotator):
@@ -94,8 +114,12 @@ async def test_indexes_news_with_summary_industries_and_vector():
     result = await processor.process(1)
 
     assert result.outcome is Outcome.INDEXED
-    assert result.tokens == 150
+    assert result.tokens == 150 + 50
     assert repo.saved == {"summary": GOOD.summary, "codes": ["machinery"], "dim": 1024, "model": FakeEmbedder.model}
+    assert annotator.sources == ["ТАСС (СМИ)"]
+    assert repo.assessment.priority == "high" and repo.assessment.factors == ["government", "scale"]
+    assert repo.assessment.reasons == GOOD.reasons
+    assert repo.assessment.summary_check == "ok" and repo.assessment.summary_issues == []
     # в вектор идут заголовок и выжимка, они в начале текста
     assert embedder.texts[0].startswith("Льготный лизинг для машиностроения\n\n" + GOOD.summary)
 
@@ -206,6 +230,70 @@ async def test_embedder_failure_marks_failed():
     assert "embedder" in repo.reason
 
 
+async def test_summary_with_issues_is_rewritten_with_feedback():
+    annotator = FakeAnnotator(WRONG, GOOD, checks=[ISSUES, SummaryCheck(ok=True, issues=[])])
+    repo = FakeRepo(make_row())
+    processor, _ = make_processor(repo, FakeEmbedder(), annotator)
+
+    assert (await processor.process(1)).outcome is Outcome.INDEXED
+    assert annotator.feedback == [None, ISSUES.issues]
+    assert repo.saved["summary"] == GOOD.summary and repo.assessment.summary_check == "ok"
+
+
+async def test_issues_left_after_rewrite_are_saved():
+    annotator = FakeAnnotator(WRONG, WRONG, checks=[ISSUES, ISSUES])
+    repo = FakeRepo(make_row())
+    processor, _ = make_processor(repo, FakeEmbedder(), annotator)
+
+    assert (await processor.process(1)).outcome is Outcome.INDEXED
+    assert annotator.calls == 2 and annotator.verify_calls == 2
+    assert repo.assessment.summary_check == "issues" and repo.assessment.summary_issues == ISSUES.issues
+
+
+async def test_failed_rewrite_keeps_first_summary():
+    annotator = FakeAnnotator(WRONG, BadResponseError("не JSON"), BadResponseError("опять не JSON"), checks=[ISSUES])
+    repo = FakeRepo(make_row())
+    processor, _ = make_processor(repo, FakeEmbedder(), annotator)
+
+    assert (await processor.process(1)).outcome is Outcome.INDEXED
+    assert repo.saved["summary"] == WRONG.summary and repo.assessment.summary_check == "issues"
+
+
+async def test_failed_check_saves_unchecked_summary():
+    annotator = FakeAnnotator(GOOD, checks=[PermanentError("GigaChat отклонил запрос (400)")])
+    repo = FakeRepo(make_row())
+    processor, _ = make_processor(repo, FakeEmbedder(), annotator)
+
+    assert (await processor.process(1)).outcome is Outcome.INDEXED
+    assert repo.saved["summary"] == GOOD.summary and repo.assessment.summary_check is None
+
+
+async def test_official_source_adds_factor():
+    small = Annotation(summary="Банк России опубликовал мониторинг ставок.", industry_codes=["finance"],
+                       flags=["macro"], reasons=["Данные о ставках по вкладам."])
+    repo = FakeRepo(make_row(source_trust="official"))
+    processor, _ = make_processor(repo, FakeEmbedder(), FakeAnnotator(small))
+
+    await processor.process(1)
+
+    assert repo.assessment.factors == ["macro", "official"] and repo.assessment.priority == "medium"
+
+
+@pytest.mark.parametrize("factors, expected", [
+    (["government", "scale"], "high"),
+    (["region", "private"], "low"),
+    (["macro", "official"], "medium"),
+    (["official"], "low"),
+    ([], "low"),
+])
+def test_priority_by_factors(factors, expected):
+    assert priority(factors) == expected
+
+
+def test_check_without_issues_counts_as_ok():
+    assert parse_check(json.dumps({"ok": False, "issues": [" "]})) == SummaryCheck(ok=True, issues=[])
+
+
 async def test_without_gigachat_only_vector_is_saved():
     repo, embedder = FakeRepo(make_row()), FakeEmbedder()
     processor, _ = make_processor(repo, embedder, None)
@@ -214,23 +302,32 @@ async def test_without_gigachat_only_vector_is_saved():
 
     assert result.outcome is Outcome.INDEXED
     assert repo.saved["summary"] is None and repo.saved["codes"] == [] and repo.saved["dim"] == 1024
+    assert repo.assessment is None
+
+
+FLAGS = {"government": True, "macro": True, "region": False, "scale": True, "private": False,
+         "reasons": ["Решение Банка России.", " "]}
 
 
 def test_unknown_industry_is_dropped():
-    raw = json.dumps({"summary": "Ставка сохранена.", "industry_codes": ["finance", "space", "finance"]})
+    raw = json.dumps({"summary": "Ставка сохранена.", "industry_codes": ["finance", "space", "finance"], **FLAGS})
 
-    assert parse_annotation(raw, INDUSTRIES).industry_codes == ["finance"]
+    annotation = parse_annotation(raw, INDUSTRIES)
+    assert annotation.industry_codes == ["finance"]
+    assert annotation.flags == ["government", "macro", "scale"] and annotation.reasons == ["Решение Банка России."]
 
 
 def test_only_unknown_industries_is_bad_response():
-    raw = json.dumps({"summary": "Ставка сохранена.", "industry_codes": ["space"]})
+    raw = json.dumps({"summary": "Ставка сохранена.", "industry_codes": ["space"], **FLAGS})
 
     with pytest.raises(BadResponseError):
         parse_annotation(raw, INDUSTRIES)
 
 
-@pytest.mark.parametrize("raw", [None, "", "не JSON", json.dumps({"summary": "  ", "industry_codes": ["finance"]}),
-                                 json.dumps({"industry_codes": ["finance"]})])
+@pytest.mark.parametrize("raw", [None, "", "не JSON",
+                                 json.dumps({"summary": "  ", "industry_codes": ["finance"], **FLAGS}),
+                                 json.dumps({"industry_codes": ["finance"], **FLAGS}),
+                                 json.dumps({"summary": "Ставка сохранена.", "industry_codes": ["finance"]})])
 def test_broken_answer_is_bad_response(raw):
     with pytest.raises(BadResponseError):
         parse_annotation(raw, INDUSTRIES)

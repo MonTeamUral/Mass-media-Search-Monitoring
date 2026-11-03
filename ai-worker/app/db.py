@@ -1,6 +1,12 @@
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import asyncpg
+
+if TYPE_CHECKING:
+    from app.processor import Assessment
+
+TRUST_LABELS = {"official": "официальный источник", "media": "СМИ", "other": "прочий источник"}
 
 
 @dataclass
@@ -10,6 +16,14 @@ class NewsRow:
     content: str
     # статус до взятия в работу: на него новость возвращается, если обработку пришлось прервать
     previous_status: str
+    source: str = ""
+    # надежность источника из sources.trust: official, media или other
+    source_trust: str = "media"
+
+    @property
+    def source_label(self) -> str:
+        """Источник для модели: «Банк России (официальный источник)»."""
+        return f"{self.source} ({TRUST_LABELS.get(self.source_trust, self.source_trust)})"
 
 
 class Repository:
@@ -33,17 +47,18 @@ class Repository:
         """Берёт новость в работу: status = processing, attempts + 1.
 
         Возвращает None, если новость не найдена или уже обработана. Новость в indexed
-        без выжимки берётся заново, только когда есть ключ GigaChat.
+        без выжимки или без приоритета берётся заново, только когда есть ключ GigaChat.
         """
         row = await self._pool.fetchrow(
             """
             UPDATE news n
             SET status = 'processing', attempts = n.attempts + 1
-            FROM (SELECT id, status FROM news WHERE id = $1 FOR UPDATE) old
-            WHERE n.id = old.id
+            FROM (SELECT id, status FROM news WHERE id = $1 FOR UPDATE) old, sources s
+            WHERE n.id = old.id AND s.id = n.source_id
               AND (old.status IN ('new', 'processing', 'failed')
-                   OR ($2 AND old.status = 'indexed' AND n.summary IS NULL))
-            RETURNING n.id, n.title, n.content, old.status AS previous_status
+                   OR ($2 AND old.status = 'indexed' AND (n.summary IS NULL OR n.priority IS NULL)))
+            RETURNING n.id, n.title, n.content, old.status AS previous_status,
+                      s.name AS source, s.trust AS source_trust
             """,
             news_id,
             include_unsummarized,
@@ -78,13 +93,16 @@ class Repository:
         industry_codes: list[str],
         embedding: list[float],
         embedding_model: str,
+        assessment: "Assessment | None",
     ) -> None:
         # вектор передаётся текстом вида [0.1,0.2,...]: так не нужен отдельный кодек pgvector
         await self._pool.execute(
             """
             UPDATE news
             SET summary = $2, industry_codes = $3, embedding = $4::text::vector,
-                embedding_model = $5, indexed_at = now(), status = 'indexed', last_error = NULL
+                embedding_model = $5, indexed_at = now(), status = 'indexed', last_error = NULL,
+                priority = $6, priority_reasons = $7, priority_factors = $8,
+                summary_check = $9, summary_issues = $10
             WHERE id = $1
             """,
             news_id,
@@ -92,6 +110,11 @@ class Repository:
             industry_codes,
             "[" + ",".join(repr(float(value)) for value in embedding) + "]",
             embedding_model,
+            assessment.priority if assessment else None,
+            assessment.reasons if assessment else [],
+            assessment.factors if assessment else [],
+            assessment.summary_check if assessment else None,
+            assessment.summary_issues if assessment else [],
         )
 
     async def stale_ids(
@@ -103,6 +126,9 @@ class Repository:
     ) -> list[int]:
         """Новости, которые застряли: давно лежат в new или processing.
 
+        Сюда же попадают обработанные без выжимки или без приоритета: так статьи, собранные до появления
+        приоритета и сверки выжимок, проходят обработку заново.
+
         Отдельного времени взятия в работу в схеме нет, поэтому для processing
         считается от collected_at. Новости, которые воркер обрабатывает прямо сейчас,
         отсекаются в main.py.
@@ -112,7 +138,7 @@ class Repository:
             SELECT id FROM news
             WHERE (status = 'new' AND collected_at < now() - make_interval(mins => $1))
                OR (status = 'processing' AND collected_at < now() - make_interval(mins => $2))
-               OR ($3 AND status = 'indexed' AND summary IS NULL)
+               OR ($3 AND status = 'indexed' AND (summary IS NULL OR priority IS NULL))
             ORDER BY published_at DESC
             LIMIT $4
             """,

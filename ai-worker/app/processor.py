@@ -1,4 +1,4 @@
-"""Обработка одной новости: выжимка и отрасли, вектор, запись результата."""
+"""Обработка одной новости: выжимка и отрасли, сверка выжимки, приоритет, вектор, запись результата."""
 
 import asyncio
 import enum
@@ -10,7 +10,8 @@ from typing import Protocol, TypeVar
 from app.config import Settings
 from app.db import NewsRow
 from app.errors import AuthError, BadResponseError, PermanentError, TransientError
-from app.llm import Annotation
+from app.llm import Annotation, SummaryCheck
+from app.priority import OFFICIAL, priority
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +28,7 @@ class Repo(Protocol):
     async def mark_failed(self, news_id: int, reason: str) -> None: ...
     async def save_indexed(
         self, news_id: int, summary: str | None, industry_codes: list[str],
-        embedding: list[float], embedding_model: str,
+        embedding: list[float], embedding_model: str, assessment: "Assessment | None",
     ) -> None: ...
 
 
@@ -38,7 +39,9 @@ class Embedder(Protocol):
 
 
 class Annotator(Protocol):
-    async def annotate(self, title: str, content: str) -> tuple[Annotation, int]: ...
+    async def annotate(self, title: str, content: str, source: str,
+                       feedback: list[str] | None = None) -> tuple[Annotation, int]: ...
+    async def verify(self, title: str, content: str, summary: str) -> tuple[SummaryCheck, int]: ...
 
 
 class Outcome(enum.Enum):
@@ -47,6 +50,17 @@ class Outcome(enum.Enum):
     FAILED = "failed"
     # новость уже обработана или не найдена: GigaChat не вызывался
     ALREADY_DONE = "already_done"
+
+
+@dataclass
+class Assessment:
+    """Приоритет и сверка выжимки: пишутся в news вместе с выжимкой."""
+    priority: str
+    reasons: list[str]
+    factors: list[str]
+    # ok или issues; None, если модель не ответила на сверку
+    summary_check: str | None
+    summary_issues: list[str]
 
 
 @dataclass
@@ -88,9 +102,9 @@ class Processor:
             return Result(Outcome.SKIPPED, reason)
 
         try:
-            annotation, tokens = None, 0
+            annotation, assessment, tokens = None, None, 0
             if self._annotator is not None:
-                annotation, tokens = await self._annotate(row)
+                annotation, assessment, tokens = await self._annotate_and_check(row)
             summary = annotation.summary if annotation else None
             vectors = await self._with_retries(
                 lambda: self._embedder.embed([embedding_text(row, summary)])
@@ -101,6 +115,7 @@ class Processor:
                 annotation.industry_codes if annotation else [],
                 vectors[0],
                 self._embedder.model,
+                assessment,
             )
             return Result(Outcome.INDEXED, tokens=tokens)
         except AuthError:
@@ -112,13 +127,55 @@ class Processor:
             await self._repo.mark_failed(row.id, reason)
             return Result(Outcome.FAILED, reason)
 
-    async def _annotate(self, row: NewsRow) -> tuple[Annotation, int]:
+    async def _annotate_and_check(self, row: NewsRow) -> tuple[Annotation, Assessment, int]:
+        """Разметка, сверка выжимки со статьей и приоритет.
+
+        Если сверка нашла в выжимке факты, которых нет в статье, выжимка пишется заново с этими замечаниями
+        и сверяется еще раз. Сохраняется последний вариант, а оставшиеся расхождения видны в кабинете.
+        """
+        annotation, tokens = await self._annotate(row)
+        check, spent = await self._verify(row, annotation.summary)
+        tokens += spent
+        if check is not None and not check.ok:
+            logger.info("Новость %s: сверка нашла расхождения в выжимке, пишу заново: %s", row.id, check.issues)
+            try:
+                annotation, spent = await self._annotate(row, check.issues)
+            except BadResponseError as exc:
+                # новая выжимка не получилась: остается первая, с замечаниями сверки
+                logger.warning("Новость %s: новая выжимка не получилась, остается прежняя: %s", row.id, exc)
+            else:
+                tokens += spent
+                check, spent = await self._verify(row, annotation.summary)
+                tokens += spent
+
+        factors = annotation.flags + ([OFFICIAL] if row.source_trust == OFFICIAL else [])
+        assessment = Assessment(
+            priority=priority(factors),
+            reasons=annotation.reasons,
+            factors=factors,
+            summary_check=None if check is None else "ok" if check.ok else "issues",
+            summary_issues=check.issues if check is not None else [],
+        )
+        return annotation, assessment, tokens
+
+    async def _annotate(self, row: NewsRow, feedback: list[str] | None = None) -> tuple[Annotation, int]:
         # кривой ответ модели повторяется один раз
+        def call():
+            return self._annotator.annotate(row.title, row.content, row.source_label, feedback)
+
         try:
-            return await self._with_retries(lambda: self._annotator.annotate(row.title, row.content))
+            return await self._with_retries(call)
         except BadResponseError as exc:
             logger.info("Новость %s: кривой ответ GigaChat, повторяю: %s", row.id, exc)
-            return await self._with_retries(lambda: self._annotator.annotate(row.title, row.content))
+            return await self._with_retries(call)
+
+    async def _verify(self, row: NewsRow, summary: str) -> tuple[SummaryCheck | None, int]:
+        """Сверка выжимки. Она вспомогательная: если модель не ответила, выжимка сохраняется непроверенной."""
+        try:
+            return await self._with_retries(lambda: self._annotator.verify(row.title, row.content, summary))
+        except (TransientError, PermanentError, BadResponseError) as exc:
+            logger.warning("Новость %s: сверка выжимки не удалась, выжимка останется непроверенной: %s", row.id, exc)
+            return None, 0
 
     async def _with_retries(self, call: Callable[[], Awaitable[T]]) -> T:
         """Повторяет вызов при временных сбоях с растущей паузой."""
