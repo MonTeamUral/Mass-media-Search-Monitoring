@@ -82,6 +82,8 @@ public abstract class AbstractNewsParser {
                     }
                     if (article.title().isBlank() || article.text().isBlank()) {
                         log.warn("Missing title or content: {}", articleUrl);
+                        // верстка не та (например, лонгриды N1): повторное скачивание ничего не изменит
+                        ignored.add(articleUrl);
                         failed++;
                         continue;
                     }
