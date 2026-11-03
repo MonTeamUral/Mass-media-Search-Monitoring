@@ -116,9 +116,15 @@ export default function Assistant() {
   const busy = busyId !== null;
   const messages = active.messages;
 
-  // из карточки статьи (/assistant?article=12) начинается новый разговор об этой статье
+  // из карточки статьи (/assistant?article=12) начинается новый разговор об этой статье.
+  // Адрес без ?article роутер применяет не сразу, а эффект срабатывает на каждое изменение разговоров
+  // (от них зависит startChat). Без отметки «уже обработано» он трогал разговор снова и снова,
+  // страница зацикливалась, и диалог появлялся только после перезагрузки.
+  const handledArticle = useRef(null);
   useEffect(() => {
     const fromCard = params.get('article');
+    if (fromCard === handledArticle.current) return;
+    handledArticle.current = fromCard;
     if (!fromCard) return;
     startChat(Number(fromCard));
     setParams({}, { replace: true });
