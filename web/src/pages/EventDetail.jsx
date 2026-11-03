@@ -9,6 +9,15 @@ import Icon from '../components/Icon.jsx';
 // надежность источника рядом с его названием
 const SOURCE_TRUST = { official: 'официальный источник', media: 'СМИ', other: 'прочий источник' };
 
+// почему у статьи еще нет выжимки: по статусу обработки (news.status)
+const NO_SUMMARY = {
+  new: 'Статья ждет обработки ИИ, выжимка появится в течение часа.',
+  processing: 'ИИ сейчас составляет выжимку, она появится в течение нескольких минут.',
+  failed: 'ИИ не смог составить выжимку: модель не ответила. Чаще всего так бывает со статьями на политические '
+    + 'и военные темы, на них GigaChat не отвечает.',
+  skipped: 'Текст статьи слишком короткий, выжимка для него не нужна.',
+};
+
 // ТЕСТОВАЯ ВЕРСИЯ: статья целиком и похожие по смыслу из backend (/api/news/:id)
 export default function EventDetail() {
   const { id } = useParams();
@@ -82,9 +91,7 @@ export default function EventDetail() {
           <div className="card">
             <h2 className="h-small">Краткое содержание</h2>
             {event.hasSummary ? <p>{event.summary}</p> : (
-              <p className="muted">
-                Выжимку и отрасли составит GigaChat, ключ ещё не подключён. Ниже текст статьи, собранный с сайта.
-              </p>
+              <p className="muted">{NO_SUMMARY[event.status] || NO_SUMMARY.new} Ниже текст статьи, собранный с сайта.</p>
             )}
             {event.hasSummary && event.summaryCheck === 'ok' && (
               <p className="summary-check">

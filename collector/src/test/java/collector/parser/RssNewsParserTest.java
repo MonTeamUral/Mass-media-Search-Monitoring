@@ -166,6 +166,38 @@ class RssNewsParserTest {
         assertEquals("МОСКВА, 2 ноя - ПРАЙМ. Импорт вырос.\n\nПоставки обновили рекорд.", parser.extractText(page));
     }
 
+    @Test
+    void paragraphsFromPageBlocksWhenMicrodataIsOneLine() {
+        List<String> paragraphs = List.of(
+                "МОСКВА, 3 ноя - ПРАЙМ. Идея властей прибалтийских стран запретить транзит российского зерна через "
+                        + "территорию Евросоюза не может быть реализована, считают опрошенные эксперты.",
+                "Однако дискуссия обнажила глубокий раскол внутри ЕС: одни видят в этом инструмент давления, "
+                        + "другие прямую угрозу собственной экономике и продовольственной безопасности.",
+                "По оценке аналитиков, запрет ударил бы прежде всего по портам самих прибалтийских стран, "
+                        + "которые зарабатывают на перевалке грузов, и по их региональным бюджетам.",
+                "Европейская комиссия пока не дала оценку инициативе, а решение потребует согласия всех стран союза, "
+                        + "чего в ближайшие месяцы ожидать не приходится, заключают эксперты.");
+        String blocks = paragraphs.stream()
+                .map(paragraph -> "<div class=\"article__text\">" + paragraph.replace("транзит", "<a href=\"/t\">транзит</a>") + "</div>")
+                .reduce("", String::concat);
+        // анонс повторяет начало первого абзаца, микроразметка – весь текст одной строкой
+        Document page = Jsoup.parse("<html><body><div class=\"article__announce\">" + paragraphs.get(0).substring(0, 90)
+                + "</div><div itemprop=\"articleBody\" hidden>" + String.join(" ", paragraphs) + "</div>"
+                + "<div class=\"article__body\">" + blocks + "</div><div>Подписывайтесь на наш канал в мессенджере</div>"
+                + "</body></html>");
+
+        assertEquals(String.join("\n\n", paragraphs), parser.extractText(page));
+    }
+
+    @Test
+    void oneLineTextStaysWhenPageBlocksDoNotCoverIt() {
+        String body = "Длинный текст статьи без абзацев. ".repeat(40).trim();
+        Document page = Jsoup.parse("<html><body><div itemprop=\"articleBody\">" + body + "</div>"
+                + "<p>Посторонний блок, которого нет в тексте статьи, но он достаточно длинный.</p></body></html>");
+
+        assertEquals(body, parser.extractText(page));
+    }
+
     private static NewsSource source(String... categories) {
         NewsSource source = BeanUtils.instantiateClass(NewsSource.class);
         ReflectionTestUtils.setField(source, "kind", "rss");

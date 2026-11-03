@@ -273,7 +273,7 @@ input[type="text"], input[type="search"], input[type="email"], input[type="passw
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-small);
 }
-input::placeholder { color: #8a97b3; }
+input::placeholder, textarea::placeholder { color: #8a97b3; }
 input[type="checkbox"] { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); flex-shrink: 0; }
 
 .search { position: relative; }
@@ -544,7 +544,14 @@ input[type="checkbox"] { width: 18px; height: 18px; margin: 0; accent-color: var
   box-shadow: var(--shadow);
 }
 .ask-form:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-bg); }
-.ask-form input, .ask-form input:focus-visible { border: 0; padding: 8px 0 28px; outline: none; box-shadow: none; }
+/* поле вопроса: многострочное, растет вместе с текстом (Assistant.jsx), выше max-height прокручивается */
+.ask-form textarea, .ask-form textarea:focus-visible {
+  flex: 1;
+  min-height: 0; max-height: 168px;
+  border: 0; padding: 8px 0 28px; outline: none; box-shadow: none;
+  resize: none; overflow-y: auto;
+  line-height: 1.5;
+}
 .send-btn {
   width: 40px; height: 40px;
   display: flex; align-items: center; justify-content: center;
@@ -804,5 +811,5 @@ code, .code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; f
     bottom: calc(76px + env(safe-area-inset-bottom));
     background: var(--surface);
   }
-  .ask-form input { padding: 8px 0; }
+  .ask-form textarea, .ask-form textarea:focus-visible { padding: 8px 0; }
 }

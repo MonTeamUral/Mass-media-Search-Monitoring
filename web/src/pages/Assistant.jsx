@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useApp } from '../AppContext.jsx';
 import { api } from '../api/client.js';
@@ -127,6 +127,7 @@ export default function Assistant() {
   // на телефоне список разговоров открывается поверх страницы
   const [listOpen, setListOpen] = useState(false);
   const bottom = useRef(null);
+  const field = useRef(null);
   const busy = busyId !== null;
   const messages = active.messages;
 
@@ -151,6 +152,14 @@ export default function Assistant() {
   }, [active.articleId]);
 
   useEffect(() => { bottom.current?.scrollIntoView({ block: 'end' }); }, [messages, active.id]);
+
+  // поле растет вместе с текстом; выше max-height из styles.css появляется прокрутка
+  useLayoutEffect(() => {
+    const element = field.current;
+    if (!element) return;
+    element.style.height = 'auto';
+    element.style.height = `${element.scrollHeight}px`;
+  }, [text]);
 
   async function ask(question) {
     if (busy || !question.trim()) return;
@@ -192,9 +201,15 @@ export default function Assistant() {
   function submit(e) {
     e.preventDefault();
     const question = text.trim();
-    if (!question) return;
+    // пока ассистент отвечает, поле не блокируется (иначе пропадает фокус), а набранный вопрос ждет
+    if (!question || busy) return;
     setText('');
     ask(question);
+  }
+
+  // Enter отправляет вопрос, Shift+Enter переносит строку, как в мессенджерах
+  function onKeyDown(e) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) submit(e);
   }
 
   function focusOn(id) {
@@ -313,14 +328,15 @@ export default function Assistant() {
           )}
 
           <form className="ask-form" onSubmit={submit}>
-            <input
-              type="text"
+            <textarea
+              ref={field}
+              rows={1}
               aria-label="Ваш вопрос"
               placeholder={busy ? 'Ассистент отвечает...' : article ? 'Спросите об этой статье...' : 'Напишите ваш вопрос...'}
               autoComplete="off"
               value={text}
               onChange={(e) => setText(e.target.value)}
-              disabled={busy}
+              onKeyDown={onKeyDown}
             />
             <button className="send-btn" aria-label="Отправить вопрос" title="Отправить вопрос" disabled={busy}>
               <Icon name="send" />

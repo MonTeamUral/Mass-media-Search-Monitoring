@@ -32,6 +32,13 @@ import java.util.stream.Stream;
  */
 @Component
 public class RssNewsParser extends AbstractNewsParser {
+    // текст длиннее этого и без переводов строк разбивается на абзацы по блокам страницы
+    private static final int PARAGRAPHS_FROM = 600;
+    // короче этого элемент не считается абзацем: подписи, кнопки, даты
+    private static final int BLOCK_MIN = 40;
+    // какую долю текста должны покрыть найденные абзацы, чтобы им можно было верить
+    private static final double PARAGRAPHS_COVERAGE = 0.8;
+
     private final ObjectMapper json = new ObjectMapper();
 
     public RssNewsParser(NewsPageRepository pageRepository, RawPageStorage rawPages, IndexingQueue indexingQueue) {
@@ -106,7 +113,53 @@ public class RssNewsParser extends AbstractNewsParser {
         for (JsonNode article : schemaArticles(page)) {
             text = longer(text, htmlToText(article.path("articleBody").asText("")));
         }
-        return text;
+        return withParagraphs(page, text);
+    }
+
+    /**
+     * Абзацы для текста, который пришел одной строкой. У больших статей Прайма в микроразметке articleBody
+     * весь текст без переводов строк, а на странице он разбит на блоки. Блоки – самые глубокие блочные
+     * элементы страницы, текст которых целиком входит в текст статьи. Если они покрывают почти весь текст,
+     * он собирается из них, иначе остается как был.
+     */
+    static String withParagraphs(Document page, String text) {
+        if (text.length() < PARAGRAPHS_FROM || text.contains("\n")) return text;
+        String flat = normalize(text);
+        List<Element> blocks = new ArrayList<>();
+        for (Element element : page.body().getAllElements()) {
+            String block = normalize(element.text());
+            if (!element.isBlock() || block.length() < BLOCK_MIN || block.length() > flat.length() * 0.9
+                    || !flat.contains(block)) continue;
+            // элементы идут сверху вниз, поэтому подошедший родитель уже в списке: оставляем только вложенный
+            blocks.removeAll(element.parents());
+            blocks.add(element);
+        }
+        List<String> texts = blocks.stream().map(element -> normalize(element.text())).toList();
+        // блок, текст которого целиком есть в другом блоке (анонс повторяет начало первого абзаца), лишний;
+        // из одинаковых остается первый
+        List<String> paragraphs = new ArrayList<>();
+        for (int i = 0; i < texts.size(); i++) {
+            String block = texts.get(i);
+            boolean repeated = false;
+            for (int j = 0; j < texts.size() && !repeated; j++) {
+                repeated = j != i && texts.get(j).contains(block) && (texts.get(j).length() > block.length() || j < i);
+            }
+            if (!repeated) paragraphs.add(block);
+        }
+        // абзацы в порядке страницы должны идти в тексте статьи друг за другом и покрывать почти весь текст
+        int end = 0;
+        int covered = 0;
+        for (String paragraph : paragraphs) {
+            int start = flat.indexOf(paragraph, end);
+            if (start < 0) return text;
+            end = start + paragraph.length();
+            covered += paragraph.length();
+        }
+        return covered >= flat.length() * PARAGRAPHS_COVERAGE ? String.join("\n\n", paragraphs) : text;
+    }
+
+    private static String normalize(String value) {
+        return value.replace(' ', ' ').replaceAll("\\s+", " ").trim();
     }
 
     /** Рубрики статьи из schema.org: about и articleSection в JSON-LD, articleSection в микроразметке. */
