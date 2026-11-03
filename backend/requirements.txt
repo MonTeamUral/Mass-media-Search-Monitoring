@@ -5,3 +5,4 @@ asyncpg==0.32.0
 httpx==0.28.1
 PyJWT==2.10.1
 trafilatura==2.3.1
+htmldate==1.11.0

@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from urllib.parse import urlparse
 
+import htmldate
 import httpx
 import trafilatura
 
@@ -34,6 +35,8 @@ PAGE_TIMEOUT = 8
 PAGE_MAX_BYTES = 3_000_000
 # страница старше этого помечается для модели как, возможно, устаревшая
 OLD_AFTER = timedelta(days=365)
+# дата, найденная в тексте страницы, а не в разметке, раньше этой считается ошибкой
+GUESS_MIN_DATE = "2010-01-01"
 USER_AGENT = "Mozilla/5.0 (compatible; MSMMAssistant/0.1; educational project)"
 
 OFFICIAL, MEDIA, OTHER = "official", "media", "other"
@@ -161,10 +164,28 @@ async def page_text(client: httpx.AsyncClient, url: str) -> tuple[str, date | No
         return "", None
     if "html" not in response.headers.get("content-type", "") or len(response.content) > PAGE_MAX_BYTES:
         return "", None
-    # байты, а не response.text: кодировку страницы trafilatura определяет сам, в том числе windows-1251.
-    # Разбор занимает до десятых долей секунды, поэтому в отдельном потоке
-    document = await asyncio.to_thread(trafilatura.bare_extraction, response.content, with_metadata=True,
-                                       include_comments=False, include_tables=False)
+    # разбор занимает до десятых долей секунды, поэтому в отдельном потоке
+    return await asyncio.to_thread(extract, response.content)
+
+
+def extract(content: bytes) -> tuple[str, date | None]:
+    """Текст и дата публикации страницы.
+
+    Байты, а не текст: кодировку страницы trafilatura определяет сам, в том числе windows-1251.
+    Дата сначала берется из разметки (метатеги, schema.org). Если там ее нет, htmldate ищет дату в тексте
+    страницы, но так легко ошибиться: на страницах Минфина и словарей он находил 1998 и 1996 год (год
+    основания, копирайт). Поэтому такая дата берется, только если она не раньше GUESS_MIN_DATE и не 1 января:
+    так выглядит год из строки «© 2026».
+    """
+    document = trafilatura.bare_extraction(content, with_metadata=True, include_comments=False,
+                                           include_tables=False,
+                                           date_extraction_params={"extensive_search": False, "original_date": True})
     if document is None:
         return "", None
-    return document.text or "", parse_date(document.date)
+    published = parse_date(document.date)
+    if published is None:
+        guessed = parse_date(htmldate.find_date(content, extensive_search=True, original_date=True,
+                                                min_date=GUESS_MIN_DATE))
+        if guessed and (guessed.month, guessed.day) != (1, 1):
+            published = guessed
+    return document.text or "", published
