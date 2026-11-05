@@ -47,7 +47,7 @@ const CATEGORIES = TOPIC_GROUPS.filter((group) => group.category);
 const formatNumber = (value) => value.toLocaleString('ru-RU');
 
 export default function Home() {
-  const { notify, dismissed } = useApp();
+  const { notify } = useApp();
   const live = useLive();
   const EVENTS = live.events;
   const [periodId, setPeriodId] = useState(PERIODS[0].id);
@@ -65,10 +65,9 @@ export default function Home() {
     ? { date: formatDate(live.loadedAt), time: formatTime(live.loadedAt), zone: 'местное время' }
     : { date: '', time: '...', zone: 'загрузка' };
 
-  // события, отмеченные сотрудником как неважные, в сводку не попадают
   const periodEvents = EVENTS
     .filter((event) => !period.dates || period.dates.includes(event.date))
-    .filter((event) => !dismissed.includes(event.id) && matchesTopics(event, topics))
+    .filter((event) => matchesTopics(event, topics))
     .sort(byDate);
   // «Сначала важное»: ключевые события – с высоким приоритетом, внутри приоритета новые выше
   const keyEvents = [...periodEvents].sort(byPriority).slice(0, KEY_EVENTS);
@@ -112,7 +111,7 @@ export default function Home() {
       { icon: 'doc', color: '', label: 'Событий в сводке', value: item.events, hint: 'отобрано системой' },
       { icon: 'user', color: 'red', label: 'Важных событий', value: item.important, hint: 'требовали внимания' },
     ],
-    events: EVENTS.filter((event) => event.date === item.date && !dismissed.includes(event.id)).sort(byDate),
+    events: EVENTS.filter((event) => event.date === item.date).sort(byDate),
     emptyText: 'Статей за этот день нет.',
   });
 
