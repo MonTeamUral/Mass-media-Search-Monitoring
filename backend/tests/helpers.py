@@ -32,10 +32,15 @@ async def set_focus(client: httpx.AsyncClient, headers: dict[str, str], industry
     return response.json()
 
 
-async def add_source(db: AsyncSession, name: str = "Тестовое агентство", enabled: bool = True) -> int:
+async def add_source(
+    db: AsyncSession, name: str = "Тестовое агентство", enabled: bool = True, trust: str = "media"
+) -> int:
     source_id = await db.scalar(
-        text("INSERT INTO sources (name, kind, url, enabled) VALUES (:name, 'rss', :url, :enabled) RETURNING id"),
-        {"name": name, "url": f"https://example.com/rss/{name}", "enabled": enabled},
+        text(
+            "INSERT INTO sources (name, kind, url, enabled, trust) "
+            "VALUES (:name, 'rss', :url, :enabled, :trust) RETURNING id"
+        ),
+        {"name": name, "url": f"https://example.com/rss/{name}", "enabled": enabled, "trust": trust},
     )
     await db.commit()
     return source_id
@@ -49,6 +54,11 @@ async def add_news(
     days_ago: float = 1,
     status: str = "indexed",
     content: str = "",
+    priority: str | None = None,
+    summary_check: str | None = None,
+    summary_issues: list[str] | None = None,
+    raw_key: str | None = None,
+    url: str | None = None,
 ) -> int:
     """Новость сразу в виде, в каком её оставляет ai-worker. Вектор — поддельный, по заголовку."""
     published_at = datetime.now(timezone.utc) - timedelta(days=days_ago)
@@ -56,12 +66,14 @@ async def add_news(
     news_id = await db.scalar(
         text(
             "INSERT INTO news (source_id, url, title, content, published_at, status, summary, industry_codes, "
-            "embedding, indexed_at) VALUES (:source_id, :url, :title, :content, :published_at, :status, :summary, "
-            ":industries, CAST(:embedding AS vector), :indexed_at) RETURNING id"
+            "embedding, indexed_at, priority, priority_reasons, summary_check, summary_issues, raw_key) "
+            "VALUES (:source_id, :url, :title, :content, :published_at, :status, :summary, :industries, "
+            "CAST(:embedding AS vector), :indexed_at, :priority, :reasons, :summary_check, :summary_issues, :raw_key) "
+            "RETURNING id"
         ),
         {
             "source_id": source_id,
-            "url": f"https://example.com/news/{title}",
+            "url": url or f"https://example.com/news/{title}",
             "title": title,
             "content": content or f"{title}. Подробности в тексте новости.",
             "published_at": published_at,
@@ -70,6 +82,11 @@ async def add_news(
             "industries": industries,
             "embedding": str(fake_vector(title)) if indexed else None,
             "indexed_at": published_at if indexed else None,
+            "priority": priority,
+            "reasons": [f"Причина: {title}"] if priority else [],
+            "summary_check": summary_check,
+            "summary_issues": summary_issues or [],
+            "raw_key": raw_key,
         },
     )
     await db.commit()

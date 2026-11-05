@@ -53,7 +53,7 @@ docker compose --profile app up -d --build
 | PostgreSQL | `localhost:5432` | `postgres:5432` | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` |
 | RabbitMQ | `localhost:5672` | `rabbitmq:5672` | collector и ai-worker — свои пользователи из `.env` |
 | Панель RabbitMQ | http://localhost:15672 | — | `RABBITMQ_DEFAULT_USER` / `RABBITMQ_DEFAULT_PASS` |
-| Garage (S3) | `http://localhost:3900` | `http://garage:3900` | `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, регион `garage` |
+| Garage (S3) | `http://localhost:3900` | `http://garage:3900` | `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, регион `garage`; у backend свой ключ только на чтение `S3_BACKEND_*` |
 | Эмбеддинги | `http://localhost:8080/v1/embeddings` | `http://embedder:80/v1/embeddings` | не нужны |
 
 Какие переменные получает каждый сервис в контейнере, видно в `docker-compose.yml`: это и есть контракт.

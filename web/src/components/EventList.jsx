@@ -3,6 +3,8 @@ import { PRIORITY_LABELS } from '../data.js';
 import Icon from './Icon.jsx';
 
 export function PriorityBadge({ priority }) {
+  // у настоящих новостей приоритета пока нет: его будет ставить GigaChat
+  if (!priority) return null;
   return <span className={`priority priority-${priority}`}>{PRIORITY_LABELS[priority]}</span>;
 }
 

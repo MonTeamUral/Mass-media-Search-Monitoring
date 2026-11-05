@@ -9,7 +9,7 @@ from app.errors import EmailTakenError, InvalidCredentialsError, responses
 from app.models import User
 from app.schemas import AuthResponse, Credentials
 from app import schemas
-from app.security import create_access_token, hash_password, verify_password
+from app.security import create_access_token, hash_password, is_legacy_hash, verify_password
 
 router = APIRouter(prefix="/api", tags=["auth"])
 
@@ -50,6 +50,9 @@ async def login(data: Credentials, db: DbSession):
     user = await db.scalar(select(User).where(func.lower(User.email) == data.email))
     if user is None or not await verify_password(data.password, user.password_hash):
         raise InvalidCredentialsError()
+    if is_legacy_hash(user.password_hash):
+        user.password_hash = await hash_password(data.password)
+        await db.commit()
     return build_auth_response(user)
 
 

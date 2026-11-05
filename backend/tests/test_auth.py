@@ -1,3 +1,5 @@
+import hashlib
+
 from sqlalchemy import text
 
 from tests.helpers import PASSWORD, register
@@ -22,6 +24,27 @@ async def test_password_stored_as_argon2_hash(client, db):
 
     assert stored.startswith("$argon2")
     assert PASSWORD not in stored
+
+
+async def test_legacy_scrypt_password_works_and_is_rehashed(client, db):
+    # так хранил пароли тестовый стенд (ветка live-demo): scrypt$соль$хеш
+    salt = bytes(range(16))
+    digest = hashlib.scrypt(PASSWORD.encode(), salt=salt, n=2**14, r=8, p=1)
+    await db.execute(
+        text("INSERT INTO users (email, password_hash) VALUES ('old@example.ru', :hash)"),
+        {"hash": f"scrypt${salt.hex()}${digest.hex()}"},
+    )
+    await db.commit()
+
+    wrong = await client.post("/api/auth/login", json={"email": "old@example.ru", "password": "wrong-password"})
+    first = await client.post("/api/auth/login", json={"email": "old@example.ru", "password": PASSWORD})
+    stored = await db.scalar(text("SELECT password_hash FROM users WHERE email = 'old@example.ru'"))
+    second = await client.post("/api/auth/login", json={"email": "old@example.ru", "password": PASSWORD})
+
+    assert wrong.status_code == 401
+    assert first.status_code == 200
+    assert stored.startswith("$argon2")  # при входе хеш заменился на Argon2
+    assert second.status_code == 200
 
 
 async def test_register_same_email_any_case_is_conflict(client):

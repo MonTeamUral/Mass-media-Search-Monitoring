@@ -117,24 +117,28 @@ function EventCard({ event, colors, styles }) {
     <View style={styles.card} wrap={false}>
       <View style={styles.cardHead}>
         <Text style={styles.cardTitle}>{event.title}</Text>
-        <Text style={[styles.priority, { color: colors[priorityColor], backgroundColor: colors[`${priorityColor}-bg`] }]}>
-          {PRIORITY_LABELS[event.priority]}
-        </Text>
+        {event.priority && (
+          <Text style={[styles.priority, { color: colors[priorityColor], backgroundColor: colors[`${priorityColor}-bg`] }]}>
+            {PRIORITY_LABELS[event.priority]}
+          </Text>
+        )}
       </View>
       <Text style={styles.meta}>{TYPE_LABELS[event.type]}. {event.source}, {event.date}, {event.time}</Text>
       <View style={styles.tags}>
         {event.topics.map((topic) => <Text style={styles.tag} key={topic}>{topic}</Text>)}
       </View>
       <Text style={styles.summary}>{event.summary}</Text>
-      <View style={styles.why}>
-        <Text style={styles.whyTitle}>Почему важно</Text>
-        {event.why.map((reason) => (
-          <View style={styles.whyItem} key={reason}>
-            <Text style={styles.bullet}>•</Text>
-            <Text style={styles.grow}>{reason}</Text>
-          </View>
-        ))}
-      </View>
+      {event.why.length > 0 && (
+        <View style={styles.why}>
+          <Text style={styles.whyTitle}>Почему важно</Text>
+          {event.why.map((reason) => (
+            <View style={styles.whyItem} key={reason}>
+              <Text style={styles.bullet}>•</Text>
+              <Text style={styles.grow}>{reason}</Text>
+            </View>
+          ))}
+        </View>
+      )}
       <Text style={styles.source}>
         Первоисточник: <Link style={styles.link} src={event.url}>{event.link}</Link>
       </Text>

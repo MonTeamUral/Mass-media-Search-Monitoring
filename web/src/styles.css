@@ -273,7 +273,7 @@ input[type="text"], input[type="search"], input[type="email"], input[type="passw
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-small);
 }
-input::placeholder { color: #8a97b3; }
+input::placeholder, textarea::placeholder { color: #8a97b3; }
 input[type="checkbox"] { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); flex-shrink: 0; }
 
 .search { position: relative; }
@@ -415,10 +415,62 @@ input[type="checkbox"] { width: 18px; height: 18px; margin: 0; accent-color: var
 .why li { margin: 6px 0; color: var(--text-soft); }
 .why li::marker { color: var(--accent); }
 .why-note { margin-top: 8px; }
+.article-paragraph + .article-paragraph { margin-top: 12px; }
+
+/* Чат ассистента */
+.msg p + p, .msg p + ol, .msg p + ul, .msg ol + p, .msg ul + p { margin-top: 10px; }
+.cite { font-weight: 600; text-decoration: none; }
+.msg-about { font-size: 0.8125rem; color: var(--muted); margin-bottom: 4px; }
+.msg-sources { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+.msg-sources-title { font-size: 0.8125rem; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
+.msg-source-row { margin: 6px 0; line-height: 1.4; }
+.msg-source-row .link-btn { margin-left: 8px; font-size: 0.8125rem; }
+.chat-focus {
+  display: flex; align-items: center; gap: 10px;
+  margin-bottom: 8px; padding: 8px 8px 8px 14px;
+  background: var(--accent-bg); color: var(--accent); border-radius: var(--radius-small);
+  font-weight: 500;
+}
+.chat-focus span { flex: 1; }
+.chat-focus .icon-btn { width: 32px; height: 32px; color: var(--accent); }
+
+/* Список разговоров ассистента, как в ChatGPT */
+.assistant-layout { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 24px; align-items: start; }
+.chats {
+  position: sticky; top: 24px;
+  display: flex; flex-direction: column;
+  max-height: calc(100vh - 48px);
+  border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow);
+  background: var(--surface);
+}
+.chats-head { display: flex; gap: 8px; padding: 12px; border-bottom: 1px solid var(--border); }
+.chats-new { flex: 1; justify-content: center; }
+.chats-close, .chats-open { display: none; }
+.chats-body { padding: 8px; overflow-y: auto; }
+.chats-empty { padding: 8px; }
+.chats-group { padding: 10px 8px 4px; font-size: 0.8125rem; font-weight: 600; color: var(--muted); }
+.chats-item { display: flex; align-items: center; border-radius: var(--radius-small); }
+.chats-item:hover { background: var(--bg); }
+.chats-item.active { background: var(--accent-bg); }
+.chats-title {
+  flex: 1; min-width: 0; padding: 9px 10px;
+  background: none; border: 0; text-align: left; cursor: pointer; color: var(--text-soft);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.chats-item.active .chats-title { color: var(--accent); font-weight: 600; }
+.chats-delete { width: 32px; height: 32px; opacity: 0; }
+.chats-delete .icon { width: 16px; height: 16px; }
+.chats-item:hover .chats-delete, .chats-item.active .chats-delete, .chats-delete:focus-visible { opacity: 1; }
+.chats-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 8px 10px; font-size: 0.875rem; }
 .detail h2.sub { margin: 24px 0 12px; font-size: 1.0625rem; }
 .source-link { display: inline-flex; align-items: center; gap: 10px; }
 .source-link .icon { width: 16px; height: 16px; }
 .side-head { display: flex; justify-content: flex-end; margin-bottom: 8px; }
+/* из каких признаков сложился приоритет: под меткой приоритета */
+.factors { margin: 0 0 16px; text-align: right; }
+/* результат сверки выжимки со статьей: метка состояния и пояснение */
+.summary-check { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 12px 0 0; }
+.summary-check ul { flex-basis: 100%; margin: 0; padding-left: 20px; color: var(--text-soft); }
 .side-list { list-style: none; margin: 0; padding: 0; }
 .side-list li + li { margin-top: 16px; }
 .side-list a { display: flex; gap: 12px; color: var(--text); font-weight: 500; line-height: 1.35; }
@@ -492,7 +544,14 @@ input[type="checkbox"] { width: 18px; height: 18px; margin: 0; accent-color: var
   box-shadow: var(--shadow);
 }
 .ask-form:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-bg); }
-.ask-form input, .ask-form input:focus-visible { border: 0; padding: 8px 0 28px; outline: none; box-shadow: none; }
+/* поле вопроса: многострочное, растет вместе с текстом (Assistant.jsx), выше max-height прокручивается */
+.ask-form textarea, .ask-form textarea:focus-visible {
+  flex: 1;
+  min-height: 0; max-height: 168px;
+  border: 0; padding: 8px 0 28px; outline: none; box-shadow: none;
+  resize: none; overflow-y: auto;
+  line-height: 1.5;
+}
 .send-btn {
   width: 40px; height: 40px;
   display: flex; align-items: center; justify-content: center;
@@ -709,6 +768,14 @@ code, .code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; f
   .filter-body { flex: 1; padding: 16px; }
   .filter-foot { padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); }
 
+  /* разговоры ассистента: список открывается кнопкой поверх страницы */
+  .assistant-layout { display: block; }
+  .chats-open, .chats-close { display: flex; }
+  .chats { display: none; position: fixed; inset: 0; z-index: 10; max-height: none; border: 0; border-radius: 0; }
+  .chats.open { display: flex; }
+  .chats-head { padding-top: calc(12px + env(safe-area-inset-top)); }
+  .chats-delete { opacity: 1; }
+
   /* таблица становится списком карточек, подпись берётся из data-label */
   .table-wrap { border: 0; box-shadow: none; overflow: visible; }
   .table thead { display: none; }
@@ -744,5 +811,5 @@ code, .code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; f
     bottom: calc(76px + env(safe-area-inset-bottom));
     background: var(--surface);
   }
-  .ask-form input { padding: 8px 0; }
+  .ask-form textarea, .ask-form textarea:focus-visible { padding: 8px 0; }
 }

@@ -79,6 +79,10 @@ echo "Garage"
 check "узел в раскладке" grep -q "dc1" <<<"$(garage status)"
 check "у collector права RW на $S3_BUCKET" grep -qE "RW\s+$S3_ACCESS_KEY_ID" <<<"$(garage bucket info "$S3_BUCKET")"
 check "запись, чтение и удаление файла по ключу collector" s3_roundtrip
+if [ -n "${S3_BACKEND_ACCESS_KEY_ID:-}" ]; then
+    check "у backend права только на чтение $S3_BUCKET" \
+        grep -qE "^R\s+$S3_BACKEND_ACCESS_KEY_ID" <<<"$(garage bucket info "$S3_BUCKET")"
+fi
 
 echo "Эмбеддинги"
 check "embedder возвращает вектор размером 1024" test "$(embedding_dim)" = 1024

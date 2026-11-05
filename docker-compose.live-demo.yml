@@ -1,0 +1,78 @@
+# Полный стенд «на настоящих данных»: локальная модель вместо GigaChat, поиск в интернете для чата и вход
+# как на сервере. На сервере модель заменяется шлюзом GigaChat в docker-compose.local.yml (он не в git).
+# Нужен компьютер с видеокартой NVIDIA (не меньше 8 ГБ памяти) и Docker Desktop.
+#
+# Подключить — в корневом .env:
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.override.yml:docker-compose.live-demo.yml
+#   COMPOSE_PATH_SEPARATOR=:
+# Затем:
+#   docker compose --profile app up -d --build
+#   docker compose exec ollama ollama pull qwen2.5:7b      # один раз, около 5 ГБ
+# Кабинет: http://localhost:8088
+
+services:
+  # Вход как на сервере (infra/caddy/Caddyfile): кабинет, /api и /mcp — backend
+  proxy:
+    image: caddy:2.11-alpine
+    profiles: ["app"]
+    ports:
+      - "127.0.0.1:8088:80"
+    volumes:
+      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on:
+      - backend
+      - web
+
+  # Временная замена GigaChat: локальная модель на видеокарте
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["app"]
+    ports:
+      - "127.0.0.1:11434:11434"
+    environment:
+      # статья с инструкцией не помещается в стандартные 2048 токенов контекста
+      OLLAMA_CONTEXT_LENGTH: "8192"
+    volumes:
+      - ollama:/root/.ollama
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  # ai-worker берёт выжимку и отрасли у локальной модели вместо GigaChat
+  ai-worker:
+    environment:
+      LLM_PROVIDER: openai
+      LLM_BASE_URL: http://ollama:11434/v1
+      LLM_MODEL: qwen2.5:7b
+
+  # чат ассистента в кабинете отвечает той же локальной моделью
+  backend:
+    environment:
+      LLM_BASE_URL: http://ollama:11434/v1
+      LLM_MODEL: qwen2.5:7b
+      WEB_SEARCH_URL: http://searxng:8080
+    depends_on:
+      searxng:
+        condition: service_started
+
+  # Поиск в интернете для чата: когда в статьях нет ответа, backend ищет через SearXNG.
+  # Порт наружу не открыт, в сервис ходит только backend
+  searxng:
+    image: searxng/searxng:2026.10.19-d47cb96bf
+    profiles: ["app"]
+    # Ключ SearXNG нужен только для cookie и прокси картинок, которыми backend не пользуется,
+    # поэтому он не хранится в .env, а создается при каждом запуске
+    entrypoint:
+      - /bin/sh
+      - -c
+      - export SEARXNG_SECRET=$$(head -c 24 /dev/urandom | base64 | tr -dc a-zA-Z0-9); exec /usr/local/searxng/entrypoint.sh
+    volumes:
+      - ./infra/searxng/settings.yml:/etc/searxng/settings.yml:ro
+    mem_limit: 512m
+
+volumes:
+  ollama:

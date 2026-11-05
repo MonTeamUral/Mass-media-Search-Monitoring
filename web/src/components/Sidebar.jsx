@@ -1,6 +1,7 @@
 import { NavLink, useLocation } from 'react-router-dom';
 import Icon from './Icon.jsx';
-import { LAST_UPDATE, NAV, inCabinet } from '../nav.js';
+import { NAV, inCabinet } from '../nav.js';
+import { formatDate, formatTime, useLive } from '../live.jsx';
 import { useOnline } from '../pwa.js';
 // временная вырезка из шаблона; заменить на официальный файл герба
 import emblem from '../assets/emblem.png';
@@ -28,6 +29,8 @@ export function SystemStatus() {
 }
 
 export default function Sidebar() {
+  const { loadedAt } = useLive();
+  const lastUpdate = loadedAt ? `${formatTime(loadedAt)} ${formatDate(loadedAt)}` : 'загрузка...';
   const { pathname } = useLocation();
   // карточка события относится к разделу «События»
   const inEvent = pathname.startsWith('/event/');
@@ -56,8 +59,9 @@ export default function Sidebar() {
       <div className="sidebar-status">
         <SystemStatus />
         <div>Последнее обновление</div>
-        <div>{LAST_UPDATE}</div>
-        <div className="demo-note">Макет. Данные демонстрационные.</div>
+        {/* время последней загрузки данных */}
+        <div>{lastUpdate}</div>
+        <div className="demo-note">Тестовая версия на настоящих данных.</div>
       </div>
     </aside>
   );

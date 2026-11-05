@@ -6,7 +6,8 @@
 
 Авторизация: заголовок Authorization: Bearer <ключ из /api/tokens>. Проверяется на каждом HTTP-запросе:
 нет ключа, ключ неверный или отозван — 401 ещё до MCP. По ключу находим пользователя, по пользователю —
-его фокус (отрасль и задача), который учитывается при поиске.
+его фокус (отрасль и задача). Учитывает ли его сервер или отбирает по нему сам ассистент, задает
+настройка search_use_focus (app/config.py).
 """
 
 import contextvars
@@ -24,12 +25,13 @@ from sqlalchemy import func, or_, select, update
 from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from app.config import settings
 from app.db import SessionLocal
 from app.errors import error_response
 from app.models import ApiToken
 from app.security import hash_api_token
 from app.services.embeddings import EmbeddingsClient, EmbeddingsError
-from app.services.news_search import SearchInputError, get_article, load_focus, search_news
+from app.services.news_search import SearchInputError, get_article, important_news, load_focus, search_news
 
 logger = logging.getLogger(__name__)
 
@@ -46,12 +48,27 @@ def set_embeddings_client(client: EmbeddingsClient) -> None:
     _embeddings = client
 
 
-INSTRUCTIONS = """\
-Сервер ищет экономические новости российских СМИ для аналитика.
-Каждый пользователь заранее задал в личном кабинете фокус — отрасль и текущую задачу; поиск сам учитывает
-его, передавать отрасль не нужно. В ответе поиска поле focus показывает, какой фокус применён.
-Порядок работы: search_economic_news — найти подходящие статьи; get_news_article — прочитать полный текст
-нужной статьи по id. Отвечая пользователю, ссылайся на статьи по url.
+if settings.search_use_focus:
+    FOCUS_INSTRUCTIONS = (
+        "Каждый пользователь заранее задал в личном кабинете фокус – отрасль и текущую задачу; поиск сам учитывает "
+        "его, передавать отрасль не нужно. В ответе поиска поле focus показывает, какой фокус применен."
+    )
+else:
+    FOCUS_INSTRUCTIONS = (
+        "Пользователь задал в личном кабинете фокус – отрасль и текущую задачу; он приходит в поле focus каждого "
+        "ответа. Поиск идет по всем новостям, поэтому отбирай и сортируй по фокусу сам: ставь выше статьи его "
+        "отрасли (поле industries у статьи) и близкие к его задаче, посторонние темы не показывай, если о них "
+        "не спросили."
+    )
+
+INSTRUCTIONS = f"""\
+Сервер ищет новости российских СМИ для аналитика министерства. В базе все новости источников, не только
+экономические.
+{FOCUS_INSTRUCTIONS}
+Порядок работы: search_economic_news – найти статьи по теме; get_important_news – что важного за период;
+get_news_article – прочитать полный текст нужной статьи по id. Отвечая пользователю, ссылайся на статьи по url.
+У статей есть priority (high, medium, low) с причинами и надежность источника: официальные источники
+надежнее СМИ. Если summary_check = issues, выжимка расходится со статьей: опирайся на полный текст.
 """
 
 server = MCPServer(
@@ -71,7 +88,7 @@ def require_user_id() -> int:
     return user_id
 
 
-@server.tool(title="Поиск экономических новостей", annotations=READ_ONLY)
+@server.tool(title="Поиск новостей", annotations=READ_ONLY)
 async def search_economic_news(
     query: Annotated[
         str,
@@ -97,19 +114,20 @@ async def search_economic_news(
         Field(ge=1, le=10, description="Сколько статей вернуть, от 1 до 10. По умолчанию 5."),
     ] = 5,
 ) -> dict[str, Any]:
-    """Ищет экономические новости по смыслу запроса с учётом фокуса пользователя.
+    """Ищет новости по смыслу запроса.
 
     Используй, когда пользователь спрашивает о новостях, событиях, ситуации на рынке, в отрасли или
     в компании за какой-то период: «что нового по…», «найди новости про…», «что писали за неделю о…».
-    Поиск смысловой: запрос не обязан совпадать со словами в статьях.
+    Поиск смысловой: запрос не обязан совпадать со словами в статьях. Имя инструмента осталось от первой
+    версии, ищет он по всем новостям, не только экономическим.
 
-    Учитывает фокус пользователя из личного кабинета: показывает только новости его отрасли
-    и поднимает выше статьи, близкие к его текущей задаче. Если фокус не задан, ищет по всем отраслям
-    и сообщает об этом в поле note.
+    Фокус пользователя из личного кабинета (отрасль и задача) приходит в поле focus. Как он применен,
+    сказано в описании сервера; если фокус не задан или отбирать по нему нужно самому, об этом скажет поле note.
 
-    Возвращает: focus — применённый фокус (отрасль, задача); period — период поиска;
-    results — статьи по убыванию relevance (0..1), у каждой id, title, source, published_at, url,
-    summary (выжимка) и excerpt (начало текста). Для полного текста вызови get_news_article(id).
+    Возвращает: focus – фокус пользователя; period – период поиска; results – статьи по убыванию relevance
+    (0..1), у каждой id, title, source, source_trust, published_at, url, summary (выжимка), summary_check,
+    priority, priority_reasons, industries и excerpt (начало текста). Для полного текста вызови
+    get_news_article(id).
     """
     user_id = require_user_id()
     if _embeddings is None:
@@ -135,17 +153,59 @@ async def search_economic_news(
     return result
 
 
+@server.tool(title="Важные новости за период", annotations=READ_ONLY)
+async def get_important_news(
+    date_from: Annotated[
+        date | None,
+        Field(description="Начало периода, ГГГГ-ММ-ДД, включительно. Если не указано – сегодня."),
+    ] = None,
+    date_to: Annotated[
+        date | None,
+        Field(description="Конец периода, ГГГГ-ММ-ДД, включительно. Если не указано – сегодня."),
+    ] = None,
+    include_medium: Annotated[
+        bool,
+        Field(description="Добавить новости среднего приоритета после высокого. По умолчанию только высокий."),
+    ] = False,
+    limit: Annotated[
+        int,
+        Field(ge=1, le=20, description="Сколько статей вернуть, от 1 до 20. По умолчанию 10."),
+    ] = 10,
+) -> dict[str, Any]:
+    """Новости с высоким приоритетом за период.
+
+    Используй для вопросов «что важного сегодня», «главное за неделю», «что требует внимания».
+    Приоритет ставит система: высокий – решения российских властей и Банка России и заметные события
+    в регионе министерства (Свердловская область и Урал); средний – показатели, рынки, крупные компании.
+
+    Возвращает: focus, period и results – статьи от высокого приоритета к среднему, внутри приоритета новые
+    выше; у каждой id, title, source, source_trust, published_at, url, summary, summary_check, industries,
+    priority и priority_reasons.
+    """
+    user_id = require_user_id()
+    async with SessionLocal() as db:
+        focus = await load_focus(db, user_id)
+        try:
+            return await important_news(db, focus, date_from, date_to, include_medium, limit)
+        except SearchInputError as exc:
+            raise ToolError(str(exc)) from exc
+
+
 @server.tool(title="Полный текст новости", annotations=READ_ONLY)
 async def get_news_article(
-    id: Annotated[int, Field(ge=1, description="id статьи из результатов search_economic_news.")],
+    id: Annotated[
+        int, Field(ge=1, description="id статьи из результатов search_economic_news или get_important_news.")
+    ],
 ) -> dict[str, Any]:
     """Возвращает полный текст новости по её id.
 
     Используй после search_economic_news, когда выжимки и начала текста мало: чтобы процитировать статью,
     уточнить цифры, даты и участников или подробно пересказать содержание.
 
-    Возвращает: id, title, source, published_at, url, industries (отрасли статьи), summary (выжимка),
-    content (полный текст; если он очень длинный, обрезан — тогда truncated = true).
+    Возвращает: id, title, source, source_trust, published_at, url, industries (отрасли статьи), summary
+    (выжимка), summary_check (ok – выжимка сверена со статьей, issues – расходится, null – не проверялась),
+    summary_issues, priority, priority_reasons, content (полный текст; если он очень длинный, обрезан –
+    тогда truncated = true).
     """
     require_user_id()
     async with SessionLocal() as db:

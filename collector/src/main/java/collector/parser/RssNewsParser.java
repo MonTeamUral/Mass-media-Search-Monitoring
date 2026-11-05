@@ -1,0 +1,281 @@
+package collector.parser;
+
+import collector.entity.NewsSource;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.jsoup.Jsoup;
+import org.jsoup.nodes.Document;
+import org.jsoup.nodes.Element;
+import org.jsoup.parser.Parser;
+import org.springframework.stereotype.Component;
+import collector.repository.NewsPageRepository;
+import collector.pipeline.IndexingQueue;
+import collector.pipeline.RawPageStorage;
+
+import java.io.IOException;
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+
+/**
+ * RSS-ленты. Заголовок, ссылка, дата и рубрика берутся из ленты. Полный текст тоже, если он там есть
+ * (у РБК поле rbc_news:full-text, у Банка России весь пресс-релиз в description), иначе со страницы статьи
+ * из разметки schema.org: так его отдают Прайм и URA.RU.
+ * Если у источника заданы рубрики (sources.categories), сохраняются только статьи из них. Когда рубрики
+ * нет в самой ленте (URA.RU), она берется со страницы статьи.
+ */
+@Component
+public class RssNewsParser extends AbstractNewsParser {
+    // текст длиннее этого и без переводов строк разбивается на абзацы по блокам страницы
+    private static final int PARAGRAPHS_FROM = 600;
+    // короче этого элемент не считается абзацем: подписи, кнопки, даты
+    private static final int BLOCK_MIN = 40;
+    // какую долю текста должны покрыть найденные абзацы, чтобы им можно было верить
+    private static final double PARAGRAPHS_COVERAGE = 0.8;
+
+    private final ObjectMapper json = new ObjectMapper();
+
+    public RssNewsParser(NewsPageRepository pageRepository, RawPageStorage rawPages, IndexingQueue indexingQueue) {
+        super(pageRepository, rawPages, indexingQueue);
+    }
+
+    @Override
+    public boolean supports(NewsSource source) {
+        return "rss".equals(source.getKind());
+    }
+
+    @Override
+    protected Document loadListing(String url) throws IOException {
+        // ленты приходят как application/rss+xml, text/xml, а бывает и как text/html
+        return connect(url).ignoreContentType(true).parser(Parser.xmlParser()).get();
+    }
+
+    @Override
+    protected List<String> extractArticleLinks(Document listing, NewsSource source) {
+        LinkedHashSet<String> links = new LinkedHashSet<>();
+        for (Element item : listing.select("item")) {
+            String link = childText(item, "link");
+            if (link.isBlank()) continue;
+            // рубрика есть в ленте: статьи из других рубрик даже не скачиваются
+            List<String> categories = categories(item);
+            if (!categories.isEmpty() && !accepts(source, categories)) continue;
+            links.add(link);
+        }
+        return List.copyOf(links);
+    }
+
+    @Override
+    protected Article readArticle(NewsSource source, Document listing, String url, long delayMs)
+            throws IOException, InterruptedException {
+        Element item = findItem(listing, url);
+        String title = htmlToText(childText(item, "title"));
+        OffsetDateTime publishedAt = parseFeedDate(childText(item, "pubDate"));
+        String feedText = feedText(item);
+
+        boolean fullTextInFeed = item.children().stream().anyMatch(child -> child.tagName().endsWith("full-text"));
+        boolean categoryFromPage = !source.getCategories().isEmpty() && categories(item).isEmpty();
+        if (fullTextInFeed && !categoryFromPage) {
+            return new Article(title, feedText, publishedAt, item.outerHtml());
+        }
+
+        if (delayMs > 0) Thread.sleep(delayMs);
+        Document page = loadPage(url);
+        // чужая рубрика: базовый парсер запомнит адрес и больше эту страницу не скачает
+        if (categoryFromPage && !accepts(source, pageCategories(page))) return null;
+        // в description бывает и анонс, и весь текст (Банк России): берется более длинный вариант
+        String pageText = extractText(page);
+        String text = pageText.length() >= feedText.length() ? pageText : feedText;
+        if (title.isBlank()) title = extractTitle(page);
+        if (publishedAt == null) publishedAt = extractPublishedAt(page);
+        return new Article(title, text, publishedAt, page.outerHtml());
+    }
+
+    @Override
+    protected String extractTitle(Document page) {
+        String title = page.select("meta[property=og:title]").attr("content").trim();
+        if (title.isBlank() && page.selectFirst("h1") != null) title = page.selectFirst("h1").text().trim();
+        return title;
+    }
+
+    /** Текст статьи из разметки schema.org: микроразметка itemprop=articleBody или поле articleBody в JSON-LD. */
+    @Override
+    protected String extractText(Document page) {
+        String text = "";
+        for (Element body : page.select("[itemprop=articleBody]")) {
+            text = longer(text, blocksText(body));
+        }
+        for (JsonNode article : schemaArticles(page)) {
+            text = longer(text, htmlToText(article.path("articleBody").asText("")));
+        }
+        return withParagraphs(page, text);
+    }
+
+    /**
+     * Абзацы для текста, который пришел одной строкой. У больших статей Прайма в микроразметке articleBody
+     * весь текст без переводов строк, а на странице он разбит на блоки. Блоки – самые глубокие блочные
+     * элементы страницы, текст которых целиком входит в текст статьи. Если они покрывают почти весь текст,
+     * он собирается из них, иначе остается как был.
+     */
+    static String withParagraphs(Document page, String text) {
+        if (text.length() < PARAGRAPHS_FROM || text.contains("\n")) return text;
+        String flat = normalize(text);
+        List<Element> blocks = new ArrayList<>();
+        for (Element element : page.body().getAllElements()) {
+            String block = normalize(element.text());
+            if (!element.isBlock() || block.length() < BLOCK_MIN || block.length() > flat.length() * 0.9
+                    || !flat.contains(block)) continue;
+            // элементы идут сверху вниз, поэтому подошедший родитель уже в списке: оставляем только вложенный
+            blocks.removeAll(element.parents());
+            blocks.add(element);
+        }
+        List<String> texts = blocks.stream().map(element -> normalize(element.text())).toList();
+        // блок, текст которого целиком есть в другом блоке (анонс повторяет начало первого абзаца), лишний;
+        // из одинаковых остается первый
+        List<String> paragraphs = new ArrayList<>();
+        for (int i = 0; i < texts.size(); i++) {
+            String block = texts.get(i);
+            boolean repeated = false;
+            for (int j = 0; j < texts.size() && !repeated; j++) {
+                repeated = j != i && texts.get(j).contains(block) && (texts.get(j).length() > block.length() || j < i);
+            }
+            if (!repeated) paragraphs.add(block);
+        }
+        // абзацы в порядке страницы должны идти в тексте статьи друг за другом и покрывать почти весь текст
+        int end = 0;
+        int covered = 0;
+        for (String paragraph : paragraphs) {
+            int start = flat.indexOf(paragraph, end);
+            if (start < 0) return text;
+            end = start + paragraph.length();
+            covered += paragraph.length();
+        }
+        return covered >= flat.length() * PARAGRAPHS_COVERAGE ? String.join("\n\n", paragraphs) : text;
+    }
+
+    private static String normalize(String value) {
+        return value.replace(' ', ' ').replaceAll("\\s+", " ").trim();
+    }
+
+    /** Рубрики статьи из schema.org: about и articleSection в JSON-LD, articleSection в микроразметке. */
+    private List<String> pageCategories(Document page) {
+        List<String> categories = new ArrayList<>();
+        for (JsonNode article : schemaArticles(page)) {
+            for (JsonNode about : asList(article.path("about"))) {
+                categories.add(about.isTextual() ? about.asText() : about.path("name").asText(""));
+            }
+            for (JsonNode section : asList(article.path("articleSection"))) {
+                categories.add(section.asText(""));
+            }
+        }
+        page.select("[itemprop=articleSection]").forEach(element -> categories.add(element.text()));
+        return categories.stream().map(String::trim).filter(value -> !value.isBlank()).toList();
+    }
+
+    /** Объекты статьи из JSON-LD (NewsArticle, Article и подобные), в том числе внутри массивов и @graph. */
+    private List<JsonNode> schemaArticles(Document page) {
+        List<JsonNode> articles = new ArrayList<>();
+        for (Element script : page.select("script[type=application/ld+json]")) {
+            try {
+                collectArticles(json.readTree(script.data()), articles);
+            } catch (JsonProcessingException ignored) {
+                // битый JSON-LD не мешает взять текст из микроразметки
+            }
+        }
+        return articles;
+    }
+
+    private static void collectArticles(JsonNode node, List<JsonNode> articles) {
+        if (node.isArray()) {
+            node.forEach(child -> collectArticles(child, articles));
+        } else if (node.isObject()) {
+            if (node.has("articleBody") || node.path("@type").asText("").endsWith("Article")) articles.add(node);
+            collectArticles(node.path("@graph"), articles);
+        }
+    }
+
+    private static List<JsonNode> asList(JsonNode node) {
+        if (node.isArray()) {
+            List<JsonNode> values = new ArrayList<>();
+            node.forEach(values::add);
+            return values;
+        }
+        return node.isMissingNode() || node.isNull() ? List.of() : List.of(node);
+    }
+
+    private static boolean accepts(NewsSource source, List<String> categories) {
+        List<String> wanted = source.getCategories();
+        return wanted.isEmpty() || categories.stream().anyMatch(
+                category -> wanted.stream().anyMatch(category::equalsIgnoreCase));
+    }
+
+    private static Element findItem(Document listing, String url) {
+        for (Element item : listing.select("item")) {
+            if (url.equals(childText(item, "link"))) return item;
+        }
+        throw new IllegalStateException("No feed item for " + url);
+    }
+
+    /** Поле элемента ленты. Поиск по имени тега, а не селектором: в лентах много полей с префиксами вроде rbc_news:. */
+    private static String childText(Element item, String tag) {
+        for (Element child : item.children()) {
+            if (child.tagName().equals(tag)) return child.wholeText().trim();
+        }
+        return "";
+    }
+
+    private static List<String> categories(Element item) {
+        return item.children().stream()
+                .filter(child -> child.tagName().equals("category"))
+                .map(child -> child.wholeText().trim())
+                .filter(value -> !value.isBlank())
+                .toList();
+    }
+
+    /** Самый длинный текст из полей ленты: полный текст, content:encoded или description. */
+    private static String feedText(Element item) {
+        String text = "";
+        for (Element child : item.children()) {
+            String tag = child.tagName();
+            if (tag.endsWith("full-text") || tag.equals("content:encoded") || tag.equals("description")) {
+                text = longer(text, htmlToText(child.wholeText()));
+            }
+        }
+        return text;
+    }
+
+    /** Текст из HTML или из текста с HTML-сущностями (&laquo;, &nbsp;). */
+    static String htmlToText(String html) {
+        return blocksText(Jsoup.parseBodyFragment(html).body());
+    }
+
+    /** Абзацы через пустую строку: по тегам p, а если их нет, по переводам строк. */
+    private static String blocksText(Element root) {
+        var paragraphs = root.select("p");
+        Stream<String> parts = paragraphs.isEmpty()
+                ? root.wholeText().lines()
+                : paragraphs.stream().map(Element::text);
+        return parts.map(part -> part.replace(' ', ' ').trim())
+                .filter(part -> !part.isBlank())
+                .collect(Collectors.joining("\n\n"));
+    }
+
+    /** Дата в RSS по RFC 822 («Mon, 02 Nov 2026 14:03:41 +0300»), запасной вариант ISO 8601. */
+    private static OffsetDateTime parseFeedDate(String value) {
+        if (value.isBlank()) return null;
+        try {
+            return OffsetDateTime.parse(value.trim(), DateTimeFormatter.RFC_1123_DATE_TIME);
+        } catch (DateTimeParseException ex) {
+            return parseDate(value);
+        }
+    }
+
+    private static String longer(String current, String candidate) {
+        return candidate.length() > current.length() ? candidate : current;
+    }
+}

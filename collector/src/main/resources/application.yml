@@ -9,6 +9,9 @@ spring:
     password: ${POSTGRES_PASSWORD:}
     hikari:
       maximum-pool-size: 10
+  # Очередь news_indexing: адрес с логином и паролем collector задаёт docker-compose.yml
+  rabbitmq:
+    addresses: ${AMQP_URL:amqp://guest:guest@localhost:5672/}
   jpa:
     hibernate:
       # Схемой управляют миграции в db/migrations, Hibernate только проверяет, что сущности ей соответствуют
@@ -17,6 +20,17 @@ spring:
       hibernate:
         jdbc:
           batch_size: 100
+# Хранилище исходных страниц (Garage). Без S3_ENDPOINT страницы не сохраняются, статьи собираются
+s3:
+  endpoint: ${S3_ENDPOINT:}
+  region: ${S3_REGION:garage}
+  bucket: ${S3_BUCKET:raw-pages}
+  access-key-id: ${S3_ACCESS_KEY_ID:}
+  secret-access-key: ${S3_SECRET_ACCESS_KEY:}
+collector:
+  # обход источников: первый через 30 секунд после старта, дальше раз в 15 минут
+  initial-delay-ms: 30000
+  interval-ms: 900000
 springdoc:
   api-docs:
     enabled: true
