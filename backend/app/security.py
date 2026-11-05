@@ -1,4 +1,5 @@
 import hashlib
+import hmac
 import secrets
 from datetime import datetime, timedelta, timezone
 
@@ -13,13 +14,32 @@ API_TOKEN_PREFIX = "msmm_"
 
 _password_hash = PasswordHash.recommended()
 
+# Пароли из тестового стенда (ветка live-demo) хешировались scrypt в виде scrypt$соль$хеш.
+# Такие пароли проверяются по-старому, а при входе хеш заменяется на Argon2 (auth.login).
+LEGACY_SCRYPT_PREFIX = "scrypt$"
+
 
 async def hash_password(password: str) -> str:
     return await run_in_threadpool(_password_hash.hash, password)
 
 
 async def verify_password(password: str, password_hash: str) -> bool:
+    if is_legacy_hash(password_hash):
+        return await run_in_threadpool(_verify_legacy_scrypt, password, password_hash)
     return await run_in_threadpool(_password_hash.verify, password, password_hash)
+
+
+def is_legacy_hash(password_hash: str) -> bool:
+    return password_hash.startswith(LEGACY_SCRYPT_PREFIX)
+
+
+def _verify_legacy_scrypt(password: str, password_hash: str) -> bool:
+    try:
+        _, salt, digest = password_hash.split("$")
+        actual = hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt), n=2**14, r=8, p=1)
+    except ValueError:
+        return False
+    return hmac.compare_digest(actual.hex(), digest)
 
 
 def create_access_token(user_id: int) -> str:

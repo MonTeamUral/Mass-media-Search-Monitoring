@@ -56,6 +56,18 @@ class NotFoundError(AppError):
     default_message = "Не найдено."
 
 
+class EmbedderUnavailableError(AppError):
+    status_code = 503
+    code = "embedder_unavailable"
+    default_message = "Поиск по смыслу сейчас недоступен. Попробуйте через минуту."
+
+
+class StorageUnavailableError(AppError):
+    status_code = 503
+    code = "storage_unavailable"
+    default_message = "Хранилище страниц не отвечает. Попробуйте через минуту."
+
+
 def error_response(
         status_code: int,
         code: str,
@@ -79,6 +91,9 @@ FIELD_MESSAGES = {
     "task_text": "Задача слишком длинная: не больше 2000 символов.",
     "name": "Назовите ключ: от 1 до 100 символов, например «Рабочий ноутбук».",
     "industry_code": "Выберите отрасль из списка или оставьте поле пустым.",
+    "messages": "Последнее сообщение должно быть вопросом.",
+    "messages.content": "Сообщение слишком длинное: не больше 8000 символов.",
+    "q": "Напишите, что искать: от 1 до 2000 символов.",
 }
 
 

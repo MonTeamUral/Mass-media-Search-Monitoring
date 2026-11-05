@@ -15,6 +15,12 @@
 		reverse_proxy backend:8000
 	}
 
+	# Входа через OAuth у MCP нет, только ключ. MCP-клиенты (Codex, Cursor, Claude) при подключении проверяют
+	# эти адреса и должны получить 404, а не страницу кабинета с кодом 200
+	handle /.well-known/* {
+		respond 404
+	}
+
 	handle {
 		encode gzip
 		reverse_proxy web:80

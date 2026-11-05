@@ -31,14 +31,20 @@ public class NewsPage {
     @Column(name = "published_at", nullable = false)
     private OffsetDateTime publishedAt;
 
+    /** Ключ исходной страницы в S3 (Garage) или null, если сохранить не вышло. */
+    @Column(name = "raw_key", columnDefinition = "text")
+    private String rawKey;
+
     protected NewsPage() { }
 
-    public NewsPage(String title, String content, NewsSource source, String url, OffsetDateTime publishedAt) {
+    public NewsPage(String title, String content, NewsSource source, String url, OffsetDateTime publishedAt,
+                    String rawKey) {
         this.title = title;
         this.content = content;
         this.source = source;
         this.url = url;
         this.publishedAt = publishedAt;
+        this.rawKey = rawKey;
     }
 
     public Long getId() { return id; }
@@ -47,4 +53,5 @@ public class NewsPage {
     public NewsSource getSource() { return source; }
     public String getUrl() { return url; }
     public OffsetDateTime getPublishedAt() { return publishedAt; }
+    public String getRawKey() { return rawKey; }
 }

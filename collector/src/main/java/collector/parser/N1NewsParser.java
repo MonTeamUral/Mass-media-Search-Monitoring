@@ -5,47 +5,50 @@ import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
 import org.springframework.stereotype.Component;
 import collector.repository.NewsPageRepository;
+import collector.pipeline.IndexingQueue;
+import collector.pipeline.RawPageStorage;
 
 import java.net.URI;
-import java.time.OffsetDateTime;
-import java.time.format.DateTimeParseException;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Set;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
-/** Один парсер для E1.RU и 74.RU с одинаковой HTML-структурой. */
+/**
+ * Города сети N1 (E1.RU, 74.RU, 72.RU, 59.RU, UFA1.RU и другие): верстка у всех одна. Сайт сети узнается
+ * по адресу ленты /text/, поэтому новый город добавляется только строкой в sources.
+ * Источник https://74.ru/text/ – все новости сайта, https://74.ru/text/economics/ – только одна рубрика:
+ * берутся статьи, адрес которых начинается с адреса источника.
+ */
 @Component
 public class N1NewsParser extends AbstractNewsParser {
-    private static final Set<String> SUPPORTED_HOSTS = Set.of("www.e1.ru", "e1.ru", "74.ru", "www.74.ru");
-    private static final Pattern DATE_PUBLISHED = Pattern.compile("\"datePublished\"\\s*:\\s*\"([^\"]+)\"");
+    private static final String FEED = "/text/";
+    // адрес статьи: /text/рубрика/год/месяц/день/номер/
+    private static final String ARTICLE_PATH = "/text/[a-z_]+/\\d{4}/\\d{2}/\\d{2}/\\d+/?";
 
-    public N1NewsParser(NewsPageRepository pageRepository) {
-        super(pageRepository);
+    public N1NewsParser(NewsPageRepository pageRepository, RawPageStorage rawPages, IndexingQueue indexingQueue) {
+        super(pageRepository, rawPages, indexingQueue);
     }
 
     @Override
     public boolean supports(NewsSource source) {
         try {
             URI uri = URI.create(source.getUrl());
-            return SUPPORTED_HOSTS.contains(uri.getHost()) &&
-                    "/text/economics/".equals(uri.getPath());
+            return "html".equals(source.getKind()) && uri.getPath().startsWith(FEED);
         } catch (IllegalArgumentException ex) {
             return false;
         }
     }
 
     @Override
-    protected List<String> extractArticleLinks(Document listing, String sourceUrl) {
-        String host = URI.create(sourceUrl).getHost();
+    protected List<String> extractArticleLinks(Document listing, NewsSource source) {
+        URI sourceUri = URI.create(source.getUrl());
+        String host = sourceUri.getHost();
         LinkedHashSet<String> links = new LinkedHashSet<>();
         for (Element link : listing.select("a[href]")) {
             try {
                 URI uri = URI.create(link.absUrl("href"));
-                if (host.equalsIgnoreCase(uri.getHost()) &&
-                        uri.getPath().matches("/text/economics/\\d{4}/\\d{2}/\\d{2}/\\d+/?")) {
+                if (host.equalsIgnoreCase(uri.getHost()) && uri.getPath().startsWith(sourceUri.getPath())
+                        && uri.getPath().matches(ARTICLE_PATH)) {
                     links.add(uri.getScheme() + "://" + uri.getAuthority() + uri.getPath());
                 }
             } catch (IllegalArgumentException ignored) {
@@ -70,27 +73,5 @@ public class N1NewsParser extends AbstractNewsParser {
                 .map(String::trim)
                 .filter(value -> !value.isBlank())
                 .collect(Collectors.joining("\n\n"));
-    }
-
-    /** Дата берётся из разметки schema.org (datePublished), запасной вариант: первый тег time с атрибутом datetime. */
-    @Override
-    protected OffsetDateTime extractPublishedAt(Document article) {
-        for (Element script : article.select("script[type=application/ld+json]")) {
-            Matcher matcher = DATE_PUBLISHED.matcher(script.data());
-            if (matcher.find()) {
-                OffsetDateTime date = parseDate(matcher.group(1));
-                if (date != null) return date;
-            }
-        }
-        Element time = article.selectFirst("time[datetime]");
-        return time == null ? null : parseDate(time.attr("datetime"));
-    }
-
-    private static OffsetDateTime parseDate(String value) {
-        try {
-            return OffsetDateTime.parse(value.trim());
-        } catch (DateTimeParseException ex) {
-            return null;
-        }
     }
 }

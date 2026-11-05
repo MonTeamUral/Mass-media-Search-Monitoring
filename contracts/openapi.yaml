@@ -23,6 +23,10 @@ tags:
     description: Рабочий фокус аналитика — отрасль и текущая задача
   - name: tokens
     description: Ключи доступа для подключения ИИ-ассистента по MCP
+  - name: news
+    description: Новости и источники для экранов кабинета
+  - name: assistant
+    description: Чат с ИИ-ассистентом в кабинете
   - name: system
     description: Состояние системы
 
@@ -227,6 +231,168 @@ paths:
               schema: { $ref: "#/components/schemas/Stats" }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
+  # Новости, источники, поиск и чат открыты без токена: кабинет загружает ленту еще до входа,
+  # а сохраненную страницу браузер открывает обычной ссылкой в новой вкладке
+  /api/news:
+    get:
+      operationId: listNews
+      tags: [news]
+      summary: Лента новостей
+      security: []
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 2000, default: 500 }
+      responses:
+        "200":
+          description: Последние новости, новые сверху
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/NewsItem" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /api/news/{id}:
+    get:
+      operationId: getNews
+      tags: [news]
+      summary: Статья целиком
+      security: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Статья с полным текстом и похожими по смыслу
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NewsDetail" }
+        "404":
+          description: Нет такой новости (`code` = `not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /api/news/{id}/original:
+    get:
+      operationId: getNewsOriginal
+      tags: [news]
+      summary: Сохраненная страница статьи
+      description: |
+        Страница в том виде, в каком ее скачал collector (Garage, S3). Отдается как HTML с заголовком
+        `Content-Security-Policy: sandbox`, поэтому скрипты страницы не выполняются.
+      security: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: HTML страницы
+          content:
+            text/html:
+              schema: { type: string }
+        "404":
+          description: Нет новости или сохраненной страницы (`code` = `not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+        "503":
+          description: Хранилище не подключено или не отвечает (`code` = `storage_unavailable`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /api/sources:
+    get:
+      operationId: listSources
+      tags: [news]
+      summary: Источники и сколько из них собрано
+      security: []
+      responses:
+        "200":
+          description: Все источники по порядку добавления
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/SourceItem" }
+
+  /api/search:
+    get:
+      operationId: searchNews
+      tags: [news]
+      summary: Поиск новостей по смыслу
+      description: Вектор запроса от embedder и ближайшие обработанные новости, самые близкие первыми.
+      security: []
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 2000 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 20, default: 6 }
+      responses:
+        "200":
+          description: Найденные новости
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/NewsSearchResult" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+        "503":
+          description: Embedder не отвечает (`code` = `embedder_unavailable`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /api/assistant/chat:
+    post:
+      operationId: chatWithAssistant
+      tags: [assistant]
+      summary: Вопрос ассистенту
+      description: |
+        Ответ по собранным статьям, при необходимости с поиском в интернете. Приходит потоком событий
+        (`text/event-stream`), у каждого события имя и JSON в `data`:
+        - `status` – `{"text": "Ищу в интернете: ..."}`, пока идет поиск;
+        - `sources` – материалы ответа, статьи (`kind` = `article`: `n`, `id`, `title`, `source`, `date`)
+          и страницы из интернета (`kind` = `web`: `n`, `url`, `title`, `source`, `trust`, `date`);
+        - `delta` – `{"text": "кусок ответа"}`;
+        - `reset` – начатый ответ стереть, следом придет новый;
+        - `error` – `{"message": "..."}`;
+        - `done` – ответ закончен.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChatRequest" }
+      responses:
+        "200":
+          description: Поток событий
+          content:
+            text/event-stream:
+              schema: { type: string }
+        "404":
+          description: Статьи из `article_id` нет (`code` = `not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+        "503":
+          description: Embedder не отвечает, искать статьи нечем (`code` = `embedder_unavailable`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
 security:
   - bearerAuth: []
 
@@ -260,7 +426,8 @@ components:
           properties:
             code:
               type: string
-              enum: [validation_error, email_taken, invalid_credentials, unauthorized, not_found, unknown_industry]
+              enum: [validation_error, email_taken, invalid_credentials, unauthorized, not_found, unknown_industry,
+                     embedder_unavailable, storage_unavailable]
             message:
               type: string
               description: Текст для человека, на русском
@@ -361,3 +528,115 @@ components:
         sources_enabled: { type: integer, description: Сколько источников включено }
         last_collected_at: { type: [string, "null"], format: date-time, description: Когда collector последний раз нашёл новость }
         last_indexed_at: { type: [string, "null"], format: date-time, description: Когда ai-worker последний раз обработал новость }
+
+    NewsItem:
+      type: object
+      required: [id, title, url, source_id, source, source_trust, published_at, collected_at, status, summary,
+                 industry_codes, excerpt, priority, priority_reasons, priority_factors, summary_check, summary_issues]
+      properties:
+        id: { type: integer }
+        title: { type: string }
+        url: { type: string }
+        source_id: { type: integer }
+        source: { type: string, description: Название источника, examples: [РБК] }
+        source_trust:
+          type: string
+          enum: [official, media, other]
+          description: Надежность источника, official – госорганы и Банк России
+        published_at: { type: string, format: date-time }
+        collected_at: { type: string, format: date-time }
+        status: { type: string, enum: [new, processing, indexed, skipped, failed] }
+        summary:
+          type: [string, "null"]
+          description: Выжимка от модели; null – еще не готова или модель отказалась
+        industry_codes: { type: array, items: { type: string }, examples: [[finance, macro]] }
+        excerpt: { type: string, description: Начало текста статьи }
+        priority:
+          type: [string, "null"]
+          enum: [high, medium, low, null]
+          description: null – еще не посчитан
+        priority_reasons:
+          type: array
+          items: { type: string }
+          description: Почему новость важна или нет, по фактам статьи
+        priority_factors:
+          type: array
+          items: { type: string }
+          description: "Признаки, из которых сложился приоритет: government, macro, region, scale, private, official"
+        summary_check:
+          type: [string, "null"]
+          enum: [ok, issues, null]
+          description: Сверка выжимки со статьей; null – не проверялась
+        summary_issues:
+          type: array
+          items: { type: string }
+          description: Расхождения выжимки со статьей, если они нашлись
+
+    SimilarNews:
+      type: object
+      required: [id, title, source, published_at, similarity]
+      properties:
+        id: { type: integer }
+        title: { type: string }
+        source: { type: string }
+        published_at: { type: string, format: date-time }
+        similarity: { type: number, description: "Близость по смыслу к статье, 0..1" }
+
+    NewsDetail:
+      allOf:
+        - $ref: "#/components/schemas/NewsItem"
+        - type: object
+          required: [content, has_original, similar]
+          properties:
+            content: { type: string, description: Полный текст статьи, абзацы разделены пустой строкой }
+            has_original:
+              type: boolean
+              description: Collector сохранил исходную страницу, ее отдает /api/news/{id}/original
+            similar:
+              type: array
+              items: { $ref: "#/components/schemas/SimilarNews" }
+              description: Похожие по смыслу статьи, без копий с тем же заголовком
+
+    NewsSearchResult:
+      allOf:
+        - $ref: "#/components/schemas/NewsItem"
+        - type: object
+          required: [similarity]
+          properties:
+            similarity: { type: number, description: "Близость по смыслу к запросу, 0..1" }
+
+    SourceItem:
+      type: object
+      required: [id, name, kind, url, enabled, trust, last_polled_at, news_total, news_24h, summary_issues, high_priority]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        kind: { type: string, enum: [rss, html, telegram] }
+        url: { type: string }
+        enabled: { type: boolean, description: Collector опрашивает источник }
+        trust: { type: string, enum: [official, media, other] }
+        last_polled_at: { type: [string, "null"], format: date-time }
+        news_total: { type: integer }
+        news_24h: { type: integer, description: Собрано за последние 24 часа }
+        summary_issues: { type: integer, description: Сколько выжимок сверка нашла расходящимися со статьей }
+        high_priority: { type: integer, description: Сколько новостей с высоким приоритетом }
+
+    ChatMessage:
+      type: object
+      required: [role, content]
+      properties:
+        role: { type: string, enum: [user, assistant] }
+        content: { type: string, maxLength: 8000 }
+
+    ChatRequest:
+      type: object
+      required: [messages]
+      properties:
+        messages:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/ChatMessage" }
+          description: Разговор целиком, последнее сообщение – новый вопрос пользователя
+        article_id:
+          type: [integer, "null"]
+          description: Разговор об одной статье, модель получает ее полный текст

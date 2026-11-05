@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Route, Routes, useLocation } from 'react-router-dom';
 import { AppContext } from './AppContext.jsx';
-import { CHAT_DEMO, DEFAULT_SELECTED } from './data.js';
+import { DEFAULT_SELECTED } from './data.js';
+import { useChats } from './chatHistory.js';
 import Sidebar from './components/Sidebar.jsx';
 import { BottomNav, MobileHeader } from './components/MobileNav.jsx';
 import { useOnline } from './pwa.js';
@@ -20,7 +21,8 @@ const NOTICE_TIME = 5000;
 export default function App() {
   const [notice, setNotice] = useState('');
   const [selectedTopics, setSelectedTopics] = useState(DEFAULT_SELECTED);
-  const [chatLog, setChatLog] = useState(CHAT_DEMO);
+  // список разговоров с ассистентом, сохраняется в браузере
+  const chat = useChats();
   // события, которые сотрудник отметил как неважные
   const [dismissed, setDismissed] = useState([]);
   const timer = useRef();
@@ -40,8 +42,8 @@ export default function App() {
   }, [pathname]);
 
   const context = useMemo(
-    () => ({ notify, selectedTopics, setSelectedTopics, chatLog, setChatLog, dismissed, setDismissed }),
-    [notify, selectedTopics, chatLog, dismissed],
+    () => ({ notify, selectedTopics, setSelectedTopics, chat, dismissed, setDismissed }),
+    [notify, selectedTopics, chat, dismissed],
   );
 
   return (

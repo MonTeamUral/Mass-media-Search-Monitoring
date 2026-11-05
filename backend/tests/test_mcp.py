@@ -10,6 +10,7 @@ import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
 from app import mcp_server
+from app.config import settings
 from tests.helpers import add_news, add_source, create_token, register, set_focus
 
 MCP_HEADERS = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
@@ -26,6 +27,20 @@ async def search_as(user_id: int, query: str, **kwargs) -> dict:
         return await mcp_server.search_economic_news(query=query, **kwargs)
     finally:
         mcp_server.current_user_id.reset(reset)
+
+
+async def important_as(user_id: int, **kwargs) -> dict:
+    reset = mcp_server.current_user_id.set(user_id)
+    try:
+        return await mcp_server.get_important_news(**kwargs)
+    finally:
+        mcp_server.current_user_id.reset(reset)
+
+
+@pytest.fixture
+def server_focus(monkeypatch):
+    """Сервер сам учитывает фокус: только отрасль пользователя, выше близкие к задаче (search_use_focus)."""
+    monkeypatch.setattr(settings, "search_use_focus", True)
 
 
 @pytest.fixture
@@ -85,7 +100,7 @@ async def test_valid_key_resolves_user_and_marks_usage(client):
 # ---------- search_economic_news ----------
 
 
-async def test_search_filters_by_user_industry_and_period(client, news):
+async def test_search_filters_by_user_industry_and_period(client, news, server_focus):
     headers = await register(client)
     await set_focus(client, headers, "energy", "Риски поставок газа")
 
@@ -105,14 +120,18 @@ async def test_result_has_link_and_contract_fields(client, news):
 
     item = (await search_as(await user_id_of(client, headers), "газ"))["results"][0]
 
-    assert set(item) == {"id", "title", "source", "published_at", "url", "summary", "excerpt", "relevance"}
+    assert set(item) == {
+        "id", "title", "source", "source_trust", "published_at", "url", "summary", "summary_check", "priority",
+        "priority_reasons", "industries", "excerpt", "relevance",
+    }
     assert item["url"].startswith("https://")
     assert item["source"] == "ТАСС-тест"
+    assert item["source_trust"] == "СМИ"
     assert item["published_at"].endswith("+03:00")
     assert 0 <= item["relevance"] <= 1
 
 
-async def test_period_can_be_extended(client, news):
+async def test_period_can_be_extended(client, news, server_focus):
     headers = await register(client)
     await set_focus(client, headers, "energy", "")
 
@@ -123,7 +142,7 @@ async def test_period_can_be_extended(client, news):
     assert {item["id"] for item in result["results"]} == {news["gas"], news["gas_old"]}
 
 
-async def test_two_users_with_different_focus_get_different_results(client, news):
+async def test_two_users_with_different_focus_get_different_results(client, news, server_focus):
     energy = await register(client, "energy@example.ru")
     finance = await register(client, "finance@example.ru")
     await set_focus(client, energy, "energy", "Поставки газа")
@@ -136,13 +155,65 @@ async def test_two_users_with_different_focus_get_different_results(client, news
     assert finance_ids == [news["rate"]]
 
 
-async def test_task_raises_matching_news_without_industry_filter(client, news):
+async def test_task_raises_matching_news_without_industry_filter(client, news, server_focus):
     headers = await register(client)
     await set_focus(client, headers, None, "Экспорт стали и металлургия")
 
     result = await search_as(await user_id_of(client, headers), "что нового")
 
     assert result["results"][0]["id"] == news["steel"]
+
+
+async def test_by_default_search_covers_all_news_and_leaves_focus_to_assistant(client, news):
+    headers = await register(client)
+    await set_focus(client, headers, "energy", "Поставки газа")
+
+    result = await search_as(await user_id_of(client, headers), "новости", limit=10)
+
+    assert {item["id"] for item in result["results"]} == {news["gas"], news["rate"], news["steel"]}
+    assert result["focus"] == {"industry": "Энергетика", "task": "Поставки газа"}
+    assert "отбирай и сортируй по нему сам" in result["note"]
+    gas = next(item for item in result["results"] if item["id"] == news["gas"])
+    assert gas["industries"] == ["Нефть и газ", "Энергетика"]  # по ним ассистент сверяет статью с фокусом
+
+
+async def test_summary_with_issues_is_hidden_in_search_but_kept_in_article(client, db):
+    headers = await register(client)
+    source_id = await add_source(db)
+    news_id = await add_news(db, source_id, "Газ подорожал", ["energy"], summary_check="issues",
+                             summary_issues=["В статье нет цифры 10%"])
+    user_id = await user_id_of(client, headers)
+
+    item = (await search_as(user_id, "газ"))["results"][0]
+    reset = mcp_server.current_user_id.set(user_id)
+    try:
+        article = await mcp_server.get_news_article(id=news_id)
+    finally:
+        mcp_server.current_user_id.reset(reset)
+
+    assert item["summary"] is None and item["summary_check"] == "issues"
+    assert article["summary"] == "Выжимка: Газ подорожал"
+    assert article["summary_issues"] == ["В статье нет цифры 10%"]
+
+
+async def test_important_news_high_first_and_today_by_default(client, db):
+    headers = await register(client)
+    source_id = await add_source(db, "Банк России", trust="official")
+    high = await add_news(db, source_id, "Решение по ставке", ["finance"], days_ago=0.01, priority="high")
+    medium = await add_news(db, source_id, "Курс рубля", ["finance"], days_ago=0.02, priority="medium")
+    await add_news(db, source_id, "Мелкая новость", ["other"], days_ago=0.01, priority="low")
+    old_high = await add_news(db, source_id, "Старое решение", ["finance"], days_ago=3, priority="high")
+    user_id = await user_id_of(client, headers)
+
+    today = await important_as(user_id)
+    with_medium = await important_as(user_id, include_medium=True)
+    week = await important_as(user_id, date_from=date.today() - timedelta(days=7))
+
+    assert [item["id"] for item in today["results"]] == [high]
+    assert today["results"][0]["source_trust"] == "официальный источник"
+    assert today["results"][0]["priority_reasons"] == ["Причина: Решение по ставке"]
+    assert [item["id"] for item in with_medium["results"]] == [high, medium]
+    assert [item["id"] for item in week["results"]] == [high, old_high]
 
 
 async def test_no_focus_searches_all_industries_and_says_so(client, news):
@@ -223,11 +294,11 @@ async def test_mcp_over_http(client, news):
 
     assert listed.status_code == 200, listed.text
     tools = {tool["name"]: tool for tool in listed.json()["result"]["tools"]}
-    assert set(tools) == {"search_economic_news", "get_news_article"}
+    assert set(tools) == {"search_economic_news", "get_important_news", "get_news_article"}
     assert "query" in tools["search_economic_news"]["inputSchema"]["required"]
     assert len(tools["search_economic_news"]["description"]) > 200  # подробное описание для модели
 
     assert called.status_code == 200, called.text
     result = called.json()["result"]
     assert result.get("isError") is not True
-    assert [item["id"] for item in result["structuredContent"]["results"]] == [news["gas"]]
+    assert result["structuredContent"]["results"][0]["id"] == news["gas"]

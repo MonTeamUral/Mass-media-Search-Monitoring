@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useApp } from '../AppContext.jsx';
-import { ARCHIVE, EVENTS, PERIODS, TOPIC_GROUPS, TRENDS, UPDATED, nowWithZone } from '../data.js';
+import { PERIODS, TOPIC_GROUPS } from '../data.js';
+import { formatDate, formatTime, useLive } from '../live.jsx';
 import { matchesTopics } from '../filters.js';
 import { downloadReport } from '../report/download.js';
 import EventList from '../components/EventList.jsx';
@@ -10,12 +11,45 @@ import InstallCard from '../components/InstallCard.jsx';
 
 const KEY_EVENTS = 5;
 const PRIORITY_ORDER = { high: 0, medium: 1, low: 2 };
-const byPriority = (a, b) => PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority];
+const byPriority = (a, b) => (PRIORITY_ORDER[a.priority] ?? 3) - (PRIORITY_ORDER[b.priority] ?? 3) || byDate(a, b);
+// внутри одного приоритета и в ленте сначала самые свежие
+const byDate = (a, b) => b.publishedAt - a.publishedAt;
+const DAY = 24 * 60 * 60 * 1000;
+
+// Тенденции: отрасли, по которым за неделю статей больше, чем неделей ранее
+function weeklyTrends(events) {
+  const now = Date.now();
+  const counts = {};
+  for (const event of events) {
+    const age = now - event.publishedAt;
+    event.topics.forEach((topic) => {
+      counts[topic] ??= { now: 0, before: 0 };
+      if (age < 7 * DAY) counts[topic].now += 1;
+      else if (age < 14 * DAY) counts[topic].before += 1;
+    });
+  }
+  return Object.entries(counts)
+    .filter(([, count]) => count.now >= 2 && count.now > count.before)
+    .sort((a, b) => b[1].now - a[1].now)
+    .map(([topic, count]) => ({ topic, title: topic, text: 'Отрасль определила модель ИИ по тексту статей.', ...count }));
+}
+
+// Архив: прошлые дни, за которые есть статьи
+function pastDays(events) {
+  const today = formatDate(new Date());
+  const days = [...new Set(events.map((event) => event.date))].filter((date) => date !== today).slice(0, 3);
+  return days.map((date) => {
+    const dayEvents = events.filter((event) => event.date === date);
+    return { date, events: dayEvents.length, important: dayEvents.filter((event) => event.priority === 'high').length };
+  });
+}
 const CATEGORIES = TOPIC_GROUPS.filter((group) => group.category);
 const formatNumber = (value) => value.toLocaleString('ru-RU');
 
 export default function Home() {
   const { notify, dismissed } = useApp();
+  const live = useLive();
+  const EVENTS = live.events;
   const [periodId, setPeriodId] = useState(PERIODS[0].id);
   // выбранная категория; null значит «Все»
   const [category, setCategory] = useState(null);
@@ -24,24 +58,26 @@ export default function Home() {
   const trendsRef = useRef(null);
   const period = PERIODS.find((item) => item.id === periodId);
 
-  // числа в макете условные: для категории берём её долю от общего количества
-  const share = category ? category.share : 1;
-  const count = (value) => Math.round(value * share);
   const topics = category ? category.items : [];
-  const trends = TRENDS.filter((trend) => !category || category.items.includes(trend.topic));
+  const trends = weeklyTrends(EVENTS).filter((trend) => !category || matchesTopics({ title: trend.topic, summary: '', topics: [] }, topics));
+  const ARCHIVE = pastDays(EVENTS);
+  const UPDATED = live.loadedAt
+    ? { date: formatDate(live.loadedAt), time: formatTime(live.loadedAt), zone: 'местное время' }
+    : { date: '', time: '...', zone: 'загрузка' };
 
-  // сначала самые важные; события, отмеченные сотрудником как неважные, в сводку не попадают
-  const keyEvents = EVENTS
+  // события, отмеченные сотрудником как неважные, в сводку не попадают
+  const periodEvents = EVENTS
     .filter((event) => !period.dates || period.dates.includes(event.date))
     .filter((event) => !dismissed.includes(event.id) && matchesTopics(event, topics))
-    .sort(byPriority)
-    .slice(0, KEY_EVENTS);
+    .sort(byDate);
+  // «Сначала важное»: ключевые события – с высоким приоритетом, внутри приоритета новые выше
+  const keyEvents = [...periodEvents].sort(byPriority).slice(0, KEY_EVENTS);
 
   const stats = [
-    { to: '/events', icon: 'doc', color: '', label: 'Всего найдено', value: formatNumber(count(period.total)), hint: `сообщений ${period.title}` },
-    { to: '/events?priority=high', icon: 'user', color: 'red', label: 'Важных событий', value: count(period.important), hint: 'требуют внимания' },
+    { to: '/events', icon: 'doc', color: '', label: 'Всего найдено', value: formatNumber(periodEvents.length), hint: `статей ${period.title}` },
+    { to: '/events', icon: 'user', color: 'red', label: 'Важных событий', value: periodEvents.filter((event) => event.priority === 'high').length, hint: 'с высоким приоритетом' },
     { icon: 'trend', color: 'green', label: 'Тенденции', value: trends.length, hint: 'выявлено за неделю' },
-    { to: '/events?type=tender', icon: 'tender', color: 'purple', label: 'Тендеры', value: count(period.tenders), hint: category ? 'в этой категории' : 'по всем темам' },
+    { to: '/sources', icon: 'sources', color: 'purple', label: 'Источники', value: live.sources.filter((source) => source.ok).length, hint: 'опрашиваются' },
   ];
 
   async function download(key, report) {
@@ -76,8 +112,8 @@ export default function Home() {
       { icon: 'doc', color: '', label: 'Событий в сводке', value: item.events, hint: 'отобрано системой' },
       { icon: 'user', color: 'red', label: 'Важных событий', value: item.important, hint: 'требовали внимания' },
     ],
-    events: EVENTS.filter((event) => event.date === item.date && !dismissed.includes(event.id)).sort(byPriority),
-    emptyText: 'В демонстрационных данных событий за этот день нет.',
+    events: EVENTS.filter((event) => event.date === item.date && !dismissed.includes(event.id)).sort(byDate),
+    emptyText: 'Статей за этот день нет.',
   });
 
   return (
@@ -96,12 +132,14 @@ export default function Home() {
             className="icon-btn"
             aria-label="Обновить данные"
             title="Обновить данные"
-            onClick={() => notify(`Данные обновлены в ${nowWithZone()}. Новых событий нет.`)}
+            onClick={async () => { await live.reload(); notify(`Данные обновлены в ${formatTime(new Date())}.`); }}
           >
             <Icon name="refresh" />
           </button>
         </div>
       </div>
+
+      {live.error && <div className="notice offline" role="status">Не удалось загрузить новости: {live.error}</div>}
 
       <div className="toolbar">
         <div className="segmented" role="group" aria-label="Период сводки">
@@ -150,14 +188,14 @@ export default function Home() {
       </div>
       <EventList
         events={keyEvents}
-        emptyText="В этой категории за выбранный период событий нет. Выберите другую категорию или период."
+        emptyText={live.loading ? 'Загружаем новости...' : 'В этой категории за выбранный период статей нет. Выберите другую категорию или период.'}
       />
 
       <div className="section-head" ref={trendsRef}>
         <h2>Тенденции недели</h2>
       </div>
       <div className="event-list">
-        {trends.length === 0 && <div className="empty">В этой категории заметных тенденций за неделю нет.</div>}
+        {trends.length === 0 && <div className="empty">Тенденции считаются по отраслям статей. Отрасли определяет GigaChat, ключ ещё не подключён.</div>}
         {trends.map((trend) => (
           <Link className="menu-row" to={`/events?q=${encodeURIComponent(trend.topic)}`} key={trend.topic}>
             <div className="icon-box green"><Icon name="trend" /></div>
@@ -182,7 +220,7 @@ export default function Home() {
             <div className="icon-box"><Icon name="reports" /></div>
             <div>
               <div className="event-title">{item.date}</div>
-              <div className="small muted">Событий: {item.events}, из них важных: {item.important}</div>
+              <div className="small muted">Статей: {item.events}, из них с высоким приоритетом: {item.important}</div>
             </div>
             <button className="btn" disabled={preparing !== null} onClick={() => downloadArchive(item)}>
               {preparing === item.date ? 'Готовим файл…' : 'Скачать'}

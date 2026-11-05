@@ -33,4 +33,16 @@ else
 fi
 
 g bucket allow --read --write "$S3_BUCKET" --key "$S3_ACCESS_KEY_ID"
+
+# backend только читает сохраненные страницы. В старых .env этого ключа нет: шаг пропускается
+if [ -z "${S3_BACKEND_ACCESS_KEY_ID:-}" ]; then
+    echo "S3_BACKEND_ACCESS_KEY_ID не задан, ключ backend не создается"
+elif g key info "$S3_BACKEND_ACCESS_KEY_ID" >/dev/null 2>&1; then
+    echo "ключ backend уже есть"
+else
+    g key import --yes -n backend "$S3_BACKEND_ACCESS_KEY_ID" "$S3_BACKEND_SECRET_ACCESS_KEY"
+fi
+if [ -n "${S3_BACKEND_ACCESS_KEY_ID:-}" ]; then
+    g bucket allow --read "$S3_BUCKET" --key "$S3_BACKEND_ACCESS_KEY_ID"
+fi
 echo "Garage готов"

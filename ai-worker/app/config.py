@@ -17,9 +17,21 @@ class Settings(BaseSettings):
     gigachat_ca_bundle_file: str | None = None
     gigachat_timeout: float = 60.0
 
+    # Выжимка через любую модель с API в формате OpenAI (на сервере шлюз GigaChat, локально Ollama).
+    # gigachat (по умолчанию) или openai
+    llm_provider: str = "gigachat"
+    llm_base_url: str = "http://localhost:11434/v1"
+    llm_model: str = "qwen2.5:7b"
+    llm_api_key: str = "ollama"
+    llm_timeout: float = 120.0
+
     embeddings_url: str = "http://localhost:8080/v1/embeddings"
     embeddings_model: str = "deepvk/USER-bge-m3"
     embeddings_dim: int = 1024
+
+    # Регион министерства: новости о нем получают баллы приоритета (app/priority.py)
+    priority_region: str = ("Свердловская область и соседние регионы Урала: Челябинская, Курганская, "
+                            "Тюменская области, Пермский край, Башкортостан, ХМАО и ЯНАО")
 
     # Текст короче этого не обрабатывается: статус skipped
     min_text_length: int = 200
@@ -32,9 +44,13 @@ class Settings(BaseSettings):
     catchup_new_after_min: int = 15
     catchup_processing_after_min: int = 30
     catchup_batch: int = 500
+    # сколько всего попыток у статьи со статусом failed, считая первую
+    catchup_failed_attempts: int = 3
 
     stats_interval_sec: int = 60
 
     @property
     def llm_enabled(self) -> bool:
+        if self.llm_provider == "openai":
+            return True
         return bool(self.gigachat_credentials.strip())

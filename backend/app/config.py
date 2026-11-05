@@ -16,6 +16,9 @@ class Settings(BaseSettings):
     search_max_limit: int = 10  # больше статей за раз не отдаём
     search_candidates: int = 50  # сколько ближайших по вектору берём на пересортировку
     search_ef_search: int = 100  # точность HNSW-индекса (pgvector), должна быть не меньше candidates
+    # Учитывать фокус пользователя на сервере: только новости его отрасли, выше – близкие к его задаче.
+    # Выключено: поиск по всем новостям, фокус приходит в ответе, и отбирает по нему сам ИИ-ассистент
+    search_use_focus: bool = False
     # веса итоговой оценки: близость к запросу, к задаче пользователя и свежесть
     search_weight_query: float = 0.6
     search_weight_task: float = 0.25
@@ -23,6 +26,21 @@ class Settings(BaseSettings):
     search_freshness_half_life_days: float = 7.0  # через столько дней свежесть падает вдвое
     search_timezone_offset_hours: int = 3  # границы дней и даты в ответе — по Москве
     article_max_chars: int = 30000  # get_news_article: длиннее — обрезаем, чтобы не забить контекст модели
+
+    # --- чат ассистента в кабинете: любая модель с API в формате OpenAI ---
+    llm_base_url: str = "http://localhost:11434/v1"
+    llm_model: str = "qwen2.5:7b"
+    llm_api_key: str = "ollama"
+    # поиск в интернете для чата (SearXNG). Пусто: ассистент отвечает только по статьям
+    web_search_url: str = ""
+
+    # --- сохраненные страницы статей в Garage (S3), ключ только на чтение ---
+    # Пусто: ссылка «Сохраненный оригинал» отвечает, что хранилище не подключено
+    s3_endpoint: str = ""
+    s3_region: str = "garage"
+    s3_bucket: str = "raw-pages"
+    s3_access_key_id: str = ""
+    s3_secret_access_key: str = ""
 
     @property
     def async_database_url(self) -> str:

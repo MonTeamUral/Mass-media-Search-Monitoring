@@ -128,10 +128,92 @@ class Stats(BaseModel):
     last_indexed_at: datetime | None = Field(description="Когда ai-worker последний раз обработал новость")
 
 
+# --- news ---
+
+Priority = Literal["high", "medium", "low"]
+SourceTrust = Literal["official", "media", "other"]
+SummaryCheck = Literal["ok", "issues"]
+
+
+class NewsItem(BaseModel):
+    id: int
+    title: str
+    url: str
+    source_id: int
+    source: str = Field(description="Название источника", examples=["РБК"])
+    source_trust: SourceTrust = Field(description="Надежность источника: official – госорган или Банк России")
+    published_at: datetime
+    collected_at: datetime
+    status: Literal["new", "processing", "indexed", "skipped", "failed"]
+    summary: str | None = Field(description="Выжимка от модели; null – еще не готова или модель отказалась")
+    industry_codes: list[str] = Field(examples=[["finance", "macro"]])
+    excerpt: str = Field(description="Начало текста статьи")
+    priority: Priority | None = Field(description="null – еще не посчитан")
+    priority_reasons: list[str] = Field(description="Почему новость важна или нет, по фактам статьи")
+    priority_factors: list[str] = Field(
+        description="Признаки, из которых сложился приоритет: government, macro, region, scale, private, official"
+    )
+    summary_check: SummaryCheck | None = Field(description="Сверка выжимки со статьей; null – не проверялась")
+    summary_issues: list[str] = Field(description="Расхождения выжимки со статьей, если они нашлись")
+
+
+class SimilarNews(BaseModel):
+    id: int
+    title: str
+    source: str
+    published_at: datetime
+    similarity: float = Field(description="Близость по смыслу к статье, 0..1")
+
+
+class NewsDetail(NewsItem):
+    content: str = Field(description="Полный текст статьи, абзацы разделены пустой строкой")
+    has_original: bool = Field(description="Collector сохранил исходную страницу: ее отдает /api/news/{id}/original")
+    similar: list[SimilarNews] = Field(description="Похожие по смыслу статьи, без копий с тем же заголовком")
+
+
+class NewsSearchResult(NewsItem):
+    similarity: float = Field(description="Близость по смыслу к запросу, 0..1")
+
+
+class SourceItem(BaseModel):
+    id: int
+    name: str
+    kind: Literal["rss", "html", "telegram"]
+    url: str
+    enabled: bool = Field(description="Collector опрашивает источник")
+    trust: SourceTrust
+    last_polled_at: datetime | None
+    news_total: int
+    news_24h: int = Field(description="Собрано за последние 24 часа")
+    summary_issues: int = Field(description="Сколько выжимок сверка нашла расходящимися со статьей")
+    high_priority: int = Field(description="Сколько новостей с высоким приоритетом")
+
+
+# --- assistant ---
+
+
+class ChatMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(max_length=8000)
+
+
+class ChatRequest(BaseModel):
+    messages: list[ChatMessage] = Field(min_length=1, description="Разговор целиком, последнее – новый вопрос")
+    article_id: int | None = Field(None, description="Разговор об одной статье: модель получает ее полный текст")
+
+    @field_validator("messages")
+    @classmethod
+    def ends_with_question(cls, value: list[ChatMessage]) -> list[ChatMessage]:
+        if value[-1].role != "user":
+            raise ValueError("последнее сообщение должно быть вопросом пользователя")
+        return value
+
+
 # --- ошибки (только для документации: ответ собирает app/errors.py) ---
 
 ErrorCode = Literal[
-    "validation_error", "email_taken", "invalid_credentials", "unauthorized", "not_found", "unknown_industry"
+    "validation_error", "email_taken", "invalid_credentials", "unauthorized", "not_found", "unknown_industry",
+    "embedder_unavailable", "storage_unavailable",
 ]
 
 

@@ -50,19 +50,24 @@ class ApiToken(Base):
 
 
 class Source(Base):
-    """Источник новостей. Список ведёт тимлид, backend только читает (для /api/stats)."""
+    """Источник новостей. Список ведет тимлид, backend только читает (/api/stats и /api/sources)."""
 
     __tablename__ = "sources"
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     name: Mapped[str] = mapped_column(Text)
+    kind: Mapped[str] = mapped_column(Text)
+    url: Mapped[str] = mapped_column(Text)
     enabled: Mapped[bool] = mapped_column(Boolean)
+    # надежность: official – госорганы и Банк России, media – СМИ, other – прочие
+    trust: Mapped[str] = mapped_column(Text)
+    last_polled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class News(Base):
     """Новость. Пишут collector и ai-worker, backend только читает.
 
-    Описаны не все колонки, а только нужные бэкенду (статистика и MCP-поиск):
+    Описаны не все колонки, а только нужные бэкенду (экраны кабинета, чат ассистента и MCP-поиск):
     модель не создаёт таблицу, поэтому лишние колонки в базе ей не мешают.
     """
 
@@ -80,3 +85,12 @@ class News(Base):
     industry_codes: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default="{}")
     embedding: Mapped[list[float] | None] = mapped_column(Vector(settings.embeddings_dim))
     indexed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # ключ исходной страницы в Garage (S3), ее сохраняет collector
+    raw_key: Mapped[str | None] = mapped_column(Text)
+    # приоритет (high, medium, low), причины для человека и признаки, из которых он сложился (ai-worker)
+    priority: Mapped[str | None] = mapped_column(Text)
+    priority_reasons: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default="{}")
+    priority_factors: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default="{}")
+    # сверка выжимки со статьей: ok, issues или null (еще не проверялась), расхождения – в summary_issues
+    summary_check: Mapped[str | None] = mapped_column(Text)
+    summary_issues: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default="{}")

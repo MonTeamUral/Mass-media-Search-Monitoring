@@ -1,0 +1,23 @@
+# SearXNG для поиска в интернете из чата ассистента (backend/app/services/web_search.py).
+# Снаружи сервис недоступен: в него ходит только backend по внутренней сети docker compose.
+# Остальные настройки берутся по умолчанию из образа.
+use_default_settings:
+  engines:
+    # с сервера в ноябре 2026 результаты давали brave и duckduckgo, остальные оставлены про запас;
+    # яндекс не разбирается (parsing error)
+    keep_only: [google, bing, brave, duckduckgo, wikipedia]
+
+server:
+  # ключ задается при старте контейнера (docker-compose.live-demo.yml)
+  limiter: false
+  image_proxy: false
+
+search:
+  # строгий безопасный поиск: 0 пропускал сайты для взрослых в выдачу (ujizz.xxx по запросу про НДФЛ)
+  safe_search: 2
+  # backend забирает результаты в JSON
+  formats: [html, json]
+
+engines:
+  - name: bing
+    disabled: false
