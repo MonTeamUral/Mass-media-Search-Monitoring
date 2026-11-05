@@ -23,8 +23,6 @@ export default function App() {
   const [selectedTopics, setSelectedTopics] = useState(DEFAULT_SELECTED);
   // список разговоров с ассистентом, сохраняется в браузере
   const chat = useChats();
-  // события, которые сотрудник отметил как неважные
-  const [dismissed, setDismissed] = useState([]);
   const timer = useRef();
   const { pathname } = useLocation();
   const online = useOnline();
@@ -42,8 +40,8 @@ export default function App() {
   }, [pathname]);
 
   const context = useMemo(
-    () => ({ notify, selectedTopics, setSelectedTopics, chat, dismissed, setDismissed }),
-    [notify, selectedTopics, chat, dismissed],
+    () => ({ notify, selectedTopics, setSelectedTopics, chat }),
+    [notify, selectedTopics, chat],
   );
 
   return (

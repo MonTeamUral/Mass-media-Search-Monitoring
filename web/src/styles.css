@@ -575,7 +575,6 @@ input[type="checkbox"] { width: 18px; height: 18px; margin: 0; accent-color: var
 
 .menu-row .btn { padding: 8px 16px; }
 .trend-growth { margin-top: 4px; }
-.dismissed-note { margin-bottom: 16px; }
 .suggest { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .suggest-title { margin-bottom: 8px; font-weight: 600; color: var(--text-soft); }
 .msg-source { white-space: nowrap; font-weight: 500; }

@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { useApp } from '../AppContext.jsx';
 import { api } from '../api/client.js';
 import { FACTOR_LABELS, toEvent, useLive } from '../live.jsx';
 import { PriorityBadge, Tags } from '../components/EventList.jsx';
@@ -23,7 +22,6 @@ const NO_SUMMARY = {
 // статья целиком и похожие по смыслу из backend (/api/news/:id)
 export default function EventDetail() {
   const { id } = useParams();
-  const { notify, dismissed, setDismissed } = useApp();
   const { industries } = useLive();
   const [state, setState] = useState({ loading: true, event: null, content: '', related: [] });
 
@@ -57,18 +55,6 @@ export default function EventDetail() {
     );
   }
 
-  const isDismissed = dismissed.includes(event.id);
-
-  function toggleDismissed() {
-    if (isDismissed) {
-      setDismissed((current) => current.filter((item) => item !== event.id));
-      notify('Событие возвращено в сводку.');
-    } else {
-      setDismissed((current) => [...current, event.id]);
-      notify('Событие отмечено как неважное и убрано из сводки. Система это учтёт.');
-    }
-  }
-
   return (
     <>
       <Link className="back-link" to="/events"><Icon name="arrowLeft" /> Назад к списку</Link>
@@ -87,10 +73,6 @@ export default function EventDetail() {
             <a href={event.url} target="_blank" rel="noopener noreferrer">https://{event.link}</a>
           </div>
           <Tags items={event.topics} large />
-
-          {isDismissed && (
-            <p className="muted dismissed-note">Вы отметили это событие как неважное. В сводку оно не попадает.</p>
-          )}
 
           <div className="card">
             <h2 className="h-small">Краткое содержание</h2>
@@ -143,9 +125,6 @@ export default function EventDetail() {
             <Link className="btn" to={`/assistant?article=${event.id}`}>
               <Icon name="assistant" /> Спросить ассистента
             </Link>
-            <button className="btn" onClick={toggleDismissed}>
-              {isDismissed ? 'Вернуть в сводку' : 'Это не важно'}
-            </button>
           </div>
         </div>
 
