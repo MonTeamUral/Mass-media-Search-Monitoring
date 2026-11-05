@@ -5,12 +5,13 @@
 могла объяснить то, чего нет в собранных статьях. Если страница не открылась, остается короткий фрагмент
 из выдачи поисковика.
 
-У каждого сайта есть надежность: официальный (госорганы, регуляторы, биржи), СМИ (крупные издания
-и информагентства) или прочее. Официальные и СМИ идут в ответ первыми. Соцсети, форумы и блог-платформы
-отбрасываются совсем: там пишет кто угодно, и проверить автора нельзя.
+В ответ попадают только сайты из списков: официальные (госорганы, регуляторы, биржи), СМИ (крупные издания
+и информагентства) и справочные (Википедия, Консультант, Гарант). Официальные идут первыми. Все остальное,
+в том числе соцсети, форумы и незнакомые сайты, отбрасывается. Безопасный поиск в SearXNG включен строго.
 """
 
 import asyncio
+import re
 import logging
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -39,9 +40,12 @@ OLD_AFTER = timedelta(days=365)
 GUESS_MIN_DATE = "2010-01-01"
 USER_AGENT = "Mozilla/5.0 (compatible; MSMMAssistant/0.1; educational project)"
 
-OFFICIAL, MEDIA, OTHER = "official", "media", "other"
-TRUST_LABELS = {OFFICIAL: "официальный сайт", MEDIA: "СМИ", OTHER: "прочий сайт"}
+OFFICIAL, MEDIA, REFERENCE = "official", "media", "reference"
+TRUST_LABELS = {OFFICIAL: "официальный сайт", MEDIA: "СМИ", REFERENCE: "справочный сайт"}
 
+# В ответ попадают только сайты из списков ниже: официальные, СМИ и справочные. Раньше незнакомые сайты
+# проходили как «прочие», и по запросу про НДФЛ в источники попал порносайт ujizz.xxx (поисковики подмешивают
+# такой мусор в выдачу). Новый сайт добавляется в список вручную, после проверки.
 # Домены сравниваются вместе с поддоменами: rbc.ru подходит и для quote.rbc.ru
 OFFICIAL_DOMAINS = {
     "gov.ru",  # федеральные органы власти: minfin.gov.ru, economy.gov.ru, rosstat.gov.ru, nalog.gov.ru и другие
@@ -53,8 +57,15 @@ MEDIA_DOMAINS = {
     "rbc.ru", "kommersant.ru", "vedomosti.ru", "interfax.ru", "tass.ru", "ria.ru", "1prime.ru", "iz.ru", "rg.ru",
     "forbes.ru", "frankmedia.ru", "banki.ru", "finmarket.ru", "expert.ru", "bfm.ru", "lenta.ru", "gazeta.ru",
     "e1.ru", "74.ru", "72.ru", "59.ru", "ufa1.ru", "ngs.ru", "ura.news", "ura.ru", "znak.com", "dk.ru",
-    "fontanka.ru", "cnews.ru",
+    "fontanka.ru", "cnews.ru", "pnp.ru", "vesti.ru", "interfax-russia.ru", "uralpress.ru",
+    # новостные разделы больших порталов: перепечатывают материалы СМИ
+    "finance.rambler.ru", "news.rambler.ru", "finance.mail.ru", "news.mail.ru",
 }
+# справочники: определения терминов и тексты законов
+REFERENCE_DOMAINS = {"wikipedia.org", "consultant.ru", "garant.ru"}
+# Запасной фильтр на случай, если списки расширят: взрослые сайты и казино не проходят никогда
+ADULT_ZONES = (".xxx", ".porn", ".sex", ".adult", ".sexy")
+ADULT_WORDS = re.compile(r"porn|xxx|jizz|hentai|escort|casino|порно|секс|эрот|казино|интим", re.IGNORECASE)
 BLOCKED_DOMAINS = {
     "vk.com", "vk.ru", "ok.ru", "t.me", "telegram.me", "dzen.ru", "zen.yandex.ru", "youtube.com", "youtu.be",
     "rutube.ru", "pikabu.ru", "otvet.mail.ru", "reddit.com", "facebook.com", "instagram.com", "x.com",
@@ -88,10 +99,12 @@ def matches(host: str, domains) -> str | None:
     return next((domain for domain in domains if host == domain or host.endswith("." + domain)), None)
 
 
-def trust_of(url: str) -> str | None:
-    """Надежность сайта или None, если сайт отбрасывается."""
+def trust_of(url: str, title: str = "") -> str | None:
+    """Надежность сайта или None, если сайт отбрасывается: его нет в списках или он для взрослых."""
     parsed = urlparse(url)
     host = (parsed.hostname or "").lower()
+    if host.endswith(ADULT_ZONES) or ADULT_WORDS.search(f"{host} {parsed.path} {title}"):
+        return None
     if matches(host, BLOCKED_DOMAINS):
         return None
     blocked_path = BLOCKED_PATHS.get(matches(host, BLOCKED_PATHS) or "")
@@ -99,7 +112,9 @@ def trust_of(url: str) -> str | None:
         return None
     if matches(host, OFFICIAL_DOMAINS):
         return OFFICIAL
-    return MEDIA if matches(host, MEDIA_DOMAINS) else OTHER
+    if matches(host, MEDIA_DOMAINS):
+        return MEDIA
+    return REFERENCE if matches(host, REFERENCE_DOMAINS) else None
 
 
 def parse_date(value) -> date | None:
@@ -132,16 +147,17 @@ async def search(query: str) -> list[WebResult]:
     candidates = []
     for item in items:
         url = str(item.get("url", ""))
-        trust = trust_of(url) if url.startswith(("http://", "https://")) else None
+        title = (item.get("title") or "").strip()
+        trust = trust_of(url, title) if url.startswith(("http://", "https://")) else None
         if trust is None:
             continue
-        candidates.append(WebResult(title=(item.get("title") or "").strip(), url=url,
+        candidates.append(WebResult(title=title, url=url,
                                     text=(item.get("content") or "").strip(), trust=trust,
                                     published=parse_date(item.get("publishedDate"))))
         if len(candidates) == CANDIDATES:
             break
     # официальные сайты и СМИ вперед, внутри одной надежности порядок поисковика
-    order = {OFFICIAL: 0, MEDIA: 1, OTHER: 2}
+    order = {OFFICIAL: 0, MEDIA: 1, REFERENCE: 2}
     found = sorted(candidates, key=lambda result: order[result.trust])[:RESULTS]
 
     async with httpx.AsyncClient(timeout=PAGE_TIMEOUT, follow_redirects=True,

@@ -19,7 +19,10 @@ const QUESTIONS = [
 const currentTime = () => formatTime(new Date());
 
 // надежность страницы из интернета (backend/app/web_search.py)
-const WEB_TRUST = { official: 'официальный сайт', media: 'СМИ', other: 'прочий сайт, не проверен' };
+// other бывает только в старых разговорах: теперь незнакомые сайты в ответ не попадают
+const WEB_TRUST = {
+  official: 'официальный сайт', media: 'СМИ', reference: 'справочный сайт', other: 'прочий сайт, не проверен',
+};
 
 // Ссылки [1], [2] в тексте ведут на статьи-источники или на страницы из интернета, **жирный** выделяется
 function Cite({ n, source }) {

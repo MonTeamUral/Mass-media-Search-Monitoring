@@ -13,7 +13,8 @@ server:
   image_proxy: false
 
 search:
-  safe_search: 0
+  # строгий безопасный поиск: 0 пропускал сайты для взрослых в выдачу (ujizz.xxx по запросу про НДФЛ)
+  safe_search: 2
   # backend забирает результаты в JSON
   formats: [html, json]
 
