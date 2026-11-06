@@ -429,6 +429,25 @@ input[type="checkbox"] { width: 18px; height: 18px; margin: 0; accent-color: var
 .why li::marker { color: var(--accent); }
 .why-note { margin-top: 8px; }
 .article-paragraph + .article-paragraph { margin-top: 12px; }
+/* тело статьи с разметкой источника */
+.article-body { overflow-wrap: anywhere; }
+.article-body > * + * { margin-top: 12px; }
+.article-body h2, .article-body h3, .article-body h4 { margin-top: 20px; font-size: 1.125rem; }
+.article-body ul, .article-body ol { padding-left: 24px; }
+.article-body li + li { margin-top: 4px; }
+.article-body a { color: var(--accent); }
+.article-body blockquote { padding: 4px 0 4px 16px; border-left: 3px solid var(--accent-bg); color: var(--text-soft); }
+.article-body img, .article-body video { display: block; max-width: 100%; height: auto; border-radius: 8px; background: var(--border); }
+.article-body iframe { display: block; width: 100%; aspect-ratio: 16 / 9; height: auto; border: 0; border-radius: 8px; }
+/* отступ сверху как у остальных блоков, по бокам и снизу без отступов браузера */
+.article-body figure { margin-inline: 0; margin-bottom: 0; }
+.article-body figure > * + * { margin-top: 8px; }
+.article-body figcaption { font-size: 0.875rem; color: var(--muted); }
+/* подпись к фото у N1 разбита на абзацы: «Подпись», «Источник:», «Автор» */
+.article-body figcaption p { display: inline; }
+.article-body figcaption p + p::before { content: " "; }
+.article-body table { width: 100%; border-collapse: collapse; font-size: 0.9375rem; display: block; overflow-x: auto; }
+.article-body td, .article-body th { padding: 6px 8px; border: 1px solid var(--border); text-align: left; vertical-align: top; }
 
 /* Чат ассистента */
 .msg p + p, .msg p + ol, .msg p + ul, .msg ol + p, .msg ul + p { margin-top: 10px; }

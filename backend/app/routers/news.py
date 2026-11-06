@@ -94,7 +94,9 @@ async def news_overview(db: DbSession, feed: Feed, key_events: Annotated[int, Qu
 async def get_news(id: int, db: DbSession):
     row = (
         await db.execute(
-            news_select(News.content, News.raw_key, News.embedding.is_not(None).label("has_vector")).where(
+            news_select(
+                News.content, News.content_html, News.raw_key, News.embedding.is_not(None).label("has_vector")
+            ).where(
                 News.id == id
             )
         )

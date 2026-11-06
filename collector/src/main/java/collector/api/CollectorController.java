@@ -2,7 +2,7 @@ package collector.api;
 
 import collector.parser.AbstractNewsParser;
 import collector.pipeline.CollectorService;
-import collector.pipeline.ImageBackfill;
+import collector.pipeline.SavedPageBackfill;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -13,11 +13,11 @@ import java.util.List;
 @RequestMapping("/api/collector")
 public class CollectorController {
     private final CollectorService collector;
-    private final ImageBackfill imageBackfill;
+    private final SavedPageBackfill backfill;
 
-    public CollectorController(CollectorService collector, ImageBackfill imageBackfill) {
+    public CollectorController(CollectorService collector, SavedPageBackfill backfill) {
         this.collector = collector;
-        this.imageBackfill = imageBackfill;
+        this.backfill = backfill;
     }
 
     /** Внеочередной обход источников; по расписанию он и так идёт раз в 15 минут. */
@@ -26,9 +26,9 @@ public class CollectorController {
         return collector.runAll();
     }
 
-    /** Картинки для статей, собранных до того, как collector стал их запоминать: по сохраненным копиям. */
-    @PostMapping("/backfill-images")
-    public ImageBackfill.Result backfillImages() {
-        return imageBackfill.run();
+    /** Тело с разметкой и картинки для уже собранных статей: по сохраненным копиям, без запросов к сайтам. */
+    @PostMapping("/backfill")
+    public SavedPageBackfill.Result backfill() {
+        return backfill.run();
     }
 }

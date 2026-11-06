@@ -75,6 +75,29 @@ public class N1NewsParser extends AbstractNewsParser {
     }
 
     @Override
+    protected Element articleBody(Document article) {
+        return article.getElementById("articleBody");
+    }
+
+    /**
+     * Видео (Viqeo) и встроенные материалы N1 дорисовывает в браузере: в странице на их месте только
+     * загрузчик и подпись. Они заменяются ссылкой на статью с подписью к ним.
+     */
+    @Override
+    protected void prepareBody(Element body, String url) {
+        for (Element block : body.select("[class*=articleBlockViqeo], [class*=articleBlockEmbed]")) {
+            boolean video = block.className().contains("articleBlockViqeo");
+            Element figure = new Element("figure");
+            figure.appendElement("p").appendElement("a").attr("href", url)
+                    .text(video ? "Видео – смотреть в статье на сайте источника"
+                            : "Встроенный материал – смотреть в статье на сайте источника");
+            String caption = block.select("[data-image-caption]").text();
+            if (!caption.isBlank()) figure.appendElement("figcaption").text(caption);
+            block.replaceWith(figure);
+        }
+    }
+
+    @Override
     protected String extractText(Document article) {
         var blocks = article.select("#articleBody [data-article-block-text]");
         if (blocks.isEmpty()) blocks = article.select("#articleBody div[class*='uiArticleBlockText_']");

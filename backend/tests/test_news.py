@@ -139,7 +139,8 @@ async def test_overview_follows_topics_and_key_events_limit(client, db):
 
 async def test_news_detail_with_similar_and_original_flag(client, db):
     source_id = await add_source(db)
-    gas = await add_news(db, source_id, "Газ: поставки снизились", ["energy"], raw_key="raw/1.html")
+    gas = await add_news(db, source_id, "Газ: поставки снизились", ["energy"], raw_key="raw/1.html",
+                         content_html="<p>Поставки <b>снизились</b></p>")
     # та же новость с другого адреса
     copy = await add_news(db, source_id, "Газ: поставки снизились", ["energy"], url="https://example.com/copy")
     gas_prices = await add_news(db, source_id, "Газ: цены выросли", ["energy"])
@@ -151,6 +152,7 @@ async def test_news_detail_with_similar_and_original_flag(client, db):
     item = response.json()
     assert item["content"].startswith("Газ: поставки снизились")
     assert item["has_original"] is True
+    assert item["content_html"] == "<p>Поставки <b>снизились</b></p>"
     similar_ids = [similar["id"] for similar in item["similar"]]
     assert gas not in similar_ids and copy not in similar_ids
     assert similar_ids[0] == gas_prices

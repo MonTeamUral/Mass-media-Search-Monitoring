@@ -5,6 +5,7 @@ import { FACTOR_LABELS, toEvent, useLive } from '../live.jsx';
 import { PriorityBadge, Tags } from '../components/EventList.jsx';
 import Icon from '../components/Icon.jsx';
 import RemoteImage from '../components/RemoteImage.jsx';
+import ArticleBody, { hasImages } from '../components/ArticleBody.jsx';
 
 // надежность источника рядом с его названием
 const SOURCE_TRUST = { official: 'официальный источник', media: 'СМИ', other: 'прочий источник' };
@@ -36,6 +37,8 @@ export default function EventDetail() {
           loading: false,
           event: toEvent(item, industries),
           content: item.content,
+          // тело статьи с разметкой, картинками и видео; null – есть только текст
+          contentHtml: item.content_html,
           related: item.similar.map((similar) => toEvent({ ...similar, url: item.url }, industries)),
           // страница, которую скачал collector (Garage). Сайт мог ее изменить или удалить
           hasOriginal: item.has_original,
@@ -45,7 +48,7 @@ export default function EventDetail() {
     return () => { cancelled = true; };
   }, [id, industries]);
 
-  const { event, content, related, hasOriginal } = state;
+  const { event, content, contentHtml, related, hasOriginal } = state;
 
   if (!event) {
     return (
@@ -74,7 +77,7 @@ export default function EventDetail() {
             <a href={event.url} target="_blank" rel="noopener noreferrer">https://{event.link}</a>
           </div>
           <Tags items={event.topics} large />
-          <RemoteImage src={event.image} className="article-image" />
+          {!hasImages(contentHtml) && <RemoteImage src={event.image} className="article-image" />}
 
           <div className="card">
             <h2 className="h-small">Краткое содержание</h2>
@@ -112,7 +115,9 @@ export default function EventDetail() {
 
           <div className="card">
             <h2 className="h-small">Текст статьи</h2>
-            {content.split(/\n{2,}/).map((paragraph, index) => <p className="article-paragraph" key={index}>{paragraph}</p>)}
+            {contentHtml
+              ? <ArticleBody html={contentHtml} />
+              : content.split(/\n{2,}/).map((paragraph, index) => <p className="article-paragraph" key={index}>{paragraph}</p>)}
           </div>
 
           <div className="btn-row">

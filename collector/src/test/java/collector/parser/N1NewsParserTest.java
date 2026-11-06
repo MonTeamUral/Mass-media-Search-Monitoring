@@ -67,6 +67,31 @@ class N1NewsParserTest {
         assertNull(parser.extractImage(page));
     }
 
+    @Test
+    void bodyKeepsMarkupAndVideoBecomesLinkToSource() {
+        String url = "https://74.ru/text/health/2026/11/05/76743686/";
+        Document page = Jsoup.parse("""
+                <html><body><div id="articleBody">
+                  <div class="articleBlockViqeo_tWsmp"><div class="blockPreloader"><svg></svg></div>
+                    <div data-image-caption><p>Алексей Ногинский / 63.RU</p></div></div>
+                  <div data-article-block-text><p>Девушка выжила в <b>ДТП</b>, но ей нужна помощь
+                    на <a href="/text/health/2026/11/01/1/">реабилитацию</a> после долгого лечения в больнице.</p></div>
+                  <div data-creative="inread"><div data-creative-slot></div></div>
+                  <div class="articleBlockImage"><figure><img src="https://n1s1.test/656x438_photo.jpg"></figure></div>
+                </div></body></html>""", url);
+
+        String html = parser.extractHtml(page);
+
+        assertTrue(html.startsWith("<figure><p><a href=\"" + url + "\">Видео – смотреть в статье на сайте источника</a></p>"
+                + "<figcaption>Алексей Ногинский / 63.RU</figcaption></figure>"));
+        assertTrue(html.contains("<b>ДТП</b>"));
+        assertTrue(html.contains("<a href=\"https://74.ru/text/health/2026/11/01/1/\">реабилитацию</a>"));
+        assertTrue(html.contains("<img src=\"https://n1s1.test/656x438_photo.jpg\">"));
+        assertFalse(html.contains("creative") || html.contains("svg"));
+        // сама страница не меняется: ее копия уходит в Garage
+        assertFalse(page.select("[class*=articleBlockViqeo]").isEmpty());
+    }
+
     private static NewsSource source(String url) {
         NewsSource source = BeanUtils.instantiateClass(NewsSource.class);
         ReflectionTestUtils.setField(source, "kind", "html");

@@ -89,6 +89,8 @@ class News(Base):
     raw_key: Mapped[str | None] = mapped_column(Text)
     # адрес картинки статьи на сайте источника (collector ее не скачивает)
     image_url: Mapped[str | None] = mapped_column(Text)
+    # тело статьи с разметкой для показа в кабинете (collector, ArticleHtml); текст для модели – в content
+    content_html: Mapped[str | None] = mapped_column(Text)
     # приоритет (high, medium, low), причины для человека и признаки, из которых он сложился (ai-worker)
     priority: Mapped[str | None] = mapped_column(Text)
     priority_reasons: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default="{}")
