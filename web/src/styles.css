@@ -910,3 +910,60 @@ a.tag:hover { background: var(--accent-bg); }
 .map-region.faded.selected { fill: var(--accent); }
 .map-hint { margin: 0; min-height: 1.5em; }
 .map-credit { margin: 0; padding: 0 20px 10px; font-size: 0.75rem; color: var(--muted); }
+
+/* Карта событий на главной */
+
+.news-map { margin-bottom: 8px; }
+.news-map-frame {
+  position: relative;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow);
+  touch-action: manipulation;
+}
+.news-map-frame .map-svg { max-height: 70vh; }
+.news-map-empty { padding: 32px 20px; text-align: center; }
+.news-map-region { fill: #f4f7fb; stroke: #c3d0de; stroke-width: 0.6; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.news-map-region.mine { fill: var(--accent-bg); stroke: var(--accent); stroke-width: 1.6; }
+.news-map-link {
+  fill: none; stroke: var(--purple); stroke-width: 1.2; stroke-dasharray: 5 4; stroke-linejoin: round;
+  vector-effect: non-scaling-stroke; opacity: 0.3; pointer-events: none;
+}
+.news-map-link.active { opacity: 1; stroke-width: 2.2; }
+.news-map-link.faded { opacity: 0.12; }
+.news-map-point { cursor: pointer; outline: none; }
+.news-map-point circle { stroke: #fff; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.news-map-point text { fill: #fff; font-weight: 700; text-anchor: middle; pointer-events: none; }
+.news-map-point.point-high circle { fill: var(--red); }
+.news-map-point.point-medium circle { fill: var(--orange); }
+.news-map-point.point-low circle { fill: var(--green); }
+.news-map-point.point-none circle { fill: var(--muted); }
+.news-map-point:hover circle, .news-map-point:focus-visible circle { stroke: var(--text); stroke-width: 2.5; }
+.news-map-point.faded { opacity: 0.35; }
+.news-map-tooltip {
+  position: absolute; z-index: 5;
+  width: min(300px, 80%); transform: translate(-50%, calc(-100% - 16px));
+  padding: 10px 12px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-small); box-shadow: var(--shadow);
+}
+.news-map-tooltip-title { font-weight: 600; margin-bottom: 4px; }
+.news-map-open { display: inline-block; margin-top: 6px; font-weight: 600; font-size: 0.875rem; }
+.news-map-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 10px; }
+.news-map-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.news-map-legend .dot { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
+.news-map-legend .dot.point-high { background: var(--red); }
+.news-map-legend .dot.point-medium { background: var(--orange); }
+.news-map-legend .dot.point-low { background: var(--green); }
+.news-map-legend .dot.mine { background: var(--accent-bg); border: 2px solid var(--accent); border-radius: 3px; }
+.news-map-legend .dash { width: 22px; border-top: 2px dashed var(--purple); display: inline-block; }
+.news-map-note { margin: 6px 0 0; }
+.news-map-svg { touch-action: none; cursor: grab; user-select: none; }
+.news-map-svg:active { cursor: grabbing; }
+.news-map-zoom {
+  position: absolute; top: 10px; right: 10px; z-index: 4;
+  display: flex; flex-direction: column; gap: 6px;
+}
+.news-map-zoom .icon-btn {
+  width: 34px; height: 34px; justify-content: center;
+  font-size: 1.2rem; font-weight: 700; line-height: 1;
+  background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow);
+}
+.news-map-zoom .icon-btn:disabled { opacity: 0.45; cursor: default; }

@@ -162,6 +162,12 @@ export async function fetchOverview(filter, industries) {
   };
 }
 
+// статьи периода с регионами для карты на главной: самые важные первыми
+export async function fetchMap(filter) {
+  const data = await api(`/news/map?${feedQuery(filter)}`);
+  return { items: data.items, withRegions: data.with_regions, withoutRegion: data.without_region };
+}
+
 // самые частые темы за период: [{id, name, count}]
 export const fetchTopics = (filter) => api(`/topics?${feedQuery(filter)}`);
 

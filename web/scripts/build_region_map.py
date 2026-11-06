@@ -16,7 +16,8 @@
 Контуры переводятся в равновеликую коническую проекцию Альберса для России (центральный меридиан 100°,
 параллели 52° и 64°), Чукотка за 180-м меридианом сдвигается на +360°. Упрощаются вместе (coverage_simplify):
 общая граница соседей упрощается одинаково, щелей между регионами нет. Мелкие острова отбрасываются.
-В файл идут код региона, его рамка и путь SVG.
+В файл идут код региона, его рамка, центр (точка внутри самой большой части, дальше всего от ее границ:
+туда ставятся точки новостей на карте главной) и путь SVG.
 """
 
 import json
@@ -27,6 +28,7 @@ from pathlib import Path
 import numpy as np
 import shapely
 from shapely.geometry import MultiPolygon, Polygon, shape
+from shapely.ops import polylabel
 
 WIDTH = 1000
 # допуск упрощения и самый мелкий остров, в пикселях карты шириной WIDTH
@@ -114,9 +116,11 @@ def main() -> None:
         kept = [polygon for polygon in polygons if polygon.area >= MIN_PART_AREA or polygon is largest]
         points += sum(len(polygon.exterior.coords) for polygon in kept)
         box = MultiPolygon(kept).bounds
+        center = polylabel(largest, tolerance=0.5)
         regions.append({
             "code": code,
             "box": [round(value, 1) for value in box],
+            "c": [round(center.x, 1), round(center.y, 1)],
             "area": round(sum(polygon.area for polygon in kept)),
             "d": "".join(svg_path(polygon) for polygon in kept),
         })
