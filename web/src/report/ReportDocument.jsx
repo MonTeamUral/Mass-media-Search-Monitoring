@@ -5,6 +5,7 @@ import latoBold from 'lato-font/fonts/lato-bold/lato-bold.woff?url';
 import emblem from '../assets/emblem.png';
 import { ICON_PATHS } from '../components/Icon.jsx';
 import { PRIORITY_LABELS, TYPE_LABELS } from '../data.js';
+import { scoreBand } from '../live.jsx';
 
 Font.register({
   family: 'Lato',
@@ -112,14 +113,16 @@ function IconBox({ name, color, colors, style }) {
 }
 
 function EventCard({ event, colors, styles }) {
-  const priorityColor = PRIORITY_COLORS[event.priority];
+  // приоритет для читателя сводки: балл 1–10 и полоса; у демо-событий только полоса
+  const band = event.myScore ? scoreBand(event.myScore) : event.priority;
+  const priorityColor = PRIORITY_COLORS[band];
   return (
     <View style={styles.card} wrap={false}>
       <View style={styles.cardHead}>
         <Text style={styles.cardTitle}>{event.title}</Text>
-        {event.priority && (
+        {band && (
           <Text style={[styles.priority, { color: colors[priorityColor], backgroundColor: colors[`${priorityColor}-bg`] }]}>
-            {PRIORITY_LABELS[event.priority]}
+            {event.myScore ? `${event.myScore} из 10, ${PRIORITY_LABELS[band].toLowerCase()}` : PRIORITY_LABELS[band]}
           </Text>
         )}
       </View>

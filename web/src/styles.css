@@ -844,3 +844,23 @@ code, .code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; f
   }
   .ask-form textarea, .ask-form textarea:focus-visible { padding: 8px 0; }
 }
+
+/* #30, п.4, 5, 10: зарубежье, фильтры событий, выбор региона, источники по группам */
+
+.tag-abroad { color: var(--purple); background: var(--purple-bg); }
+a.tag:hover { background: var(--accent-bg); }
+.segmented.wrap { display: flex; flex-wrap: wrap; }
+.segmented.wrap button { padding: 8px 12px; }
+.filter-body .check .small { margin-left: auto; }
+.region-picker { display: flex; flex-direction: column; gap: 10px; }
+.chip-add { padding: 7px 14px; background: none; border: 1px dashed var(--accent); }
+.source-group { margin: 24px 0 8px; }
+.source-group:first-of-type { margin-top: 0; }
+.source-state-ok { color: var(--green); background: var(--green-bg); }
+.source-state-late, .source-state-waiting { color: var(--orange); background: var(--orange-bg); }
+.source-state-disabled { color: var(--red); background: var(--red-bg); }
+.toggle { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.home-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+@media (max-width: 1100px) {
+  .home-columns { grid-template-columns: minmax(0, 1fr); }
+}
