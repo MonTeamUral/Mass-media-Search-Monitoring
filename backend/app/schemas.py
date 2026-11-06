@@ -5,7 +5,7 @@
 ORM-модели с такими же именами (Industry, User, ApiToken) импортируются в роутерах как models.X.
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
@@ -155,6 +155,32 @@ class NewsItem(BaseModel):
     )
     summary_check: SummaryCheck | None = Field(description="Сверка выжимки со статьей; null – не проверялась")
     summary_issues: list[str] = Field(description="Расхождения выжимки со статьей, если они нашлись")
+
+
+class NewsPage(BaseModel):
+    items: list[NewsItem]
+    total: int = Field(description="Сколько всего новостей подходит под отбор")
+
+
+class NewsTrend(BaseModel):
+    code: str = Field(examples=["finance"])
+    industry: str = Field(examples=["Финансы и банки"])
+    now: int = Field(description="Статей за последние 7 дней")
+    before: int = Field(description="Статей за 7 дней до того")
+
+
+class NewsDay(BaseModel):
+    date: date
+    total: int
+    high: int = Field(description="Из них с высоким приоритетом")
+
+
+class NewsOverview(BaseModel):
+    total: int = Field(description="Статей за период")
+    high: int = Field(description="Из них с высоким приоритетом")
+    key_events: list[NewsItem] = Field(description="Сначала высокий приоритет, внутри приоритета новые выше")
+    trends: list[NewsTrend] = Field(description="Отрасли, по которым за неделю статей больше, чем неделей ранее")
+    days: list[NewsDay] = Field(description="Последние прошлые дни со статьями, новые сверху: для архива сводок")
 
 
 class SimilarNews(BaseModel):

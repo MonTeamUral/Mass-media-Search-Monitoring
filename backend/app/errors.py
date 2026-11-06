@@ -56,6 +56,13 @@ class NotFoundError(AppError):
     default_message = "Не найдено."
 
 
+class InvalidPeriodError(AppError):
+    status_code = 422
+    code = "validation_error"
+    default_message = "Начало периода позже конца. Поменяйте даты местами."
+    default_field = "date_from"
+
+
 class EmbedderUnavailableError(AppError):
     status_code = 503
     code = "embedder_unavailable"
