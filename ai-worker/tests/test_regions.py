@@ -48,3 +48,11 @@ def test_article_regions():
     assert article_regions([], [], "72", "no", "city") == ["72"]
     assert article_regions([], [], "72", "no", "country") == []
     assert article_regions(["66"], ["66"], "66", "only") == []
+
+
+def test_agency_dateline_is_not_a_place():
+    assert candidates("Минфин зарегистрировал допвыпуски ОФЗ", "МОСКВА, 6 ноя - ПРАЙМ. Минфин России сообщил.") == []
+    assert candidates("Беглов предложил деньги на метро",
+                      "С.-ПЕТЕРБУРГ, 6 ноя – РИА Новости. Губернатор Санкт-Петербурга Александр Беглов") == ["78"]
+    # город в начале обычного текста – место события
+    assert candidates("Снегопад", "Москва, по данным синоптиков, ждет снегопад.") == ["77"]

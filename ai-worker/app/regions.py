@@ -130,7 +130,13 @@ _PLACE_PATTERNS = {code: _compile(stems) for code, stems in PLACES.items()}
 _GROUP_PATTERNS = tuple((_compile([pattern]), codes) for pattern, codes in GROUPS)
 
 
+# Шапка агентства в начале текста: «МОСКВА, 6 ноя - ПРАЙМ.», «С.-ПЕТЕРБУРГ, 6 ноя – РИА Новости.». Город в ней –
+# место редакции, а не события: без этого каждая статья Прайма получала Москву
+DATELINE = re.compile(r"^\s*[А-ЯЁ][А-ЯЁ.\- ]+,\s*\d{1,2}\s+[а-яё]+\.?\s*[-–—]\s*[^.\n]{1,40}\.\s*")
+
+
 def _prepare(title: str, content: str) -> str:
+    content = DATELINE.sub("", content, count=1)
     return f"{title}\n{content[:CHECK_CHARS]}".lower().replace("ё", "е")
 
 

@@ -37,10 +37,14 @@ ECONOMY_POINTS = {"none": 0, "indirect": 1, "direct": 2}
 FIGURES_POINTS = 1
 OFFICIAL_POINTS = 1
 
-# потолки: новость о загранице, которая Россию не касается; мелочь; новость без связи с экономикой
+# Потолки: новость о загранице, которая Россию не касается, и которая на нее влияет; мелочь; новость
+# с косвенной связью с экономикой и без связи. На 81 статье qwen политика без экономики (комиссия по санкциям,
+# законопроект о вейпах) получала 8, а зарубежные рынки, которые модель считала влияющими на Россию, – 7
 ABROAD_MAX = 3
+ABROAD_AFFECTS_MAX = 6
 TRIVIA_MAX = 2
-NON_ECONOMY_MAX = 5
+INDIRECT_ECONOMY_MAX = 6
+NON_ECONOMY_MAX = 4
 
 # полосы для старого поля news.priority и для цвета в кабинете
 HIGH_FROM = 7
@@ -84,15 +88,21 @@ def band(score: int) -> str:
 
 
 def _points(answers: Answers, table: dict, official: bool) -> int:
-    score = (BASE + table["authority"][answers.authority] + table["reach"][answers.reach]
-             + ECONOMY_POINTS[answers.economy] + (FIGURES_POINTS if answers.figures else 0)
+    # у событий за рубежом решения властей и показатели – иностранные: баллов они не дают
+    domestic = answers.abroad == "no"
+    score = (BASE + (table["authority"][answers.authority] if domestic else 0) + table["reach"][answers.reach]
+             + ECONOMY_POINTS[answers.economy] + (FIGURES_POINTS if answers.figures and domestic else 0)
              + (OFFICIAL_POINTS if official else 0))
-    if answers.abroad == "only":
-        score = min(score, ABROAD_MAX)
-    if answers.trivia:
-        score = min(score, TRIVIA_MAX)
-    if answers.economy == "none":
-        score = min(score, NON_ECONOMY_MAX)
+    caps = (
+        (ABROAD_MAX, answers.abroad == "only"),
+        (ABROAD_AFFECTS_MAX, answers.abroad == "affects_russia"),
+        (TRIVIA_MAX, answers.trivia),
+        (INDIRECT_ECONOMY_MAX, answers.economy == "indirect"),
+        (NON_ECONOMY_MAX, answers.economy == "none"),
+    )
+    for cap, applies in caps:
+        if applies:
+            score = min(score, cap)
     return max(1, min(10, score))
 
 

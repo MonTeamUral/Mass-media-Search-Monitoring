@@ -421,10 +421,14 @@ async def test_close_topic_is_merged_and_far_topic_is_new():
     (Answers(reach="city", economy="indirect"), 2, 5),
     # показатели США: Россию не касаются
     (Answers(reach="country", economy="direct", figures=True, abroad="only"), 3, 3),
-    # цены на нефть: за рубежом, но влияют на Россию
-    (Answers(reach="country", economy="direct", abroad="affects_russia"), 6, 7),
-    # указ без связи с экономикой: не выше 5
-    (Answers(authority="federal", reach="country"), 5, 5),
+    # цены на нефть: за рубежом, но влияют на Россию – не выше 6
+    (Answers(reach="country", economy="direct", abroad="affects_russia"), 6, 6),
+    # иностранные власти и показатели баллов не дают
+    (Answers(authority="federal", reach="country", economy="direct", figures=True, abroad="affects_russia"), 6, 6),
+    # указ без связи с экономикой: не выше 4
+    (Answers(authority="federal", reach="country"), 4, 4),
+    # законопроект с косвенной связью с экономикой: не выше 6
+    (Answers(authority="federal", reach="country", economy="indirect"), 6, 6),
 ])
 def test_scores(answers, general, local):
     result = score(answers, official=False)
