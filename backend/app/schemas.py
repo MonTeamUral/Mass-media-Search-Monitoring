@@ -207,7 +207,7 @@ class MapItem(BaseModel):
 
 
 class NewsMap(BaseModel):
-    items: list[MapItem] = Field(description="Статьи периода с регионами, сначала больший приоритет для меня")
+    items: list[MapItem] = Field(description="Статьи периода с регионами, сначала больший приоритет (параметр score)")
     with_regions: int = Field(description="Сколько всего статей периода с регионами: на карту попадают первые limit")
     without_region: int = Field(description="Сколько статей периода без региона: федеральные и о загранице")
 

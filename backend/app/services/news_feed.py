@@ -238,8 +238,11 @@ async def news_page(db: AsyncSession, feed: FeedFilter, viewer: Viewer, limit: i
 
 
 async def map_points(db: AsyncSession, feed: FeedFilter, viewer: Viewer, limit: int) -> dict[str, Any]:
-    """Статьи периода для карты на главной: только с регионами, сначала больший приоритет для меня."""
-    score = my_score(viewer.region)
+    """Статьи периода для карты на главной: только с регионами, сначала больший приоритет.
+
+    Приоритет – для меня или общий, как в отборе (feed.score): по нему же карта рисует числа и цвета точек.
+    """
+    score = my_score(viewer.region) if feed.score == "mine" else News.priority_score
     has_regions = News.regions != []
     with_regions, without_region = (
         await db.execute(
@@ -252,7 +255,7 @@ async def map_points(db: AsyncSession, feed: FeedFilter, viewer: Viewer, limit: 
         apply_filter(
             select(
                 News.id, News.title, Source.name.label("source"), News.published_at, News.regions,
-                News.priority_score, score.label("my_priority_score"),
+                News.priority_score, my_score(viewer.region).label("my_priority_score"),
             ).join(Source, Source.id == News.source_id),
             feed,
             viewer,

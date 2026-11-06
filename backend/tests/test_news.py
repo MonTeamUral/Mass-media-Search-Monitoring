@@ -396,3 +396,6 @@ async def test_map_has_only_articles_with_regions_most_important_first(client, d
     assert [(item["id"], item["my_priority_score"]) for item in data["items"]] == [(plant, 6), (city, 4)]
     assert data["items"][0]["regions"] == ["74", "66"]
     assert len((await client.get("/api/news/map", params={**params, "limit": 1})).json()["items"]) == 1
+    # по общему приоритету: сквер (2) ниже завода (6), от 5 – только завод
+    general = (await client.get("/api/news/map", params={**params, "score": "general", "min_score": 5})).json()
+    assert [item["id"] for item in general["items"]] == [plant]
