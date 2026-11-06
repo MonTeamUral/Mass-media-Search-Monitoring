@@ -190,17 +190,25 @@ public abstract class AbstractNewsParser {
     protected String extractImage(Document page) {
         List<String> candidates = new ArrayList<>();
         candidates.add(mainPhoto(page));
+        boolean placeholder = false;
         for (JsonNode article : schemaArticles(page)) {
             for (JsonNode image : asList(article.path("image"))) {
-                if (PLACEHOLDER.matcher(image.path("description").asText("") + image.path("name").asText("")).find()) continue;
+                if (PLACEHOLDER.matcher(image.path("description").asText("") + image.path("name").asText("")).find()) {
+                    placeholder = true;
+                    continue;
+                }
                 String value = image.isTextual() ? image.asText() : image.path("url").asText(image.path("contentUrl").asText(""));
                 // в JSON-LD адрес бывает относительным
                 candidates.add(value.isBlank() ? "" : resolve(page, value));
             }
         }
-        candidates.add(page.select("meta[property=og:image]").attr("abs:content"));
-        candidates.add(page.select("meta[name=twitter:image]").attr("abs:content"));
-        candidates.add(page.select("link[rel=image_src]").attr("abs:href"));
+        // Сайт сам пометил картинку статьи как заглушку: своего фото у статьи нет, а в og:image у нее та же
+        // заглушка, только карточкой с заголовком и с отдельным адресом у каждой статьи (URA.RU)
+        if (!placeholder) {
+            candidates.add(page.select("meta[property=og:image]").attr("abs:content"));
+            candidates.add(page.select("meta[name=twitter:image]").attr("abs:content"));
+            candidates.add(page.select("link[rel=image_src]").attr("abs:href"));
+        }
         return candidates.stream().map(AbstractNewsParser::photoOrNull).filter(value -> value != null).findFirst()
                 .orElse(null);
     }
