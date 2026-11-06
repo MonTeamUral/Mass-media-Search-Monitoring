@@ -6,11 +6,15 @@ import DOMPurify from 'dompurify';
 // Картинки и видео грузятся с сайтов источников: картинки без Referer, видео только с этих сервисов
 // (тот же список, что в collector/.../ArticleHtml.java)
 const VIDEO_HOSTS = ['youtube.com', 'youtube-nocookie.com', 'rutube.ru', 'vk.com', 'vkvideo.ru', 'ok.ru', 'dzen.ru', 'player.vimeo.com'];
+// Плеер VK на странице с адресом из локальной сети (http://192.168.…) пишет «Видео недоступно», без Referer
+// показывает видео. YouTube, наоборот, без Referer не играет, поэтому правило только для VK
+const NO_REFERRER_VIDEO_HOSTS = ['vk.com', 'vkvideo.ru'];
+
+const hostOf = (src) => new URL(src).hostname.replace(/^www\./, '');
 
 function isVideo(src) {
   try {
-    const url = new URL(src);
-    return url.protocol === 'https:' && VIDEO_HOSTS.includes(url.hostname.replace(/^www\./, ''));
+    return new URL(src).protocol === 'https:' && VIDEO_HOSTS.includes(hostOf(src));
   } catch {
     return false;
   }
@@ -27,6 +31,13 @@ DOMPurify.addHook('afterSanitizeAttributes', (node) => {
     node.setAttribute('loading', 'lazy');
     node.setAttribute('allow', 'autoplay; encrypted-media; fullscreen; picture-in-picture');
     node.setAttribute('allowfullscreen', '');
+    try {
+      if (NO_REFERRER_VIDEO_HOSTS.includes(hostOf(node.getAttribute('src') || ''))) {
+        node.setAttribute('referrerpolicy', 'no-referrer');
+      }
+    } catch {
+      // адрес без хоста: такой iframe все равно уберется в cleanHtml
+    }
   }
 });
 
