@@ -231,7 +231,7 @@ class Repository:
         return await self._pool.fetch(
             """
             SELECT n.id, n.title, n.content, n.status, n.annotation_version, n.priority_factors,
-                   n.priority_answers, s.region_code AS source_region, s.trust AS source_trust
+                   n.priority_answers, n.regions, s.region_code AS source_region, s.trust AS source_trust
             FROM news n JOIN sources s ON s.id = n.source_id
             WHERE n.id > $1
             ORDER BY n.id
@@ -239,16 +239,6 @@ class Repository:
             """,
             after_id,
             limit,
-        )
-
-    async def save_backfill_scores(self, rows: list[tuple]) -> None:
-        """(id, priority, factors, score, score_local) для статей, размеченных по нынешним вопросам."""
-        await self._pool.executemany(
-            """
-            UPDATE news SET priority = $2, priority_factors = $3, priority_score = $4, priority_score_local = $5
-            WHERE id = $1
-            """,
-            rows,
         )
 
     async def save_backfill(self, rows: list[tuple]) -> None:

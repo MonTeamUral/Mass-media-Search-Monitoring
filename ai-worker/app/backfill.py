@@ -2,9 +2,8 @@
 
 Запуск: docker compose exec ai-worker python -m app.backfill
 
-- Статьи, размеченные моделью по нынешним вопросам (есть priority_answers и версия разметки текущая):
-  баллы пересчитываются из ответов. Нужно после смены весов в app/priority.py. Регионы не трогаются: их
-  уже подтвердила модель.
+- Статьи с ответами модели (версия разметки 2 и новее): баллы пересчитываются из ответов, это нужно после
+  смены весов в app/priority.py. Регионы, которые подтвердила модель, сверяются с нынешним справочником мест.
 - Статьи старой разметки «да/нет» (версия 1), которые модель не переразметит (старше reannotate_days):
   регионы по справочнику мест, баллы из примерных ответов по старым признакам (priority.answers_from_v1).
 - Статьи без разметки моделью: только регионы по справочнику мест.
@@ -16,7 +15,6 @@ import logging
 
 from app.config import Settings
 from app.db import Repository
-from app.llm import ANNOTATION_VERSION
 from app.priority import OFFICIAL, Answers, answers_from_v1, score
 from app.regions import article_regions, candidates
 
@@ -28,15 +26,23 @@ BATCH = 500
 def recompute(row) -> tuple:
     """Новые регионы и баллы статьи: (id, regions, priority, factors, score, score_local, answers)."""
     official = row["source_trust"] == OFFICIAL
-    answers_json = row["priority_answers"]
-    if answers_json and row["annotation_version"] >= ANNOTATION_VERSION:
-        answers = Answers.from_dict(json.loads(answers_json))
-        result = score(answers, official)
-        # регионы этой статьи подтвердила модель, они остаются как есть: передается None
-        return (row["id"], None, result.band, result.factors, result.general, result.local, None)
+    found = candidates(row["title"], row["content"])
+    answers_data = json.loads(row["priority_answers"]) if row["priority_answers"] else None
 
-    regions = article_regions(candidates(row["title"], row["content"]), None, row["source_region"])
-    if row["annotation_version"] >= 1 and row["priority_factors"]:
+    if answers_data and not answers_data.get("from_v1"):
+        # ответы модели: баллы по нынешним весам; регионы, которые подтвердила модель, сверяются с нынешним
+        # справочником мест (например, шапка агентства больше не дает Москву)
+        answers = Answers.from_dict(answers_data)
+        result = score(answers, official)
+        if found:
+            regions = [code for code in row["regions"] if code in found]
+        else:
+            regions = article_regions([], [], row["source_region"], answers.abroad, answers.reach)
+        return (row["id"], regions, result.band, result.factors, result.general, result.local, None)
+
+    regions = article_regions(found, None, row["source_region"])
+    if row["annotation_version"] == 1 and row["priority_factors"]:
+        # старая разметка «да/нет»: priority и priority_factors остаются как были, баллы – примерные
         answers = answers_from_v1(list(row["priority_factors"]))
         result = score(answers, official)
         return (row["id"], regions, None, None, result.general, result.local,
@@ -50,13 +56,7 @@ async def main() -> None:
     after_id, total = 0, 0
     try:
         while rows := await repo.backfill_batch(after_id, BATCH):
-            updates = [recompute(row) for row in rows]
-            # регионы, подтвержденные моделью, не перезаписываются
-            await repo.save_backfill([update for update in updates if update[1] is not None])
-            await repo.save_backfill_scores(
-                [(news_id, band, factors, general, local)
-                 for news_id, regions, band, factors, general, local, _ in updates if regions is None]
-            )
+            await repo.save_backfill([recompute(row) for row in rows])
             after_id = rows[-1]["id"]
             total += len(rows)
             logger.info("Пересчитано статей: %s", total)
