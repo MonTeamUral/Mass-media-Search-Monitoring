@@ -9,8 +9,11 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.locks.ReentrantLock;
 
 /** Обход всех включённых источников: по расписанию и по запросу POST /api/collector/run. */
@@ -41,6 +44,37 @@ public class CollectorService {
         List<AbstractNewsParser.ParseResult> results = runAll();
         int saved = results.stream().mapToInt(AbstractNewsParser.ParseResult::saved).sum();
         log.info("Обход источников по расписанию: сохранено новых статей {}, итог по источникам {}", saved, results);
+    }
+
+    /**
+     * Разовое перечитывание коротких статей за последние hours часов (POST /api/collector/refresh-short):
+     * для статей, собранных до того, как collector стал их перечитывать. Возвращает, сколько статей обновилось
+     * у каждого источника, или текст ошибки.
+     */
+    public Map<String, String> refreshShortAll(int hours) {
+        if (!running.tryLock()) return Map.of("all", "Обход уже идет");
+        try {
+            Map<String, String> results = new LinkedHashMap<>();
+            for (NewsSource source : sourceRepository.findAllByEnabledTrueOrderByIdAsc()) {
+                AbstractNewsParser parser = parsers.stream()
+                        .filter(candidate -> candidate.supports(source)).findFirst().orElse(null);
+                if (parser == null) continue;
+                try {
+                    int refreshed = parser.refreshShort(source, parser.listingOf(source), Duration.ofHours(hours),
+                            Integer.MAX_VALUE, delayMs);
+                    results.put(source.getName(), String.valueOf(refreshed));
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    results.put(source.getName(), "Interrupted");
+                    break;
+                } catch (Exception ex) {
+                    results.put(source.getName(), ex.toString());
+                }
+            }
+            return results;
+        } finally {
+            running.unlock();
+        }
     }
 
     public List<AbstractNewsParser.ParseResult> runAll() {

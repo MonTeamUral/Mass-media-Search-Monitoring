@@ -43,6 +43,16 @@ public class NewsPage {
     @Column(name = "content_html", columnDefinition = "text")
     private String contentHtml;
 
+    // Заполняет база: время сбора и когда и сколько раз статью перечитывали (AbstractNewsParser.refreshShort)
+    @Column(name = "collected_at", insertable = false, updatable = false)
+    private OffsetDateTime collectedAt;
+
+    @Column(name = "refreshed_at", insertable = false, updatable = false)
+    private OffsetDateTime refreshedAt;
+
+    @Column(name = "refresh_count", insertable = false, updatable = false)
+    private int refreshCount;
+
     protected NewsPage() { }
 
     public NewsPage(String title, String content, NewsSource source, String url, OffsetDateTime publishedAt,

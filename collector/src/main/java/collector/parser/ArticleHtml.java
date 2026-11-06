@@ -28,8 +28,9 @@ public final class ArticleHtml {
             "youtube.com", "youtube-nocookie.com", "rutube.ru", "vk.com", "vkvideo.ru", "ok.ru", "dzen.ru",
             "player.vimeo.com");
     private static final Pattern LAZY_IMAGE = Pattern.compile("^(data:|about:)", Pattern.CASE_INSENSITIVE);
-    // строки-пометки рекламы посреди текста (URA.RU: «Продолжение после рекламы»)
-    private static final Pattern AD_LABEL = Pattern.compile("^(продолжение после рекламы|реклама)$",
+    // строки-пометки рекламы посреди текста (URA.RU: «Продолжение после рекламы») и хвосты анонсов
+    private static final Pattern AD_LABEL = Pattern.compile(
+            "^(продолжение после рекламы|реклама|читать далее|читать дальше|читать полностью)[.…]*$",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
     // блочные элементы: div, в котором они есть, – обертка, а div только с текстом – абзац
     private static final Set<String> BLOCKS = Set.of("p", "div", "figure", "figcaption", "ul", "ol", "li", "dl", "dt",

@@ -246,10 +246,35 @@ public class RssNewsParser extends AbstractNewsParser {
     }
 
     private static Element findItem(Document listing, String url) {
+        Element item = findItemOrNull(listing, url);
+        if (item == null) throw new IllegalStateException("No feed item for " + url);
+        return item;
+    }
+
+    private static Element findItemOrNull(Document listing, String url) {
         for (Element item : listing.select("item")) {
             if (url.equals(childText(item, "link"))) return item;
         }
-        throw new IllegalStateException("No feed item for " + url);
+        return null;
+    }
+
+    /**
+     * Статья еще в ленте – читается как при сборе. Ушла из ленты – читается со страницы, если только лента
+     * не отдает полный текст: тогда (РБК) сайт закрыт для collector и страница пустая, статья не перечитывается.
+     */
+    @Override
+    protected Article rereadArticle(NewsSource source, Document listing, String url, long delayMs)
+            throws IOException, InterruptedException {
+        if (findItemOrNull(listing, url) != null) return readArticle(source, listing, url, delayMs);
+        boolean fullTextFeed = listing.select("item").stream()
+                .anyMatch(item -> item.children().stream().anyMatch(child -> child.tagName().endsWith("full-text")));
+        if (fullTextFeed) return null;
+        if (delayMs > 0) Thread.sleep(delayMs);
+        Document page = loadPage(url);
+        String text = extractText(page);
+        String html = extractHtml(page);
+        return new Article(extractTitle(page), text, extractPublishedAt(page), page.outerHtml(), extractImage(page),
+                html != null ? html : ArticleHtml.fromText(text));
     }
 
     /** Поле элемента ленты. Поиск по имени тега, а не селектором: в лентах много полей с префиксами вроде rbc_news:. */
