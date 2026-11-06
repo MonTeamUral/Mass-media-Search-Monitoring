@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useApp } from '../AppContext.jsx';
 import { PERIODS } from '../data.js';
-import { fetchMap, fetchOverview, fetchTopics, formatDate, formatTime, isoDate, useLive } from '../live.jsx';
+import { fetchOverview, fetchTopics, formatDate, formatTime, isoDate, useLive } from '../live.jsx';
 import { downloadReport } from '../report/download.js';
 import EventList from '../components/EventList.jsx';
 import Icon from '../components/Icon.jsx';
@@ -41,8 +41,11 @@ export default function Home() {
   // выбранная категория – тема {id, name}; null значит «Все»
   const [category, setCategory] = useState(null);
   const [categories, setCategories] = useState([]);
-  // статьи периода для карты событий
-  const [mapData, setMapData] = useState({ items: [], withRegions: 0, withoutRegion: 0, loading: true });
+  // отбор для карты событий: тот же период и тема, приоритет карта выбирает сама
+  const mapFilter = useMemo(
+    () => ({ ...periodRange(periodId), topicIds: category ? [category.id] : [] }),
+    [periodId, category],
+  );
   // какая сводка сейчас готовится к скачиванию: id периода или дата из архива
   const [preparing, setPreparing] = useState(null);
   const trendsRef = useRef(null);
@@ -60,16 +63,6 @@ export default function Home() {
       .catch((error) => !cancelled && setOverview((current) => ({ ...current, loading: false, error: error.message })));
     return () => { cancelled = true; };
   }, [periodId, category, live.version, live.industries]);
-
-  useEffect(() => {
-    if (!live.version) return undefined;
-    let cancelled = false;
-    setMapData((current) => ({ ...current, loading: true }));
-    fetchMap({ ...periodRange(periodId), topicIds: category ? [category.id] : [] })
-      .then((data) => !cancelled && setMapData({ ...data, loading: false }))
-      .catch(() => !cancelled && setMapData((current) => ({ ...current, loading: false })));
-    return () => { cancelled = true; };
-  }, [periodId, category, live.version]);
 
   useEffect(() => {
     if (!live.version) return undefined;
@@ -217,13 +210,7 @@ export default function Home() {
         <h2>Карта событий</h2>
         {overview.region && <span className="small muted">Ваш регион: {overview.region.name}</span>}
       </div>
-      <NewsMap
-        items={mapData.items}
-        regions={live.regions}
-        myRegion={live.myRegion}
-        loading={mapData.loading}
-        summary={{ shown: mapData.items.length, withRegions: mapData.withRegions, withoutRegion: mapData.withoutRegion }}
-      />
+      <NewsMap filter={mapFilter} regions={live.regions} myRegion={live.myRegion} />
 
       <div className="home-columns">
         <div>

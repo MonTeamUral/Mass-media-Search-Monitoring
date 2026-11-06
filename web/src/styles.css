@@ -923,21 +923,40 @@ a.tag:hover { background: var(--accent-bg); }
 .news-map-empty { padding: 32px 20px; text-align: center; }
 .news-map-region { fill: #f4f7fb; stroke: #c3d0de; stroke-width: 0.6; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 .news-map-region.mine { fill: var(--accent-bg); stroke: var(--accent); stroke-width: 1.6; }
-.news-map-link {
-  fill: none; stroke: var(--purple); stroke-width: 1.2; stroke-dasharray: 5 4; stroke-linejoin: round;
-  vector-effect: non-scaling-stroke; opacity: 0.3; pointer-events: none;
+.news-map-region.affected { fill: var(--purple-bg); stroke: var(--purple); stroke-width: 1.4; }
+.news-map-arrow {
+  stroke: var(--purple); stroke-width: 2; stroke-dasharray: 6 4; stroke-linecap: round;
+  vector-effect: non-scaling-stroke; pointer-events: none;
 }
-.news-map-link.active { opacity: 1; stroke-width: 2.2; }
-.news-map-link.faded { opacity: 0.12; }
-.news-map-point { cursor: pointer; outline: none; }
-.news-map-point circle { stroke: #fff; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
-.news-map-point text { fill: #fff; font-weight: 700; text-anchor: middle; pointer-events: none; }
-.news-map-point.point-high circle { fill: var(--red); }
-.news-map-point.point-medium circle { fill: var(--orange); }
-.news-map-point.point-low circle { fill: var(--green); }
-.news-map-point.point-none circle { fill: var(--muted); }
-.news-map-point:hover circle, .news-map-point:focus-visible circle { stroke: var(--text); stroke-width: 2.5; }
-.news-map-point.faded { opacity: 0.35; }
+.news-map-arrowhead { fill: var(--purple); }
+.news-map-target { fill: var(--purple); pointer-events: none; }
+.news-map-ring { fill: none; stroke: var(--purple); stroke-width: 2.2; vector-effect: non-scaling-stroke; }
+.news-map-point, .news-map-cluster { cursor: pointer; outline: none; }
+.news-map-point circle:not(.news-map-ring), .news-map-cluster circle:not(.news-map-cluster-halo) {
+  stroke: #fff; stroke-width: 1.5; vector-effect: non-scaling-stroke;
+}
+.news-map-point text, .news-map-cluster text { fill: #fff; font-weight: 700; text-anchor: middle; pointer-events: none; }
+.point-high > circle:not(.news-map-ring):not(.news-map-cluster-halo) { fill: var(--red); }
+.point-medium > circle:not(.news-map-ring):not(.news-map-cluster-halo) { fill: var(--orange); }
+.point-low > circle:not(.news-map-ring):not(.news-map-cluster-halo) { fill: var(--green); }
+.point-none > circle:not(.news-map-ring):not(.news-map-cluster-halo) { fill: var(--muted); }
+.news-map-cluster-halo { fill: currentColor; opacity: 0.18; }
+.news-map-cluster.point-high { color: var(--red); }
+.news-map-cluster.point-medium { color: var(--orange); }
+.news-map-cluster.point-low { color: var(--green); }
+.news-map-count rect { fill: var(--surface); stroke: var(--text-soft); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.news-map-count text { fill: var(--text); }
+.news-map-point:hover circle:not(.news-map-ring), .news-map-point:focus-visible circle:not(.news-map-ring),
+.news-map-cluster:hover circle:not(.news-map-cluster-halo), .news-map-cluster:focus-visible circle:not(.news-map-cluster-halo) {
+  stroke: var(--text); stroke-width: 2.5;
+}
+.news-map-point.faded, .news-map-cluster.faded { opacity: 0.3; }
+.news-map-toolbar { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
+.news-map-affects { color: var(--purple); }
+.news-map-list { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.news-map-list li { display: flex; gap: 8px; align-items: flex-start; }
+.news-map-list .priority { padding: 1px 8px; flex-shrink: 0; }
+button.news-map-open { margin-top: 8px; padding: 6px 12px; }
 .news-map-tooltip {
   position: absolute; z-index: 5;
   width: min(300px, 80%); transform: translate(-50%, calc(-100% - 16px));
@@ -953,7 +972,8 @@ a.tag:hover { background: var(--accent-bg); }
 .news-map-legend .dot.point-medium { background: var(--orange); }
 .news-map-legend .dot.point-low { background: var(--green); }
 .news-map-legend .dot.mine { background: var(--accent-bg); border: 2px solid var(--accent); border-radius: 3px; }
-.news-map-legend .dash { width: 22px; border-top: 2px dashed var(--purple); display: inline-block; }
+.news-map-legend .dot.ring { background: var(--muted); box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--purple); }
+.news-map-legend .dot.cluster { background: var(--orange); box-shadow: 0 0 0 4px var(--orange-bg); }
 .news-map-note { margin: 6px 0 0; }
 .news-map-svg { touch-action: none; cursor: grab; user-select: none; }
 .news-map-svg:active { cursor: grabbing; }
