@@ -878,3 +878,35 @@ a.tag:hover { background: var(--accent-bg); }
 @media (max-width: 1100px) {
   .home-columns { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Карта регионов */
+
+.region-search { display: flex; gap: 8px; }
+.region-search .search { flex: 1; min-width: 0; }
+.map-dialog {
+  position: fixed; inset: 0; z-index: 100;
+  display: flex; align-items: center; justify-content: center;
+  padding: 16px;
+  background: rgba(16, 32, 56, 0.45);
+}
+.map-card {
+  display: flex; flex-direction: column;
+  width: min(1040px, 100%); max-height: calc(100vh - 32px);
+  background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow);
+  overflow: hidden;
+}
+.map-body { display: flex; flex-direction: column; gap: 10px; padding: 12px 20px; overflow-y: auto; }
+.map-body .pills { margin-bottom: 0; }
+.map-frame { background: var(--bg); border-radius: var(--radius); }
+.map-svg { display: block; width: 100%; height: auto; max-height: 60vh; }
+.map-region {
+  fill: var(--surface); stroke: #9fb3c8; stroke-width: 0.6; stroke-linejoin: round;
+  vector-effect: non-scaling-stroke; cursor: pointer; transition: fill 0.1s;
+}
+.map-region:hover { fill: var(--tag-bg); stroke: var(--accent); }
+.map-region.mine { fill: var(--accent-bg); }
+.map-region.selected { fill: var(--accent); stroke: #fff; }
+.map-region.faded { fill: #d5dde7; stroke: #bfcad6; }
+.map-region.faded.selected { fill: var(--accent); }
+.map-hint { margin: 0; min-height: 1.5em; }
+.map-credit { margin: 0; padding: 0 20px 10px; font-size: 0.75rem; color: var(--muted); }

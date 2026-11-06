@@ -1,11 +1,16 @@
-import { useMemo, useState } from 'react';
+import { lazy, Suspense, useMemo, useState } from 'react';
 import Icon from './Icon.jsx';
 
-// Выбор регионов: поиск по названию и список по федеральным округам. Галочка у округа выбирает все его регионы.
+// карта с контурами грузится отдельно, только когда ее открыли
+const RegionMap = lazy(() => import('./RegionMap.jsx'));
+
+// Выбор регионов: поиск по названию, список по федеральным округам и карта. Галочка у округа выбирает все его
+// регионы.
 // regions – справочник из /api/regions, value – выбранные коды, myRegion – код моего региона для быстрого выбора
 export default function RegionPicker({ regions, value, onChange, myRegion }) {
   const [search, setSearch] = useState('');
   const [open, setOpen] = useState([]);
+  const [mapOpen, setMapOpen] = useState(false);
   const words = search.trim().toLowerCase();
 
   const districts = useMemo(() => {
@@ -36,16 +41,24 @@ export default function RegionPicker({ regions, value, onChange, myRegion }) {
 
   return (
     <div className="region-picker">
-      <div className="search">
-        <Icon name="search" />
-        <input
-          type="search"
-          aria-label="Поиск региона"
-          placeholder="Регион, например: Тюменская"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
+      <div className="region-search">
+        <div className="search">
+          <Icon name="search" />
+          <input
+            type="search"
+            aria-label="Поиск региона"
+            placeholder="Регион, например: Тюменская"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </div>
+        <button type="button" className="btn" onClick={() => setMapOpen(true)}>Карта</button>
       </div>
+      {mapOpen && (
+        <Suspense fallback={null}>
+          <RegionMap regions={regions} value={value} onChange={onChange} myRegion={myRegion} onClose={() => setMapOpen(false)} />
+        </Suspense>
+      )}
 
       <div className="tags">
         {myRegion && !value.includes(myRegion) && (
