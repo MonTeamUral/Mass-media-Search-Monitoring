@@ -377,3 +377,22 @@ async def test_regions_and_focus_region(client):
     response = await client.put("/api/focus", json={"industry_code": None, "task_text": "", "region_code": "00"},
                                 headers=headers)
     assert response.status_code == 422 and response.json()["error"]["code"] == "unknown_region"
+
+
+async def test_map_has_only_articles_with_regions_most_important_first(client, db):
+    source_id = await add_source(db)
+    city = await add_news(db, source_id, "Сквер в Екатеринбурге", ["other"], days_ago=0, score=2, score_local=4,
+                          regions=["66"])
+    plant = await add_news(db, source_id, "Завод в Челябинске", ["metals"], days_ago=0, score=6, regions=["74", "66"])
+    await add_news(db, source_id, "Решение правительства", ["macro"], days_ago=0, score=9)
+    params = {**UTC, "date_from": utc_day(), "date_to": utc_day()}
+
+    response = await client.get("/api/news/map", params=params)
+
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert (data["with_regions"], data["without_region"]) == (2, 1)
+    # без входа – Свердловская область: у сквера балл для региона 4, у завода 6
+    assert [(item["id"], item["my_priority_score"]) for item in data["items"]] == [(plant, 6), (city, 4)]
+    assert data["items"][0]["regions"] == ["74", "66"]
+    assert len((await client.get("/api/news/map", params={**params, "limit": 1})).json()["items"]) == 1

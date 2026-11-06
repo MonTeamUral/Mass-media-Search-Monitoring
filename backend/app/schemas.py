@@ -196,6 +196,22 @@ class NewsItem(BaseModel):
     )
 
 
+class MapItem(BaseModel):
+    id: int
+    title: str
+    source: str = Field(examples=["E1.RU"])
+    published_at: datetime
+    regions: list[str] = Field(description="Коды регионов статьи: точка ставится в каждом", examples=[["66"]])
+    priority_score: int | None = Field(description="Общий приоритет 1–10")
+    my_priority_score: int | None = Field(description="Приоритет для меня 1–10: число и цвет точки")
+
+
+class NewsMap(BaseModel):
+    items: list[MapItem] = Field(description="Статьи периода с регионами, сначала больший приоритет для меня")
+    with_regions: int = Field(description="Сколько всего статей периода с регионами: на карту попадают первые limit")
+    without_region: int = Field(description="Сколько статей периода без региона: федеральные и о загранице")
+
+
 class NewsPage(BaseModel):
     items: list[NewsItem]
     total: int = Field(description="Сколько всего новостей подходит под отбор")

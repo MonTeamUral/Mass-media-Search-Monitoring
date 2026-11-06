@@ -237,6 +237,33 @@ async def news_page(db: AsyncSession, feed: FeedFilter, viewer: Viewer, limit: i
     return {"items": await attach_topics(db, rows(await db.execute(stmt))), "total": total}
 
 
+async def map_points(db: AsyncSession, feed: FeedFilter, viewer: Viewer, limit: int) -> dict[str, Any]:
+    """Статьи периода для карты на главной: только с регионами, сначала больший приоритет для меня."""
+    score = my_score(viewer.region)
+    has_regions = News.regions != []
+    with_regions, without_region = (
+        await db.execute(
+            apply_filter(
+                select(func.count(News.id).filter(has_regions), func.count(News.id).filter(~has_regions)), feed, viewer
+            )
+        )
+    ).one()
+    stmt = (
+        apply_filter(
+            select(
+                News.id, News.title, Source.name.label("source"), News.published_at, News.regions,
+                News.priority_score, score.label("my_priority_score"),
+            ).join(Source, Source.id == News.source_id),
+            feed,
+            viewer,
+        )
+        .where(has_regions)
+        .order_by(score.desc().nulls_last(), News.published_at.desc(), News.id.desc())
+        .limit(limit)
+    )
+    return {"items": rows(await db.execute(stmt)), "with_regions": with_regions, "without_region": without_region}
+
+
 async def overview(db: AsyncSession, feed: FeedFilter, viewer: Viewer, key_events: int) -> dict[str, Any]:
     """Сводка для главной: счетчики, главное в моем регионе и по стране, тенденции недели и прошлые дни."""
     total, high = (

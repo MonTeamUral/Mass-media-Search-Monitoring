@@ -309,6 +309,42 @@ paths:
               schema: { $ref: "#/components/schemas/NewsOverview" }
         "422": { $ref: "#/components/responses/ValidationError" }
 
+  /api/news/map:
+    get:
+      operationId: getNewsMap
+      tags: [news]
+      summary: Статьи периода для карты
+      description: |
+        Статьи с регионами для карты на главной: сначала больший приоритет для меня, не больше `limit`.
+        Отбор тот же, что у ленты. Токен необязателен, как у ленты.
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/DateFrom"
+        - $ref: "#/components/parameters/DateTo"
+        - $ref: "#/components/parameters/UtcOffset"
+        - $ref: "#/components/parameters/SourceId"
+        - $ref: "#/components/parameters/PriorityFilter"
+        - $ref: "#/components/parameters/Words"
+        - $ref: "#/components/parameters/Topics"
+        - $ref: "#/components/parameters/Regions"
+        - $ref: "#/components/parameters/MinScore"
+        - $ref: "#/components/parameters/ScoreKind"
+        - $ref: "#/components/parameters/Abroad"
+        - $ref: "#/components/parameters/TopicIds"
+        - $ref: "#/components/parameters/IndustryCodes"
+        - $ref: "#/components/parameters/SourceIds"
+        - $ref: "#/components/parameters/SourceScope"
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500, default: 300 }
+      responses:
+        "200":
+          description: Статьи для карты
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NewsMap" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
   /api/topics:
     get:
       operationId: listTopics
@@ -827,6 +863,33 @@ components:
         image_url:
           type: [string, "null"]
           description: Картинка статьи на сайте источника – кабинет загружает ее по ссылке; null – картинки нет
+
+    MapItem:
+      type: object
+      required: [id, title, source, published_at, regions, priority_score, my_priority_score]
+      properties:
+        id: { type: integer }
+        title: { type: string }
+        source: { type: string, examples: [E1.RU] }
+        published_at: { type: string, format: date-time }
+        regions:
+          type: array
+          items: { type: string }
+          description: Коды регионов статьи – точка ставится в каждом
+          examples: [["66"]]
+        priority_score: { type: [integer, "null"], description: Общий приоритет 1–10 }
+        my_priority_score: { type: [integer, "null"], description: Приоритет для меня 1–10 – число и цвет точки }
+
+    NewsMap:
+      type: object
+      required: [items, with_regions, without_region]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/MapItem" }
+          description: Статьи периода с регионами, сначала больший приоритет для меня
+        with_regions: { type: integer, description: Сколько всего статей периода с регионами – на карту попадают первые limit }
+        without_region: { type: integer, description: Сколько статей периода без региона – федеральные и о загранице }
 
     NewsPage:
       type: object

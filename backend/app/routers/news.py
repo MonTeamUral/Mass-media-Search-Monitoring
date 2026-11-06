@@ -28,6 +28,7 @@ from app.errors import (
 from app.models import News, Region, Source, UserHiddenSource
 from app.schemas import (
     NewsDetail,
+    NewsMap,
     NewsOverview,
     NewsPage,
     NewsSearchResult,
@@ -130,6 +131,18 @@ async def news_overview(
     db: DbSession, feed: Feed, me: CurrentViewer, key_events: Annotated[int, Query(ge=1, le=50)] = 5
 ):
     return await news_feed.overview(db, feed, me, key_events)
+
+
+@router.get(
+    "/news/map",
+    response_model=NewsMap,
+    summary="Статьи периода для карты",
+    description="Статьи с регионами для карты на главной: сначала больший приоритет для меня, не больше limit. "
+    "Отбор тот же, что у ленты.",
+    responses=responses(422),
+)
+async def news_map(db: DbSession, feed: Feed, me: CurrentViewer, limit: Annotated[int, Query(ge=1, le=500)] = 300):
+    return await news_feed.map_points(db, feed, me, limit)
 
 
 @router.get(
