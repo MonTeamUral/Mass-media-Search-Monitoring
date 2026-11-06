@@ -40,6 +40,25 @@ async def test_news_list_newest_first_without_token(client, db):
     assert items[1]["image_url"] is None
 
 
+async def test_site_stub_image_is_not_returned(client, db):
+    source_id = await add_source(db, "URA-тест")
+    stub = "https://img.example.com/stub.webp"
+    for n in range(6):
+        await add_news(db, source_id, f"Новость без фото {n}", ["other"], days_ago=1, image_url=stub)
+    photo = "https://img.example.com/photo.webp"
+    first = await add_news(db, source_id, "Фото 1", ["other"], days_ago=1, image_url=photo)
+    await add_news(db, source_id, "Фото 2", ["other"], days_ago=1, image_url=photo)
+
+    items = (await client.get("/api/news", params={"limit": 20})).json()["items"]
+    detail = (await client.get(f"/api/news/{first}")).json()
+
+    # одна картинка у шести статей – заглушка сайта; одно фото у двух статей – обычное дело
+    images = {item["title"]: item["image_url"] for item in items}
+    assert all(images[f"Новость без фото {n}"] is None for n in range(6))
+    assert images["Фото 1"] == images["Фото 2"] == photo
+    assert detail["image_url"] == photo
+
+
 async def test_news_list_pages(client, db):
     source_id = await add_source(db)
     first = await add_news(db, source_id, "Первая", ["energy"], days_ago=3)

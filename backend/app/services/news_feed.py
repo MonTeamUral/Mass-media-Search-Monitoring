@@ -13,6 +13,7 @@ from typing import Any
 
 from sqlalchemy import any_, case, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.models import Industry, News, Source
 
@@ -24,6 +25,19 @@ TREND_SKIP = {"other"}
 # сколько прошлых дней со статьями показывать в архиве сводок и как далеко назад их искать
 ARCHIVE_DAYS = 3
 ARCHIVE_LOOKBACK_DAYS = 30
+
+# Картинка, которая стоит у многих статей, – заглушка сайта для статей без фото: у URA.RU это логотип на синем
+# фоне, он был у 67 статей из 851. По адресу ее не отличить от фото, поэтому такая картинка не отдается.
+# Одно и то же фото у нескольких статей бывает (у N1 до трех), поэтому порог с запасом
+STUB_IMAGE_USES = 5
+_same_image = aliased(News)
+IMAGE_URL = case(
+    (
+        select(func.count()).where(_same_image.image_url == News.image_url).scalar_subquery() > STUB_IMAGE_USES,
+        None,
+    ),
+    else_=News.image_url,
+).label("image_url")
 
 # строка ленты: новость, ее источник и начало текста
 LIST_COLUMNS = (
@@ -44,7 +58,7 @@ LIST_COLUMNS = (
     News.priority_factors,
     News.summary_check,
     News.summary_issues,
-    News.image_url,
+    IMAGE_URL,
 )
 
 # сначала высокий приоритет, потом средний, низкий и еще не посчитанный
