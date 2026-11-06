@@ -222,6 +222,36 @@ async def test_original_page_gets_base_and_sandbox(client, db, monkeypatch):
     assert '<head><base href="https://example.com/news/Страница"><title>' in response.text
 
 
+async def test_original_feed_item_becomes_readable_page(client, db, monkeypatch):
+    item = (
+        "<item><title><![CDATA[Самолеты получили сообщения об угрозе]]></title>"
+        "<link>https://www.rbc.ru/politics/1</link><pubDate>Fri, 06 Nov 2026 14:25:47 +0300</pubDate>"
+        "<description><![CDATA[Анонс]]></description>"
+        '<enclosure url="https://s0.rbk.ru/pic/1.jpeg" type="image/jpeg" length="0" />'
+        "<rbc_news:full-text><![CDATA[Первый абзац &laquo;с кавычками&raquo;.\n\nВторой абзац: 2 < 3.]]></rbc_news:full-text>"
+        "</item>"
+    ).encode()
+
+    async def fetch(raw_key: str) -> bytes:
+        return item
+
+    monkeypatch.setattr(raw_pages, "configured", lambda: True)
+    monkeypatch.setattr(raw_pages, "fetch", fetch)
+    news_id = await add_news(db, await add_source(db), "Из ленты", ["energy"], raw_key="raw/rbc.html")
+
+    response = await client.get(f"/api/news/{news_id}/original")
+
+    assert response.status_code == 200
+    assert response.headers["content-security-policy"].startswith("sandbox")
+    page = response.text
+    assert "<item>" not in page
+    assert "<h1>Самолеты получили сообщения об угрозе</h1>" in page
+    assert "<p>Первый абзац «с кавычками».</p>" in page
+    assert "<p>Второй абзац: 2 &lt; 3.</p>" in page
+    assert '<img src="https://s0.rbk.ru/pic/1.jpeg"' in page
+    assert "Анонс" not in page  # полный текст длиннее анонса и берется вместо него
+
+
 async def test_sources_with_counters(client, db):
     bank = await add_source(db, "Банк России", trust="official")
     await add_news(db, bank, "Решение по ставке", ["finance"], priority="high", summary_check="issues")
