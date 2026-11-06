@@ -371,6 +371,17 @@ input[type="checkbox"] { width: 18px; height: 18px; margin: 0; accent-color: var
 .event > .priority { justify-self: start; }
 .event-time span { display: block; font-size: 0.8125rem; }
 .event-arrow { color: var(--muted); }
+/* картинка статьи с сайта источника вместо значка */
+.event-thumb { width: 72px; height: 54px; object-fit: cover; border-radius: 10px; background: var(--border); }
+.article-image {
+  display: block;
+  width: 100%;
+  max-height: 420px;
+  object-fit: cover;
+  border-radius: var(--radius);
+  margin-bottom: 16px;
+  background: var(--border);
+}
 .event-list { container-type: inline-size; }
 @container (max-width: 760px) {
   .event {
@@ -380,7 +391,8 @@ input[type="checkbox"] { width: 18px; height: 18px; margin: 0; accent-color: var
     padding: 14px;
     align-items: start;
   }
-  .event > .icon-box { grid-area: icon; }
+  .event > .icon-box, .event > .event-thumb { grid-area: icon; }
+  .event-thumb { width: 56px; height: 42px; }
   .event > div:nth-child(2) { grid-area: body; }
   .event-time { grid-area: time; align-self: center; }
   .event-time span { display: inline; }

@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import { PRIORITY_LABELS } from '../data.js';
 import { formatDate } from '../live.jsx';
 import Icon from './Icon.jsx';
+import RemoteImage from './RemoteImage.jsx';
 
 export function PriorityBadge({ priority }) {
   // у настоящих новостей приоритета пока нет: его будет ставить GigaChat
@@ -34,7 +35,7 @@ export default function EventList({ events, emptyText = EMPTY_TEXT }) {
     <div className="event-list">
       {events.map((event) => (
         <Link className="event" to={`/event/${event.id}`} key={event.id}>
-          <div className="icon-box"><Icon name="doc" /></div>
+          <RemoteImage src={event.image} className="event-thumb" fallback={<div className="icon-box"><Icon name="doc" /></div>} />
           <div>
             <div className="event-title">{event.title}</div>
             <Tags items={event.topics.slice(0, 3)} />

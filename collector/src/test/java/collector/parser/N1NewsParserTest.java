@@ -11,6 +11,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class N1NewsParserTest {
@@ -43,6 +44,27 @@ class N1NewsParserTest {
         assertTrue(parser.supports(source("https://74.ru/text/")));
         assertTrue(parser.supports(source("https://www.e1.ru/text/economics/")));
         assertFalse(parser.supports(source("https://74.ru/news/")));
+    }
+
+    @Test
+    void photoFromArticleBodyInsteadOfOgCard() {
+        Document page = Jsoup.parse("""
+                <html><head><meta property="og:image" content="https://74.ru/html-to-img/og/abc/article-id1-16x9.jpg?1">
+                </head><body><div id="articleBody"><figure>
+                <img src="https://n1s1.test/d1/3d/656x438_1_photo.jpg"><img src="data:image/svg+xml,%3csvg%3e">
+                </figure></div></body></html>""", "https://74.ru/text/economics/2026/11/06/1/");
+
+        assertEquals("https://n1s1.test/d1/3d/656x438_1_photo.jpg", parser.extractImage(page));
+    }
+
+    @Test
+    void noPhotoWhenOnlyCardWithTitle() {
+        Document page = Jsoup.parse("""
+                <html><head><meta property="og:image" content="https://www.e1.ru/html-to-img/og/x/article-id2-16x9.jpg">
+                </head><body><div id="articleBody"><p>Текст без фото</p></div>
+                <img class="avatar" src="https://n1s1.test/author/128x128.jpg"></body></html>""", "https://www.e1.ru/text/1/");
+
+        assertNull(parser.extractImage(page));
     }
 
     private static NewsSource source(String url) {

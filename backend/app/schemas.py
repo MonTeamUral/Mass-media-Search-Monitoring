@@ -155,6 +155,9 @@ class NewsItem(BaseModel):
     )
     summary_check: SummaryCheck | None = Field(description="Сверка выжимки со статьей; null – не проверялась")
     summary_issues: list[str] = Field(description="Расхождения выжимки со статьей, если они нашлись")
+    image_url: str | None = Field(
+        description="Картинка статьи на сайте источника: кабинет загружает ее по ссылке; null – картинки нет"
+    )
 
 
 class NewsPage(BaseModel):

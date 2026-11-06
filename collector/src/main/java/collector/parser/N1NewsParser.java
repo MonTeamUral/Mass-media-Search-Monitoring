@@ -64,6 +64,16 @@ public class N1NewsParser extends AbstractNewsParser {
         return title;
     }
 
+    /** Фото статьи – первая картинка в ее тексте. В og:image у N1 карточка с заголовком поверх фото. */
+    @Override
+    protected String mainPhoto(Document article) {
+        for (Element image : article.select("#articleBody img[src]")) {
+            String url = photoOrNull(image.attr("abs:src"));
+            if (url != null) return url;
+        }
+        return null;
+    }
+
     @Override
     protected String extractText(Document article) {
         var blocks = article.select("#articleBody [data-article-block-text]");

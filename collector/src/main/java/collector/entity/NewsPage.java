@@ -35,16 +35,21 @@ public class NewsPage {
     @Column(name = "raw_key", columnDefinition = "text")
     private String rawKey;
 
+    /** Адрес картинки статьи на сайте источника или null. Сама картинка не скачивается. */
+    @Column(name = "image_url", columnDefinition = "text")
+    private String imageUrl;
+
     protected NewsPage() { }
 
     public NewsPage(String title, String content, NewsSource source, String url, OffsetDateTime publishedAt,
-                    String rawKey) {
+                    String rawKey, String imageUrl) {
         this.title = title;
         this.content = content;
         this.source = source;
         this.url = url;
         this.publishedAt = publishedAt;
         this.rawKey = rawKey;
+        this.imageUrl = imageUrl;
     }
 
     public Long getId() { return id; }
@@ -54,4 +59,5 @@ public class NewsPage {
     public String getUrl() { return url; }
     public OffsetDateTime getPublishedAt() { return publishedAt; }
     public String getRawKey() { return rawKey; }
+    public String getImageUrl() { return imageUrl; }
 }

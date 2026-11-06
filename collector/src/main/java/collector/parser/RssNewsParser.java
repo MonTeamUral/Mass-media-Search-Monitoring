@@ -1,9 +1,7 @@
 package collector.parser;
 
 import collector.entity.NewsSource;
-import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
@@ -38,8 +36,6 @@ public class RssNewsParser extends AbstractNewsParser {
     private static final int BLOCK_MIN = 40;
     // какую долю текста должны покрыть найденные абзацы, чтобы им можно было верить
     private static final double PARAGRAPHS_COVERAGE = 0.8;
-
-    private final ObjectMapper json = new ObjectMapper();
 
     public RssNewsParser(NewsPageRepository pageRepository, RawPageStorage rawPages, IndexingQueue indexingQueue) {
         super(pageRepository, rawPages, indexingQueue);
@@ -81,7 +77,7 @@ public class RssNewsParser extends AbstractNewsParser {
         boolean fullTextInFeed = item.children().stream().anyMatch(child -> child.tagName().endsWith("full-text"));
         boolean categoryFromPage = !source.getCategories().isEmpty() && categories(item).isEmpty();
         if (fullTextInFeed && !categoryFromPage) {
-            return new Article(title, feedText, publishedAt, item.outerHtml());
+            return new Article(title, feedText, publishedAt, item.outerHtml(), feedImage(item));
         }
 
         if (delayMs > 0) Thread.sleep(delayMs);
@@ -93,7 +89,32 @@ public class RssNewsParser extends AbstractNewsParser {
         String text = pageText.length() >= feedText.length() ? pageText : feedText;
         if (title.isBlank()) title = extractTitle(page);
         if (publishedAt == null) publishedAt = extractPublishedAt(page);
-        return new Article(title, text, publishedAt, page.outerHtml());
+        String image = extractImage(page);
+        return new Article(title, text, publishedAt, page.outerHtml(), image != null ? image : feedImage(item));
+    }
+
+    /** Картинка из элемента ленты: enclosure с типом image/* (РБК), media:content или media:thumbnail. */
+    static String feedImage(Element item) {
+        for (Element child : item.children()) {
+            String tag = child.tagName();
+            String type = child.attr("type");
+            boolean image = tag.equals("enclosure") ? type.startsWith("image/")
+                    : (tag.equals("media:content") || tag.equals("media:thumbnail"))
+                      && (type.isBlank() || type.startsWith("image/")) && !"video".equals(child.attr("medium"));
+            String url = image ? photoOrNull(child.attr("url")) : null;
+            if (url != null) return url;
+        }
+        return null;
+    }
+
+    /** Сохраненная копия статьи – это страница или, если текст был в ленте, элемент ленты. */
+    @Override
+    public String imageFromSaved(String raw, String url) {
+        if (raw.stripLeading().startsWith("<item")) {
+            Element item = Jsoup.parse(raw, url, Parser.xmlParser()).selectFirst("item");
+            return item == null ? null : feedImage(item);
+        }
+        return super.imageFromSaved(raw, url);
     }
 
     @Override
@@ -175,37 +196,6 @@ public class RssNewsParser extends AbstractNewsParser {
         }
         page.select("[itemprop=articleSection]").forEach(element -> categories.add(element.text()));
         return categories.stream().map(String::trim).filter(value -> !value.isBlank()).toList();
-    }
-
-    /** Объекты статьи из JSON-LD (NewsArticle, Article и подобные), в том числе внутри массивов и @graph. */
-    private List<JsonNode> schemaArticles(Document page) {
-        List<JsonNode> articles = new ArrayList<>();
-        for (Element script : page.select("script[type=application/ld+json]")) {
-            try {
-                collectArticles(json.readTree(script.data()), articles);
-            } catch (JsonProcessingException ignored) {
-                // битый JSON-LD не мешает взять текст из микроразметки
-            }
-        }
-        return articles;
-    }
-
-    private static void collectArticles(JsonNode node, List<JsonNode> articles) {
-        if (node.isArray()) {
-            node.forEach(child -> collectArticles(child, articles));
-        } else if (node.isObject()) {
-            if (node.has("articleBody") || node.path("@type").asText("").endsWith("Article")) articles.add(node);
-            collectArticles(node.path("@graph"), articles);
-        }
-    }
-
-    private static List<JsonNode> asList(JsonNode node) {
-        if (node.isArray()) {
-            List<JsonNode> values = new ArrayList<>();
-            node.forEach(values::add);
-            return values;
-        }
-        return node.isMissingNode() || node.isNull() ? List.of() : List.of(node);
     }
 
     private static boolean accepts(NewsSource source, List<String> categories) {

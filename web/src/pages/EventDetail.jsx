@@ -4,6 +4,7 @@ import { api } from '../api/client.js';
 import { FACTOR_LABELS, toEvent, useLive } from '../live.jsx';
 import { PriorityBadge, Tags } from '../components/EventList.jsx';
 import Icon from '../components/Icon.jsx';
+import RemoteImage from '../components/RemoteImage.jsx';
 
 // надежность источника рядом с его названием
 const SOURCE_TRUST = { official: 'официальный источник', media: 'СМИ', other: 'прочий источник' };
@@ -73,6 +74,7 @@ export default function EventDetail() {
             <a href={event.url} target="_blank" rel="noopener noreferrer">https://{event.link}</a>
           </div>
           <Tags items={event.topics} large />
+          <RemoteImage src={event.image} className="article-image" />
 
           <div className="card">
             <h2 className="h-small">Краткое содержание</h2>

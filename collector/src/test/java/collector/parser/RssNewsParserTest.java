@@ -41,6 +41,7 @@ class RssNewsParserTest {
                 <rbc_news:full-text>Первый абзац &amp;laquo;в кавычках&amp;raquo;.
 
             Второй абзац.</rbc_news:full-text>
+                <enclosure url="https://img.test/rbc/1.jpeg" type="image/jpeg" length="0" />
               </item>
               <item>
                 <title>Матч закончился вничью</title>
@@ -102,6 +103,8 @@ class RssNewsParserTest {
         assertEquals("Ставка осталась прежней", article.title());
         assertEquals("Первый абзац «в кавычках».\n\nВторой абзац.", article.text());
         assertEquals(OffsetDateTime.parse("2026-11-02T14:03:41+03:00"), article.publishedAt());
+        // картинка из enclosure ленты, сама картинка не скачивается
+        assertEquals("https://img.test/rbc/1.jpeg", article.imageUrl());
         assertTrue(loaded.isEmpty());
     }
 
@@ -196,6 +199,64 @@ class RssNewsParserTest {
                 + "<p>Посторонний блок, которого нет в тексте статьи, но он достаточно длинный.</p></body></html>");
 
         assertEquals(body, parser.extractText(page));
+    }
+
+    @Test
+    void imageIsTakenFromOgImage() {
+        Document page = Jsoup.parse("""
+                <html><head><meta property="og:image" content="https://cdn.test/photo/L-1200.jpg"></head></html>""",
+                "https://news.test/6");
+
+        assertEquals("https://cdn.test/photo/L-1200.jpg", parser.extractImage(page));
+    }
+
+    @Test
+    void cardsLogosAndSiteSplashAreNotPhotos() {
+        // у Прайма в og:image карточка с заголовком, в микроразметке логотип: фото у статьи нет
+        Document prime = Jsoup.parse("""
+                <html><head><meta property="og:image" content="https://img.test/images/sharing/article/rus/1.jpg?2">
+                <meta itemprop="image" content="https://img.test/i/export/logo.png"></head></html>""", "https://news.test/7");
+        // у Банка России одна заставка на все пресс-релизы, адрес относительный
+        Document bank = Jsoup.parse("""
+                <html><head><meta property="og:image" content="/common/images/share-1.jpg"></head></html>""",
+                "https://www.cbr.ru/press/pr/?file=1");
+
+        assertNull(parser.extractImage(prime));
+        assertNull(parser.extractImage(bank));
+    }
+
+    @Test
+    void articleImageFromJsonLdWhenOgImageIsACard() {
+        Document page = Jsoup.parse("""
+                <html><head><meta property="og:image" content="https://img.test/images/sharing/1.jpg">
+                <script type="application/ld+json">
+                {"@type": "NewsArticle", "publisher": {"logo": "https://img.test/logo.png"},
+                 "image": [{"@type": "ImageObject", "contentUrl": "/photos/XL-1440.webp"}]}
+                </script></head></html>""", "https://news.test/8");
+
+        assertEquals("https://news.test/photos/XL-1440.webp", parser.extractImage(page));
+    }
+
+    @Test
+    void articlePhotoFromJsonLdIsPreferredToOgImage() {
+        // URA.RU: в og:image карточка с заголовком поверх фото, в JSON-LD статьи само фото
+        Document page = Jsoup.parse("""
+                <html><head><meta property="og:image" content="https://cdn.test/1/rh8ith/L-1200.1.9.jpg">
+                <script type="application/ld+json">
+                {"@type": "NewsArticle", "image": [{"@type": "ImageObject", "contentUrl": "https://cdn.test/1/if0biz/XL-1440.1.5.webp"}]}
+                </script></head></html>""", "https://news.test/10");
+
+        assertEquals("https://cdn.test/1/if0biz/XL-1440.1.5.webp", parser.extractImage(page));
+    }
+
+    @Test
+    void imageFromSavedFeedItemOrPage() {
+        String item = feed.selectFirst("item").outerHtml();
+
+        assertEquals("https://img.test/rbc/1.jpeg", parser.imageFromSaved(item, "https://news.test/1"));
+        assertEquals("https://cdn.test/p.jpg", parser.imageFromSaved(
+                "<html><head><meta property=\"og:image\" content=\"https://cdn.test/p.jpg\"></head></html>",
+                "https://news.test/9"));
     }
 
     private static NewsSource source(String... categories) {
