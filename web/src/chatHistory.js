@@ -73,6 +73,8 @@ export function useChats() {
     return saved.length ? saved : [emptyChat()];
   });
   const [activeId, setActiveId] = useState(() => [...chats].sort((a, b) => b.updatedAt - a.updatedAt)[0].id);
+  // в каком разговоре ассистент сейчас печатает ответ: видно и на странице, и в списке в боковом меню
+  const [busyId, setBusyId] = useState(null);
 
   useEffect(() => save(chats), [chats]);
 
@@ -113,9 +115,11 @@ export function useChats() {
   return useMemo(() => ({
     chats: chats.filter((chat) => chat.messages.length),
     active,
+    busyId,
+    setBusyId,
     selectChat: setActiveId,
     startChat,
     updateChat,
     deleteChat,
-  }), [chats, active, startChat, updateChat, deleteChat]);
+  }), [chats, active, busyId, startChat, updateChat, deleteChat]);
 }

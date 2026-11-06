@@ -466,8 +466,22 @@ input[type="checkbox"] { width: 18px; height: 18px; margin: 0; accent-color: var
 .chat-focus span { flex: 1; }
 .chat-focus .icon-btn { width: 32px; height: 32px; color: var(--accent); }
 
-/* Список разговоров ассистента, как в ChatGPT */
-.assistant-layout { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 24px; align-items: start; }
+/* Список разговоров ассистента, как в ChatGPT: на компьютере в боковом меню под разделами */
+.sidebar-chats {
+  flex: 1; min-height: 0;
+  display: flex; flex-direction: column;
+  margin: 16px -16px 16px; padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.sidebar-chats .chats-head { padding: 0 16px 10px; border-bottom: 0; }
+.sidebar-chats .chats-search { margin: 0 16px 6px; }
+.sidebar-chats .chats-body { flex: 1; padding: 0 12px; }
+.sidebar-chats .chats-item:hover { background: #e9eff7; }
+.sidebar.with-chats .brand { padding-bottom: 20px; }
+.sidebar.with-chats .demo-note { display: none; }
+.chats-search input { padding-top: 8px; padding-bottom: 8px; }
+/* на странице список только для телефона */
+.assistant-layout > .chats { display: none; }
 .chats {
   position: sticky; top: 24px;
   display: flex; flex-direction: column;
@@ -800,11 +814,11 @@ code, .code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; f
   .filter-foot { padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); }
 
   /* разговоры ассистента: список открывается кнопкой поверх страницы */
-  .assistant-layout { display: block; }
   .chats-open, .chats-close { display: flex; }
   .chats { display: none; position: fixed; inset: 0; z-index: 10; max-height: none; border: 0; border-radius: 0; }
   .chats.open { display: flex; }
   .chats-head { padding-top: calc(12px + env(safe-area-inset-top)); }
+  .chats .chats-search { margin: 12px 12px 4px; }
   .chats-delete { opacity: 1; }
 
   /* таблица становится списком карточек, подпись берётся из data-label */

@@ -4,7 +4,7 @@ import { useApp } from '../AppContext.jsx';
 import { api } from '../api/client.js';
 import { streamChat } from '../api/chat.js';
 import { formatDate, formatTime } from '../live.jsx';
-import { groupChats } from '../chatHistory.js';
+import ChatList from '../components/ChatList.jsx';
 import Icon from '../components/Icon.jsx';
 
 // Ассистент находит статьи по смыслу и отвечает по ним, а если
@@ -72,61 +72,12 @@ function Answer({ text, sources }) {
   });
 }
 
-// Список разговоров слева, как в ChatGPT: можно вернуться к любому и продолжить его
-function ChatList({ chats, activeId, busyId, onSelect, onNew, onDelete, onClose }) {
-  const [confirming, setConfirming] = useState(null);
-  return (
-    <>
-      <div className="chats-head">
-        <button className="btn btn-primary chats-new" onClick={onNew}>
-          <Icon name="assistant" /> Новый разговор
-        </button>
-        <button className="icon-btn chats-close" aria-label="Закрыть список разговоров" onClick={onClose}>
-          <Icon name="close" />
-        </button>
-      </div>
-      <div className="chats-body">
-        {chats.length === 0 && <p className="small muted chats-empty">Здесь появятся ваши разговоры с ассистентом.</p>}
-        {groupChats(chats).map((group) => (
-          <div key={group.title}>
-            <div className="chats-group">{group.title}</div>
-            {group.chats.map((item) => (
-              <div className={item.id === activeId ? 'chats-item active' : 'chats-item'} key={item.id}>
-                {confirming === item.id ? (
-                  <div className="chats-confirm">
-                    <span>Удалить разговор?</span>
-                    <button className="link-btn" onClick={() => { onDelete(item.id); setConfirming(null); }}>Удалить</button>
-                    <button className="link-btn" onClick={() => setConfirming(null)}>Отмена</button>
-                  </div>
-                ) : (
-                  <>
-                    <button className="chats-title" onClick={() => onSelect(item.id)} title={item.title}>
-                      {item.title}
-                      {item.id === busyId && <span className="small muted"> · отвечает...</span>}
-                    </button>
-                    <button className="icon-btn chats-delete" aria-label={`Удалить разговор «${item.title}»`}
-                            title="Удалить разговор" onClick={() => setConfirming(item.id)} disabled={item.id === busyId}>
-                      <Icon name="close" />
-                    </button>
-                  </>
-                )}
-              </div>
-            ))}
-          </div>
-        ))}
-      </div>
-    </>
-  );
-}
-
 export default function Assistant() {
   const { chat } = useApp();
-  const { active, chats, selectChat, startChat, updateChat, deleteChat } = chat;
+  const { active, chats, busyId, setBusyId, selectChat, startChat, updateChat } = chat;
   const [params, setParams] = useSearchParams();
   const [article, setArticle] = useState(null);
   const [text, setText] = useState('');
-  // в каком разговоре ассистент сейчас печатает ответ
-  const [busyId, setBusyId] = useState(null);
   // на телефоне список разговоров открывается поверх страницы
   const [listOpen, setListOpen] = useState(false);
   const bottom = useRef(null);
@@ -245,16 +196,9 @@ export default function Assistant() {
       </div>
 
       <div className="assistant-layout">
+        {/* на компьютере список стоит в боковом меню, здесь он только для телефона */}
         <aside className={listOpen ? 'chats open' : 'chats'} aria-label="Разговоры">
-          <ChatList
-            chats={chats}
-            activeId={active.id}
-            busyId={busyId}
-            onSelect={openChat}
-            onNew={newChat}
-            onDelete={deleteChat}
-            onClose={() => setListOpen(false)}
-          />
+          <ChatList onSelect={openChat} onNew={newChat} onClose={() => setListOpen(false)} />
         </aside>
 
         <section className="assistant-main">
