@@ -299,6 +299,39 @@ class RssNewsParserTest {
     }
 
     @Test
+    void uraPhotoBlockBecomesFigureAndPlaceholderIsDropped() {
+        String block = """
+                <div class="content_news-publication-content__element__eg4mc image-element_news-content-image-element__Rgxkt">
+                  <img alt="%s" src="https://cdn-img.ura.news/%s/M-760.1.5.webp">
+                  <p class="image-element_news-content-image-element__title__CWkr3">%s</p>
+                  <p class="image-element_news-content-image-element__description__GUGww">Фото: <span>© URA.RU</span></p>
+                </div>""";
+        String text = """
+                <div class="content_news-publication-content__element__eg4mc text-element_news-publication-text-element__6Owg5">
+                  <p>Житель аула Шенжий был ранен после атаки беспилотника, сообщил глава республики. Медики оперативно помогли ему.</p>
+                </div>""";
+        Document photo = Jsoup.parse("<html><body><div class=\"content_news-publication-content__v2iuZ\">"
+                + block.formatted("Задержанные организаторы", "photo", "Задержанные организаторы") + text
+                + "</div></body></html>", "https://ura.news/news/1");
+        Document stub = Jsoup.parse("""
+                <html><head><script type="application/ld+json">
+                {"@type": "NewsArticle", "image": [{"@type": "ImageObject", "contentUrl": "https://cdn-img.ura.news/stub/XL-1440.1.8.webp",
+                 "description": "Срочная новость , заглушка, ура ру, Срочная новость"}]}
+                </script></head><body><div class="content_news-publication-content__v2iuZ">"""
+                + block.formatted("Срочная новость , заглушка, ура ру, Срочная новость", "stub", "Срочная новость") + text
+                + "</div></body></html>", "https://ura.news/news/2");
+
+        assertTrue(parser.extractHtml(photo).startsWith("<figure><img alt=\"Задержанные организаторы\" "
+                + "src=\"https://cdn-img.ura.news/photo/M-760.1.5.webp\"><figcaption><p>Задержанные организаторы</p>"
+                + "<p>Фото: © URA.RU</p></figcaption></figure>"));
+        String stubHtml = parser.extractHtml(stub);
+        assertTrue(stubHtml.startsWith("<p>Житель аула Шенжий"));
+        assertFalse(stubHtml.contains("заглушка") || stubHtml.contains("Срочная новость"));
+        // заглушку не берет и картинка статьи
+        assertNull(parser.extractImage(stub));
+    }
+
+    @Test
     void savedFeedItemWithFullTextGivesParagraphs() {
         Document longFeed = Jsoup.parse("""
                 <item><title>Ставка</title><link>https://news.test/11</link>
