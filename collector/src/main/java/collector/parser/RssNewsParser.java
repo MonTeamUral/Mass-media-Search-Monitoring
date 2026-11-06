@@ -113,6 +113,27 @@ public class RssNewsParser extends AbstractNewsParser {
         return page.selectFirst("[itemprop=articleBody]");
     }
 
+    /**
+     * Блок фото URA.RU – картинка, заголовок к ней и автор («Фото: ...») – становится figure с подписью.
+     * Блок с заглушкой вместо фото убирается целиком, вместе с подписью «Срочная новость».
+     */
+    @Override
+    protected void prepareBody(Element body, String url) {
+        for (Element block : body.select("[class*=image-element_news-content-image-element]")) {
+            Element image = block.selectFirst("img");
+            if (image == null) continue;
+            if (PLACEHOLDER.matcher(image.attr("alt")).find()) {
+                block.remove();
+                continue;
+            }
+            Element figure = new Element("figure");
+            figure.appendChild(image.clone());
+            Element caption = figure.appendElement("figcaption");
+            block.select("p").forEach(line -> caption.appendChild(line.clone()));
+            block.replaceWith(figure);
+        }
+    }
+
     /** Картинка из элемента ленты: enclosure с типом image/* (РБК), media:content или media:thumbnail. */
     static String feedImage(Element item) {
         for (Element child : item.children()) {

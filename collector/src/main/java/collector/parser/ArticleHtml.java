@@ -66,6 +66,8 @@ public final class ArticleHtml {
         for (Node child : body.childNodesCopy()) copy.body().appendChild(child);
         copy.select("script, style, template, noscript, svg, button, form, input, select, textarea, "
                 + "[data-creative], [hidden], [aria-hidden=true]").remove();
+        // заглушка вместо фото (URA.RU помечает ее в alt словом «заглушка»)
+        copy.select("img[alt~=(?iu)заглушк]").remove();
         restoreLazyImages(copy);
 
         Document.OutputSettings output = new Document.OutputSettings().prettyPrint(false);

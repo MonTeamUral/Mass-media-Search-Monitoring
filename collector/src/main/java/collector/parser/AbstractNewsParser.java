@@ -36,6 +36,8 @@ public abstract class AbstractNewsParser {
     // общая заставка сайта (Банк России – share-1.jpg), логотипы, значки
     private static final Pattern NOT_PHOTO = Pattern.compile(
             "html-to-img|/sharing/|share[-_.]|logo|\\.(svg|gif)(\\?|$)", Pattern.CASE_INSENSITIVE);
+    // Заглушка вместо фото у статей без своей картинки: URA.RU подписывает ее «Срочная новость, заглушка, ура ру»
+    protected static final Pattern PLACEHOLDER = Pattern.compile("заглушк", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
     protected final ObjectMapper json = new ObjectMapper();
     private final NewsPageRepository pageRepository;
     private final RawPageStorage rawPages;
@@ -190,6 +192,7 @@ public abstract class AbstractNewsParser {
         candidates.add(mainPhoto(page));
         for (JsonNode article : schemaArticles(page)) {
             for (JsonNode image : asList(article.path("image"))) {
+                if (PLACEHOLDER.matcher(image.path("description").asText("") + image.path("name").asText("")).find()) continue;
                 String value = image.isTextual() ? image.asText() : image.path("url").asText(image.path("contentUrl").asText(""));
                 // в JSON-LD адрес бывает относительным
                 candidates.add(value.isBlank() ? "" : resolve(page, value));
