@@ -20,7 +20,8 @@ def utc_day(days_ago: float = 0) -> str:
 async def test_news_list_newest_first_without_token(client, db):
     source_id = await add_source(db, "РБК-тест")
     old = await add_news(db, source_id, "Старая новость про газ", ["energy"], days_ago=3)
-    new = await add_news(db, source_id, "Свежая новость про нефть", ["oil_gas"], days_ago=1, priority="high")
+    new = await add_news(db, source_id, "Свежая новость про нефть", ["oil_gas"], days_ago=1, priority="high",
+                         image_url="https://img.example.com/oil.jpg")
 
     response = await client.get("/api/news")
 
@@ -34,6 +35,9 @@ async def test_news_list_newest_first_without_token(client, db):
     assert items[0]["priority"] == "high"
     assert items[0]["priority_reasons"] == ["Причина: Свежая новость про нефть"]
     assert items[0]["excerpt"].startswith("Свежая новость про нефть")
+    # картинку кабинет грузит с сайта источника; у статьи без картинки null
+    assert items[0]["image_url"] == "https://img.example.com/oil.jpg"
+    assert items[1]["image_url"] is None
 
 
 async def test_news_list_pages(client, db):

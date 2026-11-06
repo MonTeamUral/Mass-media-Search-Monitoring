@@ -52,6 +52,8 @@ export function toEvent(item, industries = {}) {
     topics: (item.industry_codes || []).map((code) => industries[code] || code),
     industryCodes: item.industry_codes || [],
     summary: item.summary || item.excerpt,
+    // картинка статьи на сайте источника или null
+    image: item.image_url || null,
     hasSummary: Boolean(item.summary),
     status: item.status,
     similarity: item.similarity,

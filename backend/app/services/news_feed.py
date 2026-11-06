@@ -44,6 +44,7 @@ LIST_COLUMNS = (
     News.priority_factors,
     News.summary_check,
     News.summary_issues,
+    News.image_url,
 )
 
 # сначала высокий приоритет, потом средний, низкий и еще не посчитанный

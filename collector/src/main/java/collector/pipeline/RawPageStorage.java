@@ -12,6 +12,7 @@ import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 
 import java.net.URI;
@@ -73,6 +74,12 @@ public class RawPageStorage {
             log.warn("Не удалось сохранить страницу {} в S3: {}", url, ex.toString());
             return null;
         }
+    }
+
+    /** Сохраненная страница по ключу из news.raw_key. */
+    public String load(String key) {
+        if (s3 == null) throw new IllegalStateException("S3 не настроен: сохраненные страницы недоступны");
+        return s3.getObjectAsBytes(GetObjectRequest.builder().bucket(bucket).key(key).build()).asUtf8String();
     }
 
     private static String sha1(String value) {

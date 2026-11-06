@@ -1,6 +1,9 @@
 package collector.parser;
 
 import collector.entity.NewsSource;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.jsoup.Connection;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
@@ -15,6 +18,7 @@ import collector.pipeline.RawPageStorage;
 import java.io.IOException;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -28,6 +32,11 @@ public abstract class AbstractNewsParser {
     private static final Logger log = LoggerFactory.getLogger(AbstractNewsParser.class);
     private static final Pattern DATE_PUBLISHED = Pattern.compile("\"datePublished\"\\s*:\\s*\"([^\"]+)\"");
     private static final int IGNORED_LIMIT = 10_000;
+    // Не фото статьи: карточки для соцсетей с заголовком поверх картинки (N1 – html-to-img, Прайм – /sharing/),
+    // общая заставка сайта (Банк России – share-1.jpg), логотипы, значки
+    private static final Pattern NOT_PHOTO = Pattern.compile(
+            "html-to-img|/sharing/|share[-_.]|logo|\\.(svg|gif)(\\?|$)", Pattern.CASE_INSENSITIVE);
+    protected final ObjectMapper json = new ObjectMapper();
     private final NewsPageRepository pageRepository;
     private final RawPageStorage rawPages;
     private final IndexingQueue indexingQueue;
@@ -103,8 +112,8 @@ public abstract class AbstractNewsParser {
                     }
 
                     String rawKey = rawPages.save(source.getId(), articleUrl, article.raw());
-                    NewsPage page = pageRepository.save(
-                            new NewsPage(article.title(), article.text(), source, articleUrl, publishedAt, rawKey));
+                    NewsPage page = pageRepository.save(new NewsPage(
+                            article.title(), article.text(), source, articleUrl, publishedAt, rawKey, article.imageUrl()));
                     indexingQueue.publish(page.getId());
                     saved++;
                 } catch (InterruptedException ex) {
@@ -146,7 +155,8 @@ public abstract class AbstractNewsParser {
             throws IOException, InterruptedException {
         if (delayMs > 0) Thread.sleep(delayMs);
         Document page = loadPage(url);
-        return new Article(extractTitle(page), extractText(page), extractPublishedAt(page), page.outerHtml());
+        return new Article(extractTitle(page), extractText(page), extractPublishedAt(page), page.outerHtml(),
+                extractImage(page));
     }
 
     protected abstract List<String> extractArticleLinks(Document listing, NewsSource source);
@@ -169,6 +179,87 @@ public abstract class AbstractNewsParser {
         return time == null ? null : parseDate(time.attr("datetime"));
     }
 
+    /**
+     * Адрес картинки статьи или null. Сама картинка не скачивается: кабинет загружает ее с сайта источника.
+     * Порядок: фото, которое знает конкретный парсер (mainPhoto), картинка статьи в JSON-LD, og:image,
+     * twitter:image, link rel=image_src. JSON-LD раньше og:image: в og:image сайты часто кладут карточку
+     * для соцсетей с заголовком поверх фото (URA.RU, N1, Прайм). Карточки, заставки и логотипы пропускаются.
+     */
+    protected String extractImage(Document page) {
+        List<String> candidates = new ArrayList<>();
+        candidates.add(mainPhoto(page));
+        for (JsonNode article : schemaArticles(page)) {
+            for (JsonNode image : asList(article.path("image"))) {
+                String value = image.isTextual() ? image.asText() : image.path("url").asText(image.path("contentUrl").asText(""));
+                // в JSON-LD адрес бывает относительным
+                candidates.add(value.isBlank() ? "" : resolve(page, value));
+            }
+        }
+        candidates.add(page.select("meta[property=og:image]").attr("abs:content"));
+        candidates.add(page.select("meta[name=twitter:image]").attr("abs:content"));
+        candidates.add(page.select("link[rel=image_src]").attr("abs:href"));
+        return candidates.stream().map(AbstractNewsParser::photoOrNull).filter(value -> value != null).findFirst()
+                .orElse(null);
+    }
+
+    /** Фото статьи, если парсер знает, где оно в верстке сайта. По умолчанию нет. */
+    protected String mainPhoto(Document page) {
+        return null;
+    }
+
+    /** Адрес, если это фото: абсолютный http(s) и не карточка, заставка или логотип. Иначе null. */
+    protected static String photoOrNull(String url) {
+        if (url == null || url.isBlank()) return null;
+        String value = url.trim();
+        if (!value.startsWith("http://") && !value.startsWith("https://")) return null;
+        return NOT_PHOTO.matcher(value).find() ? null : value;
+    }
+
+    private static String resolve(Document page, String value) {
+        Element link = page.createElement("a").attr("href", value);
+        link.setBaseUri(page.location());
+        return link.absUrl("href");
+    }
+
+    /**
+     * Картинка статьи по ее сохраненной копии (news.raw_key): для статей, собранных до того, как collector
+     * стал запоминать картинки. Сайт при этом не запрашивается.
+     */
+    public String imageFromSaved(String raw, String url) {
+        return extractImage(Jsoup.parse(raw, url));
+    }
+
+    /** Объекты статьи из JSON-LD (NewsArticle, Article и подобные), в том числе внутри массивов и @graph. */
+    protected List<JsonNode> schemaArticles(Document page) {
+        List<JsonNode> articles = new ArrayList<>();
+        for (Element script : page.select("script[type=application/ld+json]")) {
+            try {
+                collectArticles(json.readTree(script.data()), articles);
+            } catch (JsonProcessingException ignored) {
+                // битый JSON-LD не мешает взять данные из микроразметки
+            }
+        }
+        return articles;
+    }
+
+    private static void collectArticles(JsonNode node, List<JsonNode> articles) {
+        if (node.isArray()) {
+            node.forEach(child -> collectArticles(child, articles));
+        } else if (node.isObject()) {
+            if (node.has("articleBody") || node.path("@type").asText("").endsWith("Article")) articles.add(node);
+            collectArticles(node.path("@graph"), articles);
+        }
+    }
+
+    protected static List<JsonNode> asList(JsonNode node) {
+        if (node.isArray()) {
+            List<JsonNode> values = new ArrayList<>();
+            node.forEach(values::add);
+            return values;
+        }
+        return node.isMissingNode() || node.isNull() ? List.of() : List.of(node);
+    }
+
     protected static OffsetDateTime parseDate(String value) {
         try {
             return OffsetDateTime.parse(value.trim());
@@ -177,8 +268,11 @@ public abstract class AbstractNewsParser {
         }
     }
 
-    /** Статья перед сохранением. raw – то, что уходит копией в S3: страница статьи или элемент ленты. */
-    public record Article(String title, String text, OffsetDateTime publishedAt, String raw) { }
+    /**
+     * Статья перед сохранением. raw – то, что уходит копией в S3: страница статьи или элемент ленты.
+     * imageUrl – адрес картинки статьи на сайте источника или null.
+     */
+    public record Article(String title, String text, OffsetDateTime publishedAt, String raw, String imageUrl) { }
 
     /** filtered: статьи не из нужных рубрик источника. */
     public record ParseResult(String source, int linksFound, int saved, int alreadyExists, int filtered, int failed,

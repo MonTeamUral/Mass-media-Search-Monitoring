@@ -59,6 +59,7 @@ async def add_news(
     summary_issues: list[str] | None = None,
     raw_key: str | None = None,
     url: str | None = None,
+    image_url: str | None = None,
 ) -> int:
     """Новость сразу в виде, в каком её оставляет ai-worker. Вектор — поддельный, по заголовку."""
     published_at = datetime.now(timezone.utc) - timedelta(days=days_ago)
@@ -66,9 +67,10 @@ async def add_news(
     news_id = await db.scalar(
         text(
             "INSERT INTO news (source_id, url, title, content, published_at, status, summary, industry_codes, "
-            "embedding, indexed_at, priority, priority_reasons, summary_check, summary_issues, raw_key) "
+            "embedding, indexed_at, priority, priority_reasons, summary_check, summary_issues, raw_key, image_url) "
             "VALUES (:source_id, :url, :title, :content, :published_at, :status, :summary, :industries, "
-            "CAST(:embedding AS vector), :indexed_at, :priority, :reasons, :summary_check, :summary_issues, :raw_key) "
+            "CAST(:embedding AS vector), :indexed_at, :priority, :reasons, :summary_check, :summary_issues, :raw_key, "
+            ":image_url) "
             "RETURNING id"
         ),
         {
@@ -87,6 +89,7 @@ async def add_news(
             "summary_check": summary_check,
             "summary_issues": summary_issues or [],
             "raw_key": raw_key,
+            "image_url": image_url,
         },
     )
     await db.commit()

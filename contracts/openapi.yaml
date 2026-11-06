@@ -608,7 +608,8 @@ components:
     NewsItem:
       type: object
       required: [id, title, url, source_id, source, source_trust, published_at, collected_at, status, summary,
-                 industry_codes, excerpt, priority, priority_reasons, priority_factors, summary_check, summary_issues]
+                 industry_codes, excerpt, priority, priority_reasons, priority_factors, summary_check, summary_issues,
+                 image_url]
       properties:
         id: { type: integer }
         title: { type: string }
@@ -647,6 +648,9 @@ components:
           type: array
           items: { type: string }
           description: Расхождения выжимки со статьей, если они нашлись
+        image_url:
+          type: [string, "null"]
+          description: Картинка статьи на сайте источника – кабинет загружает ее по ссылке; null – картинки нет
 
     NewsPage:
       type: object
