@@ -24,7 +24,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -333,6 +338,71 @@ class RssNewsParserTest {
     }
 
     @Test
+    void teaserTailIsCutFromText() {
+        var article = new AbstractNewsParser.Article("Заголовок",
+                "В декабре рабочая неделя будет короткой.\n\nЧитать далее", null, "", null, null);
+
+        assertEquals("В декабре рабочая неделя будет короткой.", AbstractNewsParser.withoutTeaserTail(article).text());
+    }
+
+    /** Парсер, у которого в базе одна статья для перечитывания: короткая, собранная раньше. */
+    private record Refresh(RssNewsParser parser, NewsPageRepository pages, IndexingQueue queue) { }
+
+    private Refresh refreshing(String url, String oldText, Document listing) {
+        NewsPageRepository pages = mock(NewsPageRepository.class);
+        NewsPage old = new NewsPage("Ставка", oldText, null, url, OffsetDateTime.now(), null, null, null);
+        ReflectionTestUtils.setField(old, "id", 42L);
+        when(pages.findToRefresh(any(), any(), any(), anyInt(), anyInt(), any())).thenReturn(List.of(old));
+        IndexingQueue queue = mock(IndexingQueue.class);
+        RssNewsParser parser = new RssNewsParser(pages, mock(RawPageStorage.class), queue) {
+            @Override
+            protected Document loadPage(String url) {
+                loaded.add(url);
+                return Jsoup.parse(PAGES.get(url), url);
+            }
+        };
+        return new Refresh(parser, pages, queue);
+    }
+
+    @Test
+    void shortArticleIsUpdatedFromFeedWhenItGrew() throws Exception {
+        String grown = "Банк России сохранил ключевую ставку. ".repeat(4) + "\n\nСовет директоров объяснил решение.";
+        Document fullFeed = Jsoup.parse("""
+                <rss><channel><item><title>Ставка</title><link>https://news.test/rbc</link>
+                <rbc_news:full-text>%s</rbc_news:full-text></item></channel></rss>""".formatted(grown), "",
+                Parser.xmlParser());
+        Refresh refresh = refreshing("https://news.test/rbc", "Банк России сохранил ставку.\n\nМатериал дополняется", fullFeed);
+
+        int refreshed = refresh.parser().refreshShort(source(), fullFeed, AbstractNewsParser.REFRESH_WINDOW, 5, 0);
+
+        assertEquals(1, refreshed);
+        verify(refresh.pages()).refresh(eq(42L), contains("Совет директоров объяснил решение."), any(), any(), any());
+        verify(refresh.queue()).publish(42L);
+        assertTrue(loaded.isEmpty());  // полный текст из ленты, страница не скачивается
+    }
+
+    @Test
+    void articleThatLeftFeedIsRereadFromPageUnlessFeedHasFullText() throws Exception {
+        // статьи 5 в ленте уже нет, лента без полного текста: перечитывается страница, текст не вырос
+        Document plainFeed = Jsoup.parse("<rss><channel><item><link>https://news.test/3</link>"
+                + "<description>Анонс</description></item></channel></rss>", "", Parser.xmlParser());
+        Refresh fromPage = refreshing("https://news.test/5", "МОСКВА, 2 ноя - ПРАЙМ. Импорт вырос.", plainFeed);
+        assertEquals(0, fromPage.parser().refreshShort(source(), plainFeed, AbstractNewsParser.REFRESH_WINDOW, 5, 0));
+        assertEquals(List.of("https://news.test/5"), loaded);
+        verify(fromPage.pages()).markRefreshed(42L);
+        verify(fromPage.pages(), never()).refresh(anyLong(), anyString(), any(), any(), any());
+
+        // лента с полным текстом (РБК): сайт закрыт для collector, страница не скачивается
+        loaded.clear();
+        Document fullFeed = Jsoup.parse("<rss><channel><item><link>https://news.test/other</link>"
+                + "<rbc_news:full-text>Другая статья</rbc_news:full-text></item></channel></rss>", "", Parser.xmlParser());
+        Refresh rbc = refreshing("https://news.test/gone", "Коротко.", fullFeed);
+        assertEquals(0, rbc.parser().refreshShort(source(), fullFeed, AbstractNewsParser.REFRESH_WINDOW, 5, 0));
+        assertTrue(loaded.isEmpty());
+        verify(rbc.pages()).markRefreshed(42L);
+    }
+
+    @Test
     void savedFeedItemWithFullTextGivesParagraphs() {
         Document longFeed = Jsoup.parse("""
                 <item><title>Ставка</title><link>https://news.test/11</link>
@@ -349,6 +419,7 @@ class RssNewsParserTest {
 
     private static NewsSource source(String... categories) {
         NewsSource source = BeanUtils.instantiateClass(NewsSource.class);
+        ReflectionTestUtils.setField(source, "id", 7L);
         ReflectionTestUtils.setField(source, "kind", "rss");
         ReflectionTestUtils.setField(source, "categories", categories);
         return source;

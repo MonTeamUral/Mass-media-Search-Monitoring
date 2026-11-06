@@ -10,12 +10,14 @@ import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.PageRequest;
 import collector.entity.NewsPage;
 import collector.repository.NewsPageRepository;
 import collector.pipeline.IndexingQueue;
 import collector.pipeline.RawPageStorage;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
@@ -32,6 +34,18 @@ public abstract class AbstractNewsParser {
     private static final Logger log = LoggerFactory.getLogger(AbstractNewsParser.class);
     private static final Pattern DATE_PUBLISHED = Pattern.compile("\"datePublished\"\\s*:\\s*\"([^\"]+)\"");
     private static final int IGNORED_LIMIT = 10_000;
+    // Свежая короткая статья перечитывается: сайты публикуют заметку в одну-две фразы и дописывают ее позже
+    // (URA.RU, РБК с пометкой «Материал дополняется»). Сколько часов после сбора, как часто и сколько раз,
+    // сколько статей за обход и на сколько символов текст должен вырасти, чтобы статья обновилась
+    public static final int SHORT_TEXT = 600;
+    public static final Duration REFRESH_WINDOW = Duration.ofHours(12);
+    private static final Duration REFRESH_INTERVAL = Duration.ofMinutes(20);
+    private static final int MAX_REFRESHES = 3;
+    private static final int REFRESH_PER_RUN = 5;
+    private static final int GROWTH_MIN = 50;
+    // хвост анонса в конце текста из ленты: «Читать далее», «Читать полностью»
+    private static final Pattern TEASER_TAIL = Pattern.compile("^(читать далее|читать дальше|читать полностью)[.…]*$",
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
     // Не фото статьи: карточки для соцсетей с заголовком поверх картинки (N1 – html-to-img, Прайм – /sharing/),
     // общая заставка сайта (Банк России – share-1.jpg), логотипы, значки
     private static final Pattern NOT_PHOTO = Pattern.compile(
@@ -85,7 +99,7 @@ public abstract class AbstractNewsParser {
                     }
 
                     downloaded++;
-                    Article article = readArticle(source, listing, articleUrl, delayMs);
+                    Article article = withoutTeaserTail(readArticle(source, listing, articleUrl, delayMs));
                     if (article == null) {
                         ignored.add(articleUrl);
                         filtered++;
@@ -127,11 +141,71 @@ public abstract class AbstractNewsParser {
                     log.warn("Failed article {}: {}", articleUrl, ex.toString());
                 }
             }
-            return new ParseResult(source.getName(), found, saved, skipped, filtered, failed, null);
+            int refreshed = refreshShort(source, listing, REFRESH_WINDOW, REFRESH_PER_RUN, delayMs);
+            return new ParseResult(source.getName(), found, saved, skipped, filtered, failed, refreshed, null);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            return new ParseResult(source.getName(), found, saved, skipped, filtered, failed, "Interrupted");
         } catch (IOException | RuntimeException ex) {
             log.warn("Failed source {}: {}", source.getUrl(), ex.toString());
             return new ParseResult(source.getName(), found, saved, skipped, filtered, failed, ex.getMessage());
         }
+    }
+
+    /**
+     * Перечитывает свежие короткие статьи источника, собранные не раньше чем window назад: если текст вырос,
+     * статья обновляется (текст, разметка, картинка, копия страницы) и снова уходит в ai-worker.
+     * Каждая статья перечитывается не чаще раза в REFRESH_INTERVAL и не больше MAX_REFRESHES раз.
+     *
+     * @return сколько статей обновилось
+     */
+    public final int refreshShort(NewsSource source, Document listing, Duration window, int limit, long delayMs)
+            throws InterruptedException {
+        OffsetDateTime now = OffsetDateTime.now();
+        int refreshed = 0;
+        for (NewsPage page : pageRepository.findToRefresh(source.getId(), now.minus(window), now.minus(REFRESH_INTERVAL),
+                MAX_REFRESHES, SHORT_TEXT, PageRequest.of(0, limit))) {
+            try {
+                Article fresh = withoutTeaserTail(rereadArticle(source, listing, page.getUrl(), delayMs));
+                if (fresh == null || fresh.text().length() < page.getContent().length() + GROWTH_MIN) {
+                    pageRepository.markRefreshed(page.getId());
+                    continue;
+                }
+                String rawKey = rawPages.save(source.getId(), page.getUrl(), fresh.raw());
+                pageRepository.refresh(page.getId(), fresh.text(), fresh.html(), fresh.imageUrl(), rawKey);
+                indexingQueue.publish(page.getId());
+                refreshed++;
+                log.info("Статья {} дописана на сайте: было {} символов, стало {}", page.getId(),
+                        page.getContent().length(), fresh.text().length());
+            } catch (IOException | RuntimeException ex) {
+                pageRepository.markRefreshed(page.getId());
+                log.warn("Не удалось перечитать статью {}: {}", page.getUrl(), ex.toString());
+            }
+        }
+        return refreshed;
+    }
+
+    /** Лента или страница со списком статей источника: для перечитывания вне обычного обхода. */
+    public Document listingOf(NewsSource source) throws IOException {
+        return loadListing(source.getUrl());
+    }
+
+    /** Статья, собранная раньше, читается заново. По умолчанию так же, как при сборе. */
+    protected Article rereadArticle(NewsSource source, Document listing, String url, long delayMs)
+            throws IOException, InterruptedException {
+        return readArticle(source, listing, url, delayMs);
+    }
+
+    /** Текст без хвоста анонса («Читать далее» последним абзацем); разметку чистит ArticleHtml. */
+    static Article withoutTeaserTail(Article article) {
+        if (article == null) return null;
+        List<String> paragraphs = new ArrayList<>(List.of(article.text().split("\n\n")));
+        while (!paragraphs.isEmpty() && TEASER_TAIL.matcher(paragraphs.get(paragraphs.size() - 1).trim()).matches()) {
+            paragraphs.remove(paragraphs.size() - 1);
+        }
+        String text = String.join("\n\n", paragraphs).trim();
+        return new Article(article.title(), text, article.publishedAt(), article.raw(), article.imageUrl(),
+                article.html());
     }
 
     protected Connection connect(String url) {
@@ -317,7 +391,12 @@ public abstract class AbstractNewsParser {
     public record Article(String title, String text, OffsetDateTime publishedAt, String raw, String imageUrl,
                           String html) { }
 
-    /** filtered: статьи не из нужных рубрик источника. */
+    /** filtered: статьи не из нужных рубрик источника, refreshed: дописанные на сайте и обновленные у нас. */
     public record ParseResult(String source, int linksFound, int saved, int alreadyExists, int filtered, int failed,
-                              String error) { }
+                              int refreshed, String error) {
+        public ParseResult(String source, int linksFound, int saved, int alreadyExists, int filtered, int failed,
+                           String error) {
+            this(source, linksFound, saved, alreadyExists, filtered, failed, 0, error);
+        }
+    }
 }
