@@ -314,7 +314,8 @@ class RssNewsParserTest {
                 + block.formatted("Задержанные организаторы", "photo", "Задержанные организаторы") + text
                 + "</div></body></html>", "https://ura.news/news/1");
         Document stub = Jsoup.parse("""
-                <html><head><script type="application/ld+json">
+                <html><head><meta property="og:image" content="https://cdn-img.ura.news/stub/g0vkyn/L-1200.1.9.jpg">
+                <script type="application/ld+json">
                 {"@type": "NewsArticle", "image": [{"@type": "ImageObject", "contentUrl": "https://cdn-img.ura.news/stub/XL-1440.1.8.webp",
                  "description": "Срочная новость , заглушка, ура ру, Срочная новость"}]}
                 </script></head><body><div class="content_news-publication-content__v2iuZ">"""
@@ -327,7 +328,7 @@ class RssNewsParserTest {
         String stubHtml = parser.extractHtml(stub);
         assertTrue(stubHtml.startsWith("<p>Житель аула Шенжий"));
         assertFalse(stubHtml.contains("заглушка") || stubHtml.contains("Срочная новость"));
-        // заглушку не берет и картинка статьи
+        // заглушку не берет и картинка статьи, в том числе из og:image, где она карточкой с заголовком
         assertNull(parser.extractImage(stub));
     }
 
