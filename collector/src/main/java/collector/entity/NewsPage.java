@@ -39,10 +39,14 @@ public class NewsPage {
     @Column(name = "image_url", columnDefinition = "text")
     private String imageUrl;
 
+    /** Тело статьи с разметкой для кабинета (ArticleHtml) или null. */
+    @Column(name = "content_html", columnDefinition = "text")
+    private String contentHtml;
+
     protected NewsPage() { }
 
     public NewsPage(String title, String content, NewsSource source, String url, OffsetDateTime publishedAt,
-                    String rawKey, String imageUrl) {
+                    String rawKey, String imageUrl, String contentHtml) {
         this.title = title;
         this.content = content;
         this.source = source;
@@ -50,6 +54,7 @@ public class NewsPage {
         this.publishedAt = publishedAt;
         this.rawKey = rawKey;
         this.imageUrl = imageUrl;
+        this.contentHtml = contentHtml;
     }
 
     public Long getId() { return id; }
@@ -60,4 +65,5 @@ public class NewsPage {
     public OffsetDateTime getPublishedAt() { return publishedAt; }
     public String getRawKey() { return rawKey; }
     public String getImageUrl() { return imageUrl; }
+    public String getContentHtml() { return contentHtml; }
 }

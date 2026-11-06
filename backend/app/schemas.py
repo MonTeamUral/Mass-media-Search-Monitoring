@@ -196,6 +196,10 @@ class SimilarNews(BaseModel):
 
 class NewsDetail(NewsItem):
     content: str = Field(description="Полный текст статьи, абзацы разделены пустой строкой")
+    content_html: str | None = Field(
+        description="Тело статьи с разметкой источника: абзацы, заголовки, списки, ссылки, цитаты, таблицы, "
+        "картинки и видео. Очищено collector, перед показом чистится еще раз. null – есть только content"
+    )
     has_original: bool = Field(description="Collector сохранил исходную страницу: ее отдает /api/news/{id}/original")
     similar: list[SimilarNews] = Field(description="Похожие по смыслу статьи, без копий с тем же заголовком")
 

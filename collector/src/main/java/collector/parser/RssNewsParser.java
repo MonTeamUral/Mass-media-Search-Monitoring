@@ -36,6 +36,8 @@ public class RssNewsParser extends AbstractNewsParser {
     private static final int BLOCK_MIN = 40;
     // какую долю текста должны покрыть найденные абзацы, чтобы им можно было верить
     private static final double PARAGRAPHS_COVERAGE = 0.8;
+    // тело статьи с разметкой: Прайм, Банк России
+    private static final List<String> BODY_SELECTORS = List.of(".article__body", ".landing-text");
 
     public RssNewsParser(NewsPageRepository pageRepository, RawPageStorage rawPages, IndexingQueue indexingQueue) {
         super(pageRepository, rawPages, indexingQueue);
@@ -77,7 +79,8 @@ public class RssNewsParser extends AbstractNewsParser {
         boolean fullTextInFeed = item.children().stream().anyMatch(child -> child.tagName().endsWith("full-text"));
         boolean categoryFromPage = !source.getCategories().isEmpty() && categories(item).isEmpty();
         if (fullTextInFeed && !categoryFromPage) {
-            return new Article(title, feedText, publishedAt, item.outerHtml(), feedImage(item));
+            return new Article(title, feedText, publishedAt, item.outerHtml(), feedImage(item),
+                    ArticleHtml.fromText(feedText));
         }
 
         if (delayMs > 0) Thread.sleep(delayMs);
@@ -90,7 +93,24 @@ public class RssNewsParser extends AbstractNewsParser {
         if (title.isBlank()) title = extractTitle(page);
         if (publishedAt == null) publishedAt = extractPublishedAt(page);
         String image = extractImage(page);
-        return new Article(title, text, publishedAt, page.outerHtml(), image != null ? image : feedImage(item));
+        String html = extractHtml(page);
+        return new Article(title, text, publishedAt, page.outerHtml(), image != null ? image : feedImage(item),
+                html != null ? html : ArticleHtml.fromText(text));
+    }
+
+    /**
+     * Тело статьи: .article__body у Прайма, .landing-text у Банка России, блок публикации у URA.RU (каждый
+     * абзац там в своем элементе content_news-publication-content__element), иначе микроразметка articleBody.
+     */
+    @Override
+    protected Element articleBody(Document page) {
+        for (String selector : BODY_SELECTORS) {
+            Element body = page.selectFirst(selector);
+            if (body != null) return body;
+        }
+        Element element = page.selectFirst("[class*=news-publication-content__element]");
+        if (element != null) return element.parent();
+        return page.selectFirst("[itemprop=articleBody]");
     }
 
     /** Картинка из элемента ленты: enclosure с типом image/* (РБК), media:content или media:thumbnail. */
@@ -109,12 +129,12 @@ public class RssNewsParser extends AbstractNewsParser {
 
     /** Сохраненная копия статьи – это страница или, если текст был в ленте, элемент ленты. */
     @Override
-    public String imageFromSaved(String raw, String url) {
+    public Saved fromSaved(String raw, String url) {
         if (raw.stripLeading().startsWith("<item")) {
             Element item = Jsoup.parse(raw, url, Parser.xmlParser()).selectFirst("item");
-            return item == null ? null : feedImage(item);
+            return item == null ? new Saved(null, null) : new Saved(feedImage(item), ArticleHtml.fromText(feedText(item)));
         }
-        return super.imageFromSaved(raw, url);
+        return super.fromSaved(raw, url);
     }
 
     @Override

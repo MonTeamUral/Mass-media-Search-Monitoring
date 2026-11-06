@@ -112,8 +112,8 @@ public abstract class AbstractNewsParser {
                     }
 
                     String rawKey = rawPages.save(source.getId(), articleUrl, article.raw());
-                    NewsPage page = pageRepository.save(new NewsPage(
-                            article.title(), article.text(), source, articleUrl, publishedAt, rawKey, article.imageUrl()));
+                    NewsPage page = pageRepository.save(new NewsPage(article.title(), article.text(), source, articleUrl,
+                            publishedAt, rawKey, article.imageUrl(), article.html()));
                     indexingQueue.publish(page.getId());
                     saved++;
                 } catch (InterruptedException ex) {
@@ -156,7 +156,7 @@ public abstract class AbstractNewsParser {
         if (delayMs > 0) Thread.sleep(delayMs);
         Document page = loadPage(url);
         return new Article(extractTitle(page), extractText(page), extractPublishedAt(page), page.outerHtml(),
-                extractImage(page));
+                extractImage(page), htmlOrText(page));
     }
 
     protected abstract List<String> extractArticleLinks(Document listing, NewsSource source);
@@ -221,13 +221,44 @@ public abstract class AbstractNewsParser {
         return link.absUrl("href");
     }
 
-    /**
-     * Картинка статьи по ее сохраненной копии (news.raw_key): для статей, собранных до того, как collector
-     * стал запоминать картинки. Сайт при этом не запрашивается.
-     */
-    public String imageFromSaved(String raw, String url) {
-        return extractImage(Jsoup.parse(raw, url));
+    /** Элемент страницы с телом статьи или null, если парсер его не знает. */
+    protected Element articleBody(Document page) {
+        return null;
     }
+
+    /**
+     * Подготовка копии тела статьи перед очисткой: здесь парсер заменяет то, что сайт дорисовывает в браузере
+     * (видео, встроенные посты), понятной вставкой. По умолчанию ничего не меняется.
+     */
+    protected void prepareBody(Element body, String url) {
+    }
+
+    /** Тело статьи с разметкой (ArticleHtml) или null, если его не удалось найти. */
+    protected String extractHtml(Document page) {
+        Element body = articleBody(page);
+        if (body == null) return null;
+        Element copy = body.clone();
+        prepareBody(copy, page.location());
+        return ArticleHtml.clean(copy, page.location());
+    }
+
+    /** Тело статьи с разметкой, а если его нет, текст статьи, разбитый на абзацы. */
+    protected String htmlOrText(Document page) {
+        String html = extractHtml(page);
+        return html != null ? html : ArticleHtml.fromText(extractText(page));
+    }
+
+    /**
+     * Картинка и тело статьи по ее сохраненной копии (news.raw_key): для статей, собранных до того, как collector
+     * стал их запоминать. Сайт при этом не запрашивается.
+     */
+    public Saved fromSaved(String raw, String url) {
+        Document page = Jsoup.parse(raw, url);
+        return new Saved(extractImage(page), htmlOrText(page));
+    }
+
+    /** Что берется из сохраненной копии статьи: адрес картинки и тело с разметкой, любое может быть null. */
+    public record Saved(String imageUrl, String html) { }
 
     /** Объекты статьи из JSON-LD (NewsArticle, Article и подобные), в том числе внутри массивов и @graph. */
     protected List<JsonNode> schemaArticles(Document page) {
@@ -270,9 +301,10 @@ public abstract class AbstractNewsParser {
 
     /**
      * Статья перед сохранением. raw – то, что уходит копией в S3: страница статьи или элемент ленты.
-     * imageUrl – адрес картинки статьи на сайте источника или null.
+     * imageUrl – адрес картинки статьи на сайте источника или null, html – тело статьи с разметкой для кабинета.
      */
-    public record Article(String title, String text, OffsetDateTime publishedAt, String raw, String imageUrl) { }
+    public record Article(String title, String text, OffsetDateTime publishedAt, String raw, String imageUrl,
+                          String html) { }
 
     /** filtered: статьи не из нужных рубрик источника. */
     public record ParseResult(String source, int linksFound, int saved, int alreadyExists, int filtered, int failed,

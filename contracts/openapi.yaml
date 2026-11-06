@@ -709,9 +709,14 @@ components:
       allOf:
         - $ref: "#/components/schemas/NewsItem"
         - type: object
-          required: [content, has_original, similar]
+          required: [content, content_html, has_original, similar]
           properties:
             content: { type: string, description: Полный текст статьи, абзацы разделены пустой строкой }
+            content_html:
+              type: [string, "null"]
+              description: |
+                Тело статьи с разметкой источника: абзацы, заголовки, списки, ссылки, цитаты, таблицы, картинки
+                и видео. Очищено collector, перед показом кабинет чистит его еще раз. null – есть только content
             has_original:
               type: boolean
               description: Collector сохранил исходную страницу, ее отдает /api/news/{id}/original

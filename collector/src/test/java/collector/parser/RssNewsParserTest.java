@@ -20,6 +20,7 @@ import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -105,6 +106,8 @@ class RssNewsParserTest {
         assertEquals(OffsetDateTime.parse("2026-11-02T14:03:41+03:00"), article.publishedAt());
         // картинка из enclosure ленты, сама картинка не скачивается
         assertEquals("https://img.test/rbc/1.jpeg", article.imageUrl());
+        // текст длиннее порога нет: разметки у такой короткой статьи нет
+        assertNull(article.html());
         assertTrue(loaded.isEmpty());
     }
 
@@ -253,10 +256,61 @@ class RssNewsParserTest {
     void imageFromSavedFeedItemOrPage() {
         String item = feed.selectFirst("item").outerHtml();
 
-        assertEquals("https://img.test/rbc/1.jpeg", parser.imageFromSaved(item, "https://news.test/1"));
-        assertEquals("https://cdn.test/p.jpg", parser.imageFromSaved(
+        assertEquals("https://img.test/rbc/1.jpeg", parser.fromSaved(item, "https://news.test/1").imageUrl());
+        assertEquals("https://cdn.test/p.jpg", parser.fromSaved(
                 "<html><head><meta property=\"og:image\" content=\"https://cdn.test/p.jpg\"></head></html>",
-                "https://news.test/9"));
+                "https://news.test/9").imageUrl());
+    }
+
+    @Test
+    void primeBodyWithMarkupInsteadOfHiddenMicrodata() {
+        Document page = Jsoup.parse("""
+                <html><body><div itemprop="articleBody" hidden>Весь текст одной строкой</div>
+                <div class="article__body">
+                  <div class="article__block" data-type="text"><div class="article__text">МОСКВА, 6 ноя – ПРАЙМ.
+                    Импорт <a href="/20261106/1.html">вырос</a> на 5%, следует из данных ведомства за октябрь месяц.</div></div>
+                  <div class="article__block" data-type="quote"><blockquote>Мы ожидаем роста и дальше, сказал аналитик.</blockquote></div>
+                  <div class="article__block" data-type="banner" data-position="1"></div>
+                </div></body></html>""", "https://1prime.ru/20261106/2.html");
+
+        String html = parser.extractHtml(page);
+
+        assertTrue(html.contains("<a href=\"https://1prime.ru/20261106/1.html\">вырос</a>"));
+        assertTrue(html.contains("<blockquote>Мы ожидаем роста и дальше, сказал аналитик.</blockquote>"));
+        assertFalse(html.contains("одной строкой"));
+    }
+
+    @Test
+    void uraBodyIsParentOfPublicationElements() {
+        Document page = Jsoup.parse("""
+                <html><body><div class="detail_wrapper"><div class="content_news-publication-content__v2iuZ">
+                  <p class="content_news-publication-content__element__eg4mc">Силовики накрыли подпольное казино в Тобольске,
+                    сообщили в региональном управлении. Задержаны организаторы.</p>
+                  <iframe class="content_news-publication-content__element__eg4mc"
+                    src="https://vk.com/video_ext.php?oid=-212929382&amp;id=456280641"></iframe>
+                </div></div><footer><p>Политика конфиденциальности</p></footer></body></html>""",
+                "https://ura.news/news/1053141944");
+
+        String html = parser.extractHtml(page);
+
+        assertTrue(html.startsWith("<p>Силовики накрыли"));
+        assertTrue(html.contains("<iframe src=\"https://vk.com/video_ext.php?oid=-212929382&amp;id=456280641\">"));
+        assertFalse(html.contains("конфиденциальности"));
+    }
+
+    @Test
+    void savedFeedItemWithFullTextGivesParagraphs() {
+        Document longFeed = Jsoup.parse("""
+                <item><title>Ставка</title><link>https://news.test/11</link>
+                <rbc_news:full-text>Первый абзац достаточно длинный, чтобы его сохранили как тело статьи с разметкой.
+
+                Второй абзац тоже есть, и в нем продолжение новости.</rbc_news:full-text></item>""", "", Parser.xmlParser());
+
+        var saved = parser.fromSaved(longFeed.selectFirst("item").outerHtml(), "https://news.test/11");
+
+        assertEquals("<p>Первый абзац достаточно длинный, чтобы его сохранили как тело статьи с разметкой.</p>"
+                + "<p>Второй абзац тоже есть, и в нем продолжение новости.</p>", saved.html());
+        assertNull(saved.imageUrl());
     }
 
     private static NewsSource source(String... categories) {
