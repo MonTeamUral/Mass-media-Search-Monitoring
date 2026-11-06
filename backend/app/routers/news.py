@@ -1,20 +1,23 @@
 """Новости и источники для экранов кабинета: лента, карточка статьи, сохраненная страница и поиск по смыслу.
 
 Эндпоинты открыты без токена: кабинет загружает ленту еще до входа, а сохраненную страницу браузер
-открывает обычной ссылкой в новой вкладке, без заголовка Authorization.
+открывает обычной ссылкой в новой вкладке, без заголовка Authorization. Если кабинет прислал токен,
+приоритет для меня считается по региону пользователя, а скрытые им источники не попадают в ответ.
 """
 
 import html
 import re
-from datetime import date, timedelta
-from typing import Annotated
+from datetime import date, datetime, timedelta, timezone
+from typing import Annotated, Literal
 
 import httpx
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, status
 from fastapi.responses import Response
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
+from sqlalchemy.dialects.postgresql import insert
 
 from app.db import DbSession
+from app.deps import CurrentUser, OptionalUser
 from app.errors import (
     EmbedderUnavailableError,
     InvalidPeriodError,
@@ -22,20 +25,35 @@ from app.errors import (
     StorageUnavailableError,
     responses,
 )
-from app.models import News, Source
-from app.schemas import NewsDetail, NewsOverview, NewsPage, NewsSearchResult, Priority, SourceItem
+from app.models import News, Region, Source, UserHiddenSource
+from app.schemas import (
+    NewsDetail,
+    NewsOverview,
+    NewsPage,
+    NewsSearchResult,
+    Priority,
+    Region as RegionSchema,
+    SourceItem,
+    TopicCount,
+)
 from app.services import feed_item, news_feed, raw_pages
 from app.services.embeddings import Embeddings, EmbeddingsError
-from app.services.news_feed import LIST_COLUMNS, FeedFilter
+from app.services.news_feed import HIGH_SCORE, FeedFilter, Viewer, attach_topics, feed_select, load_viewer
 
 router = APIRouter(prefix="/api", tags=["news"])
 
 SIMILAR_LIMIT = 4
 NEWS_NOT_FOUND = "Новость не найдена: возможно, ее удалили. Вернитесь к списку."
+SOURCE_NOT_FOUND = "Источник не найден: обновите страницу."
+# источник «задерживается», если его не опрашивали дольше, чем столько его интервалов опроса
+LATE_INTERVALS = 3
 
 
-def news_select(*extra):
-    return select(*LIST_COLUMNS, *extra).join(Source, Source.id == News.source_id)
+async def viewer(db: DbSession, user: OptionalUser) -> Viewer:
+    return await load_viewer(db, user.id if user else None)
+
+
+CurrentViewer = Annotated[Viewer, Depends(viewer)]
 
 
 def feed_filter(
@@ -45,14 +63,35 @@ def feed_filter(
         int, Query(ge=-720, le=840, description="Часовой пояс пользователя, минуты от UTC: по нему считаются дни")
     ] = 180,
     source_id: Annotated[int | None, Query(description="Только этот источник")] = None,
-    priority: Annotated[Priority | None, Query(description="Только этот приоритет")] = None,
+    priority: Annotated[Priority | None, Query(description="Только эта полоса общего приоритета")] = None,
     q: Annotated[str, Query(max_length=200, description="Слова в заголовке, выжимке или отраслях статьи")] = "",
     topics: Annotated[
-        list[str], Query(description="Темы, организации и отрасли: подходит статья хотя бы с одной из них")
+        list[str], Query(description="Слова тем: подходит статья, где встречается хотя бы одно")
     ] = [],
+    region: Annotated[
+        list[str], Query(description="Коды регионов из /api/regions: подходит статья хотя бы с одним")
+    ] = [],
+    min_score: Annotated[int | None, Query(ge=1, le=10, description="Приоритет от этого балла")] = None,
+    score: Annotated[
+        Literal["mine", "general"], Query(description="Каким баллом отбирать min_score: для меня или общим")
+    ] = "mine",
+    abroad: Annotated[
+        Literal["all", "exclude", "only"],
+        Query(description="Зарубежье: all – все, exclude – без статей только о загранице, only – только о загранице"),
+    ] = "all",
+    topic: Annotated[list[int], Query(description="Темы из /api/topics: подходит статья хотя бы с одной")] = [],
+    industry: Annotated[list[str], Query(description="Коды отраслей: подходит статья хотя бы с одной")] = [],
+    source: Annotated[list[int], Query(description="Источники: подходит статья любого из них")] = [],
+    source_scope: Annotated[
+        Literal["federal", "regional"] | None, Query(description="Только всероссийские или только региональные")
+    ] = None,
 ) -> FeedFilter:
     try:
-        return FeedFilter(date_from, date_to, utc_offset, source_id, priority, q, topics)
+        return FeedFilter(
+            date_from, date_to, utc_offset, source_id, priority, q, topics,
+            regions=region, min_score=min_score, score=score, abroad=abroad, topic_ids=topic,
+            industries=industry, source_ids=source, source_scope=source_scope,
+        )
     except news_feed.InvalidPeriod:
         raise InvalidPeriodError()
 
@@ -70,10 +109,11 @@ Feed = Annotated[FeedFilter, Depends(feed_filter)]
 async def list_news(
     db: DbSession,
     feed: Feed,
+    me: CurrentViewer,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ):
-    return await news_feed.news_page(db, feed, limit, offset)
+    return await news_feed.news_page(db, feed, me, limit, offset)
 
 
 @router.get(
@@ -81,21 +121,42 @@ async def list_news(
     response_model=NewsOverview,
     summary="Сводка для главной",
     description=(
-        "Сколько статей и важных за период, ключевые события (сначала высокий приоритет), тенденции недели "
-        "и прошлые дни со статьями. Отбор тот же, что у ленты."
+        "Сколько статей и важных за период, ключевые события, главное в моем регионе и по стране, тенденции "
+        "недели по темам и прошлые дни со статьями. Отбор тот же, что у ленты."
     ),
     responses=responses(422),
 )
-async def news_overview(db: DbSession, feed: Feed, key_events: Annotated[int, Query(ge=1, le=50)] = 5):
-    return await news_feed.overview(db, feed, key_events)
+async def news_overview(
+    db: DbSession, feed: Feed, me: CurrentViewer, key_events: Annotated[int, Query(ge=1, le=50)] = 5
+):
+    return await news_feed.overview(db, feed, me, key_events)
+
+
+@router.get(
+    "/topics",
+    response_model=list[TopicCount],
+    summary="Частые темы за период",
+    description="Темы, которые выделила система, по числу статей за период: категории главной и фильтр событий. "
+    "Отбор тот же, что у ленты, кроме самого отбора по темам.",
+    responses=responses(422),
+)
+async def list_topics(
+    db: DbSession, feed: Feed, me: CurrentViewer, limit: Annotated[int, Query(ge=1, le=100)] = 20
+):
+    return await news_feed.top_topics(db, feed, me, limit)
+
+
+@router.get("/regions", response_model=list[RegionSchema], summary="Субъекты РФ")
+async def list_regions(db: DbSession):
+    return (await db.scalars(select(Region).order_by(Region.federal_district, Region.name))).all()
 
 
 @router.get("/news/{id}", response_model=NewsDetail, summary="Статья целиком", responses=responses(404, 422))
-async def get_news(id: int, db: DbSession):
+async def get_news(id: int, db: DbSession, me: CurrentViewer):
     row = (
         await db.execute(
-            news_select(
-                News.content, News.content_html, News.raw_key, News.embedding.is_not(None).label("has_vector")
+            feed_select(
+                me, News.content, News.content_html, News.raw_key, News.embedding.is_not(None).label("has_vector")
             ).where(
                 News.id == id
             )
@@ -121,7 +182,7 @@ async def get_news(id: int, db: DbSession):
         )
         similar = [dict(similar_row._mapping) for similar_row in await db.execute(stmt)]
 
-    item = dict(row._mapping)
+    item = (await attach_topics(db, [dict(row._mapping)]))[0]
     return {**item, "has_original": bool(item.pop("raw_key")), "similar": similar}
 
 
@@ -170,8 +231,18 @@ async def original_page(id: int, db: DbSession):
     return Response(page, media_type="text/html; charset=utf-8", headers=ORIGINAL_HEADERS)
 
 
+def source_state(enabled: bool, last_polled_at: datetime | None, interval_min: int) -> str:
+    """Как идет сбор: ok, late (давно не опрашивался), waiting (еще ни разу) или disabled."""
+    if not enabled:
+        return "disabled"
+    if last_polled_at is None:
+        return "waiting"
+    late = (datetime.now(timezone.utc) - last_polled_at).total_seconds() > LATE_INTERVALS * interval_min * 60
+    return "late" if late else "ok"
+
+
 @router.get("/sources", response_model=list[SourceItem], summary="Источники и сколько из них собрано")
-async def list_sources(db: DbSession):
+async def list_sources(db: DbSession, me: CurrentViewer):
     stmt = (
         select(
             Source.id,
@@ -180,18 +251,58 @@ async def list_sources(db: DbSession):
             Source.url,
             Source.enabled,
             Source.trust,
+            Source.poll_interval_min,
             Source.last_polled_at,
+            Region.code.label("region_code"),
+            Region.name.label("region_name"),
             func.count(News.id).label("news_total"),
             func.count(News.id).filter(News.collected_at > func.now() - timedelta(hours=24)).label("news_24h"),
             # сколько выжимок сверка нашла расходящимися со статьей: так видно, где модель ошибается чаще
             func.count(News.id).filter(News.summary_check == "issues").label("summary_issues"),
-            func.count(News.id).filter(News.priority == "high").label("high_priority"),
+            func.count(News.id).filter(News.priority_score >= HIGH_SCORE).label("high_priority"),
         )
+        .outerjoin(Region, Region.code == Source.region_code)
         .outerjoin(News, News.source_id == Source.id)
-        .group_by(Source.id)
-        .order_by(Source.id)
+        .group_by(Source.id, Region.code, Region.name)
+        # сначала всероссийские, потом региональные по названию региона
+        .order_by(Source.region_code.is_not(None), Region.name, Source.name)
     )
-    return [dict(row._mapping) for row in await db.execute(stmt)]
+    items = []
+    for row in await db.execute(stmt):
+        item = dict(row._mapping)
+        code, name = item.pop("region_code"), item.pop("region_name")
+        item["region"] = {"code": code, "name": name} if code else None
+        item["state"] = source_state(item["enabled"], item["last_polled_at"], item.pop("poll_interval_min"))
+        item["hidden"] = item["id"] in me.hidden_sources
+        items.append(item)
+    return items
+
+
+@router.put(
+    "/sources/{id}/hidden",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Скрыть источник у себя",
+    description="Статьи источника перестают попадать в ленту, главную и поиск этого пользователя.",
+    responses=responses(401, 404, 422),
+)
+async def hide_source(id: int, user: CurrentUser, db: DbSession):
+    if await db.get(Source, id) is None:
+        raise NotFoundError(SOURCE_NOT_FOUND)
+    await db.execute(insert(UserHiddenSource).values(user_id=user.id, source_id=id).on_conflict_do_nothing())
+    await db.commit()
+
+
+@router.delete(
+    "/sources/{id}/hidden",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Снова показывать источник у себя",
+    responses=responses(401, 422),
+)
+async def show_source(id: int, user: CurrentUser, db: DbSession):
+    await db.execute(
+        delete(UserHiddenSource).where(UserHiddenSource.user_id == user.id, UserHiddenSource.source_id == id)
+    )
+    await db.commit()
 
 
 @router.get(
@@ -204,6 +315,7 @@ async def list_sources(db: DbSession):
 async def search(
     db: DbSession,
     embeddings: Embeddings,
+    me: CurrentViewer,
     q: str = Query(min_length=1, max_length=2000),
     limit: int = Query(6, ge=1, le=20),
 ):
@@ -213,9 +325,11 @@ async def search(
         raise EmbedderUnavailableError()
     distance = News.embedding.cosine_distance(vector)
     stmt = (
-        news_select((1 - distance).label("similarity"))
+        feed_select(me, (1 - distance).label("similarity"))
         .where(News.status == "indexed", News.embedding.is_not(None))
         .order_by(distance)
         .limit(limit)
     )
-    return [dict(row._mapping) for row in await db.execute(stmt)]
+    if me.hidden_sources:
+        stmt = stmt.where(News.source_id.not_in(me.hidden_sources))
+    return await attach_topics(db, [dict(row._mapping) for row in await db.execute(stmt)])

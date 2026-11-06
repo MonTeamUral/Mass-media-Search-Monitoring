@@ -122,7 +122,8 @@ async def test_result_has_link_and_contract_fields(client, news):
 
     assert set(item) == {
         "id", "title", "source", "source_trust", "published_at", "url", "summary", "summary_check", "priority",
-        "priority_reasons", "industries", "excerpt", "relevance",
+        "priority_score", "priority_score_for_regions", "regions", "abroad", "priority_reasons", "industries",
+        "excerpt", "relevance",
     }
     assert item["url"].startswith("https://")
     assert item["source"] == "ТАСС-тест"

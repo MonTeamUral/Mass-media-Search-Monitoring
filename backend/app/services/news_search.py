@@ -22,6 +22,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.models import Industry, News, Source, UserConfig
 from app.services.embeddings import EmbeddingsClient
+from app.services.news_feed import HIGH_SCORE, my_score
+
+# «средний» приоритет для include_medium: балл от 4
+MEDIUM_SCORE = 4
 
 # Новости российских СМИ: границы дней и даты в ответе — по Москве (UTC+3 без перехода на летнее время)
 LOCAL_TZ = timezone(timedelta(hours=settings.search_timezone_offset_hours))
@@ -48,6 +52,10 @@ ARTICLE_COLUMNS = (
     News.published_at,
     News.industry_codes,
     News.priority,
+    News.priority_score,
+    News.priority_score_local,
+    News.regions,
+    News.abroad,
     News.priority_reasons,
     Source.name.label("source"),
     Source.trust,
@@ -65,6 +73,12 @@ class UserFocus:
     industry_name: str | None
     task_text: str
     task_embedding: list[float] | None
+    # мой регион из кабинета; None – регион по умолчанию
+    region_code: str | None = None
+
+    @property
+    def region(self) -> str:
+        return self.region_code or settings.default_region
 
     def info(self) -> dict[str, Any]:
         return {"industry": self.industry_name, "task": self.task_text or None}
@@ -82,7 +96,9 @@ async def load_focus(db: AsyncSession, user_id: int) -> UserFocus:
     if row is None:
         return UserFocus(user_id, None, None, "", None)
     config, industry_name = row
-    return UserFocus(user_id, config.industry_code, industry_name, config.task_text, config.task_embedding)
+    return UserFocus(
+        user_id, config.industry_code, industry_name, config.task_text, config.task_embedding, config.region_code
+    )
 
 
 def resolve_period(date_from: date | None, date_to: date | None, default_days: int | None = None) -> tuple[date, date]:
@@ -135,6 +151,11 @@ def article_item(row, names: dict[str, str]) -> dict[str, Any]:
         "summary": row.summary if row.summary_check != "issues" else None,
         "summary_check": row.summary_check,
         "priority": row.priority,
+        # приоритет 1–10: общий и для регионов статьи (regions – коды субъектов РФ)
+        "priority_score": row.priority_score,
+        "priority_score_for_regions": row.priority_score_local,
+        "regions": list(row.regions),
+        "abroad": row.abroad,
         "priority_reasons": list(row.priority_reasons),
         # по отраслям ассистент сверяет статью с фокусом пользователя
         "industries": sorted(names.get(code, code) for code in row.industry_codes),
@@ -251,21 +272,24 @@ async def important_news(
     include_medium: bool,
     limit: int,
 ) -> dict[str, Any]:
-    """Новости высокого (и, если нужно, среднего) приоритета за период, по умолчанию за сегодня."""
+    """Новости высокого (и, если нужно, среднего) приоритета для пользователя за период, по умолчанию за сегодня.
+
+    Приоритет для пользователя: балл для регионов статьи, если его регион среди них, иначе общий.
+    """
     start, end = resolve_period(date_from, date_to, default_days=0)
     start_at, end_at = period_bounds(start, end)
-    priorities = ["high", "medium"] if include_medium else ["high"]
+    score = my_score(focus.region)
     stmt = (
         select(*ARTICLE_COLUMNS)
         .join(Source, Source.id == News.source_id)
         .where(
             News.status == "indexed",
-            News.priority.in_(priorities),
+            score >= (MEDIUM_SCORE if include_medium else HIGH_SCORE),
             News.published_at >= start_at,
             News.published_at < end_at,
         )
-        # сначала высокий приоритет, внутри приоритета новые выше
-        .order_by(News.priority != "high", News.published_at.desc())
+        # сначала больший балл, при равенстве новые выше
+        .order_by(score.desc(), News.published_at.desc())
         .limit(limit)
     )
     if settings.search_use_focus and focus.industry_code:

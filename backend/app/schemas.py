@@ -64,6 +64,11 @@ class Focus(BaseModel):
     # обязательные поля, которые могут быть null: без значения по умолчанию
     industry_code: str | None = Field(examples=["energy"])
     task_text: str = Field(examples=["Анализ рисков Газпрома по поставкам газа в Европу"])
+    region_code: str | None = Field(
+        description="Мой регион, код из /api/regions: по нему считается приоритет для меня. "
+        "null – регион по умолчанию (Свердловская область)",
+        examples=["66"],
+    )
     updated_at: datetime | None
 
 
@@ -72,6 +77,7 @@ class FocusUpdate(BaseModel):
 
     industry_code: str | None = Field(description="Код из /api/industries или null, чтобы снять отрасль")
     task_text: str = Field(max_length=2000)
+    region_code: str | None = Field(None, description="Код из /api/regions или null – регион по умолчанию")
 
 
 # --- tokens ---
@@ -133,6 +139,27 @@ class Stats(BaseModel):
 Priority = Literal["high", "medium", "low"]
 SourceTrust = Literal["official", "media", "other"]
 SummaryCheck = Literal["ok", "issues"]
+Abroad = Literal["no", "affects_russia", "only"]
+
+
+class Region(BaseModel):
+    code: str = Field(description="Двузначный код субъекта РФ", examples=["66"])
+    name: str = Field(examples=["Свердловская область"])
+    federal_district: str = Field(examples=["Уральский"])
+
+
+class RegionRef(BaseModel):
+    code: str = Field(examples=["66"])
+    name: str = Field(examples=["Свердловская область"])
+
+
+class TopicRef(BaseModel):
+    id: int
+    name: str = Field(examples=["цены на топливо"])
+
+
+class TopicCount(TopicRef):
+    count: int = Field(description="Статей с этой темой за период")
 
 
 class NewsItem(BaseModel):
@@ -148,11 +175,20 @@ class NewsItem(BaseModel):
     summary: str | None = Field(description="Выжимка от модели; null – еще не готова или модель отказалась")
     industry_codes: list[str] = Field(examples=[["finance", "macro"]])
     excerpt: str = Field(description="Начало текста статьи")
-    priority: Priority | None = Field(description="null – еще не посчитан")
+    priority: Priority | None = Field(description="Полоса общего балла: high от 7, medium от 4; null – не посчитан")
+    priority_score: int | None = Field(description="Общий приоритет 1–10: важность для всех; null – не посчитан")
+    my_priority_score: int | None = Field(
+        description="Приоритет для меня 1–10: с учетом моего региона, если он среди регионов статьи"
+    )
     priority_reasons: list[str] = Field(description="Почему новость важна или нет, по фактам статьи")
     priority_factors: list[str] = Field(
-        description="Признаки, из которых сложился приоритет: government, macro, region, scale, private, official"
+        description="Из чего сложился приоритет: authority_*, reach_*, economy_*, figures, official, abroad_*, trivia"
     )
+    regions: list[str] = Field(description="Коды регионов, которых касается статья", examples=[["66", "74"]])
+    abroad: Abroad | None = Field(
+        description="no – в России, affects_russia – за рубежом, но влияет на Россию, only – только за рубежом"
+    )
+    topics: list[TopicRef] = Field(description="Темы статьи, их выделяет система")
     summary_check: SummaryCheck | None = Field(description="Сверка выжимки со статьей; null – не проверялась")
     summary_issues: list[str] = Field(description="Расхождения выжимки со статьей, если они нашлись")
     image_url: str | None = Field(
@@ -166,8 +202,8 @@ class NewsPage(BaseModel):
 
 
 class NewsTrend(BaseModel):
-    code: str = Field(examples=["finance"])
-    industry: str = Field(examples=["Финансы и банки"])
+    id: int = Field(description="Тема из /api/topics")
+    name: str = Field(examples=["цены на топливо"])
     now: int = Field(description="Статей за последние 7 дней")
     before: int = Field(description="Статей за 7 дней до того")
 
@@ -175,14 +211,17 @@ class NewsTrend(BaseModel):
 class NewsDay(BaseModel):
     date: date
     total: int
-    high: int = Field(description="Из них с высоким приоритетом")
+    high: int = Field(description="Из них важных: приоритет для меня от 7")
 
 
 class NewsOverview(BaseModel):
     total: int = Field(description="Статей за период")
-    high: int = Field(description="Из них с высоким приоритетом")
-    key_events: list[NewsItem] = Field(description="Сначала высокий приоритет, внутри приоритета новые выше")
-    trends: list[NewsTrend] = Field(description="Отрасли, по которым за неделю статей больше, чем неделей ранее")
+    high: int = Field(description="Из них важных: приоритет для меня от 7")
+    region: RegionRef | None = Field(description="Мой регион, для которого считается приоритет для меня")
+    key_events: list[NewsItem] = Field(description="По приоритету для меня, при равенстве новые выше")
+    region_events: list[NewsItem] = Field(description="Главное в моем регионе")
+    country_events: list[NewsItem] = Field(description="Главное по стране: по общему приоритету, без зарубежья")
+    trends: list[NewsTrend] = Field(description="Темы, по которым за неделю статей больше, чем неделей ранее")
     days: list[NewsDay] = Field(description="Последние прошлые дни со статьями, новые сверху: для архива сводок")
 
 
@@ -213,13 +252,19 @@ class SourceItem(BaseModel):
     name: str
     kind: Literal["rss", "html", "telegram"]
     url: str
-    enabled: bool = Field(description="Collector опрашивает источник")
+    enabled: bool = Field(description="Collector опрашивает источник: общий выключатель администратора")
+    state: Literal["ok", "late", "waiting", "disabled"] = Field(
+        description="Как идет сбор: ok – опрошен вовремя, late – давно не опрашивался, waiting – еще ни разу, "
+        "disabled – отключен администратором"
+    )
+    hidden: bool = Field(description="Пользователь скрыл источник у себя; без входа всегда false")
     trust: SourceTrust
+    region: RegionRef | None = Field(description="Регион источника; null – всероссийский")
     last_polled_at: datetime | None
     news_total: int
     news_24h: int = Field(description="Собрано за последние 24 часа")
     summary_issues: int = Field(description="Сколько выжимок сверка нашла расходящимися со статьей")
-    high_priority: int = Field(description="Сколько новостей с высоким приоритетом")
+    high_priority: int = Field(description="Сколько новостей с общим приоритетом от 7")
 
 
 # --- assistant ---

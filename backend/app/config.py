@@ -27,6 +27,9 @@ class Settings(BaseSettings):
     search_timezone_offset_hours: int = 3  # границы дней и даты в ответе — по Москве
     article_max_chars: int = 30000  # get_news_article: длиннее — обрезаем, чтобы не забить контекст модели
 
+    # регион для приоритета «для меня», пока пользователь не вошел или не выбрал свой (66 – Свердловская область)
+    default_region: str = "66"
+
     # --- чат ассистента в кабинете: любая модель с API в формате OpenAI ---
     llm_base_url: str = "http://localhost:11434/v1"
     llm_model: str = "qwen2.5:7b"
