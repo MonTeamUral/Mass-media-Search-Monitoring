@@ -1,3 +1,4 @@
+import json
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -19,6 +20,8 @@ class NewsRow:
     source: str = ""
     # надежность источника из sources.trust: official, media или other
     source_trust: str = "media"
+    # регион источника (sources.region_code); None – всероссийский
+    source_region: str | None = None
 
     @property
     def source_label(self) -> str:
@@ -26,8 +29,13 @@ class NewsRow:
         return f"{self.source} ({TRUST_LABELS.get(self.source_trust, self.source_trust)})"
 
 
+def vector_text(embedding: list[float]) -> str:
+    """Вектор текстом вида [0.1,0.2,...]: так не нужен отдельный кодек pgvector."""
+    return "[" + ",".join(repr(float(value)) for value in embedding) + "]"
+
+
 class Repository:
-    """Все запросы воркера к базе. Воркер пишет в news только поля обработки."""
+    """Все запросы воркера к базе. Воркер пишет в news только поля обработки и темы статей."""
 
     def __init__(self, pool: asyncpg.Pool) -> None:
         self._pool = pool
@@ -43,12 +51,16 @@ class Repository:
         rows = await self._pool.fetch("SELECT code, name FROM industries ORDER BY code")
         return {row["code"]: row["name"] for row in rows}
 
-    async def claim(self, news_id: int, include_unsummarized: bool) -> NewsRow | None:
+    async def regions(self) -> dict[str, str]:
+        rows = await self._pool.fetch("SELECT code, name FROM regions ORDER BY code")
+        return {row["code"]: row["name"] for row in rows}
+
+    async def claim(self, news_id: int, include_unsummarized: bool, version: int = 0) -> NewsRow | None:
         """Берёт новость в работу: status = processing, attempts + 1.
 
-        Возвращает None, если новость не найдена или уже обработана. Новость в indexed
-        без выжимки или без приоритета берётся заново, только когда есть ключ GigaChat
-        и модель на нее не отказывалась отвечать (тогда причина записана в last_error).
+        Возвращает None, если новость не найдена или уже обработана. Новость в indexed без выжимки, без
+        приоритета или размеченная старой версией вопросов (annotation_version < version) берётся заново,
+        только когда есть модель и она на статью не отказывалась отвечать (тогда причина записана в last_error).
         """
         row = await self._pool.fetchrow(
             """
@@ -57,13 +69,15 @@ class Repository:
             FROM (SELECT id, status FROM news WHERE id = $1 FOR UPDATE) old, sources s
             WHERE n.id = old.id AND s.id = n.source_id
               AND (old.status IN ('new', 'processing', 'failed')
-                   OR ($2 AND old.status = 'indexed' AND (n.summary IS NULL OR n.priority IS NULL)
+                   OR ($2 AND old.status = 'indexed'
+                       AND (n.summary IS NULL OR n.priority IS NULL OR n.annotation_version < $3)
                        AND n.last_error IS NULL))
             RETURNING n.id, n.title, n.content, old.status AS previous_status,
-                      s.name AS source, s.trust AS source_trust
+                      s.name AS source, s.trust AS source_trust, s.region_code AS source_region
             """,
             news_id,
             include_unsummarized,
+            version,
         )
         return NewsRow(**dict(row)) if row else None
 
@@ -96,30 +110,73 @@ class Repository:
         embedding: list[float],
         embedding_model: str,
         assessment: "Assessment | None",
+        regions: list[str],
         note: str | None = None,
     ) -> None:
-        # вектор передаётся текстом вида [0.1,0.2,...]: так не нужен отдельный кодек pgvector
-        await self._pool.execute(
+        """Результат обработки и темы статьи, одной транзакцией."""
+        async with self._pool.acquire() as conn, conn.transaction():
+            await conn.execute(
+                """
+                UPDATE news
+                SET summary = $2, industry_codes = $3, embedding = $4::text::vector,
+                    embedding_model = $5, indexed_at = now(), status = 'indexed', last_error = $11,
+                    priority = $6, priority_reasons = $7, priority_factors = $8,
+                    summary_check = $9, summary_issues = $10, regions = $12, abroad = $13,
+                    priority_score = $14, priority_score_local = $15, priority_answers = $16::jsonb,
+                    annotation_version = coalesce($17, annotation_version)
+                WHERE id = $1
+                """,
+                news_id,
+                summary,
+                industry_codes,
+                vector_text(embedding),
+                embedding_model,
+                assessment.priority if assessment else None,
+                assessment.reasons if assessment else [],
+                assessment.factors if assessment else [],
+                assessment.summary_check if assessment else None,
+                assessment.summary_issues if assessment else [],
+                # почему у обработанной статьи нет выжимки, если модель отказалась отвечать
+                note,
+                regions,
+                assessment.abroad if assessment else None,
+                assessment.score if assessment else None,
+                assessment.score_local if assessment else None,
+                json.dumps(assessment.answers, ensure_ascii=False) if assessment else None,
+                assessment.version if assessment else None,
+            )
+            if assessment is not None:
+                await conn.execute("DELETE FROM news_topics WHERE news_id = $1", news_id)
+                await conn.executemany(
+                    "INSERT INTO news_topics (news_id, topic_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+                    [(news_id, topic_id) for topic_id in assessment.topic_ids],
+                )
+
+    async def topic_by_name(self, name: str) -> int | None:
+        return await self._pool.fetchval("SELECT id FROM topics WHERE name = $1", name)
+
+    async def nearest_topic(self, embedding: list[float]) -> tuple[int, str, float] | None:
+        """Ближайшая по смыслу тема: id, название и косинусная близость."""
+        row = await self._pool.fetchrow(
             """
-            UPDATE news
-            SET summary = $2, industry_codes = $3, embedding = $4::text::vector,
-                embedding_model = $5, indexed_at = now(), status = 'indexed', last_error = $11,
-                priority = $6, priority_reasons = $7, priority_factors = $8,
-                summary_check = $9, summary_issues = $10
-            WHERE id = $1
+            SELECT id, name, 1 - (embedding <=> $1::text::vector) AS similarity
+            FROM topics WHERE embedding IS NOT NULL
+            ORDER BY embedding <=> $1::text::vector
+            LIMIT 1
             """,
-            news_id,
-            summary,
-            industry_codes,
-            "[" + ",".join(repr(float(value)) for value in embedding) + "]",
-            embedding_model,
-            assessment.priority if assessment else None,
-            assessment.reasons if assessment else [],
-            assessment.factors if assessment else [],
-            assessment.summary_check if assessment else None,
-            assessment.summary_issues if assessment else [],
-            # почему у обработанной статьи нет выжимки, если модель отказалась отвечать
-            note,
+            vector_text(embedding),
+        )
+        return (row["id"], row["name"], float(row["similarity"])) if row else None
+
+    async def add_topic(self, name: str, embedding: list[float]) -> int:
+        return await self._pool.fetchval(
+            """
+            INSERT INTO topics (name, embedding) VALUES ($1, $2::text::vector)
+            ON CONFLICT (name) DO UPDATE SET name = excluded.name
+            RETURNING id
+            """,
+            name,
+            vector_text(embedding),
         )
 
     async def stale_ids(
@@ -129,11 +186,15 @@ class Repository:
         include_unsummarized: bool,
         limit: int,
         failed_attempts: int,
+        version: int = 0,
+        reannotate_days: int = 0,
     ) -> list[int]:
         """Новости, которые застряли: давно лежат в new или processing.
 
         Сюда же попадают обработанные без выжимки или без приоритета: так статьи, собранные до появления
-        приоритета и сверки выжимок, проходят обработку заново.
+        приоритета и сверки выжимок, проходят обработку заново. И статьи за последние reannotate_days дней,
+        размеченные старой версией вопросов (annotation_version < version): старше не переразмечаются,
+        чтобы не тратить токены на архив.
 
         Отдельного времени взятия в работу в схеме нет, поэтому для processing
         считается от collected_at. Новости, которые воркер обрабатывает прямо сейчас,
@@ -148,6 +209,8 @@ class Repository:
                -- неудачные пробуются еще раз: таймаут шлюза проходит сам. Статьи, на которые модель
                -- не отвечает (политика, война), после failed_attempts попыток больше не тратят запросы
                OR (status = 'failed' AND attempts < $5)
+               OR ($3 AND status = 'indexed' AND annotation_version < $6 AND last_error IS NULL
+                   AND published_at > now() - make_interval(days => $7))
             ORDER BY published_at DESC
             LIMIT $4
             """,
@@ -156,5 +219,46 @@ class Repository:
             include_unsummarized,
             limit,
             failed_attempts,
+            version,
+            reannotate_days,
         )
         return [row["id"] for row in rows]
+
+    # --- пересчет без модели (app/backfill.py) ---
+
+    async def backfill_batch(self, after_id: int, limit: int) -> list[asyncpg.Record]:
+        """Статьи по порядку id: текст для справочника мест, регион и надежность источника, прошлая разметка."""
+        return await self._pool.fetch(
+            """
+            SELECT n.id, n.title, n.content, n.status, n.annotation_version, n.priority_factors,
+                   n.priority_answers, s.region_code AS source_region, s.trust AS source_trust
+            FROM news n JOIN sources s ON s.id = n.source_id
+            WHERE n.id > $1
+            ORDER BY n.id
+            LIMIT $2
+            """,
+            after_id,
+            limit,
+        )
+
+    async def save_backfill_scores(self, rows: list[tuple]) -> None:
+        """(id, priority, factors, score, score_local) для статей, размеченных по нынешним вопросам."""
+        await self._pool.executemany(
+            """
+            UPDATE news SET priority = $2, priority_factors = $3, priority_score = $4, priority_score_local = $5
+            WHERE id = $1
+            """,
+            rows,
+        )
+
+    async def save_backfill(self, rows: list[tuple]) -> None:
+        """(id, regions, priority, factors, score, score_local, answers) для пачки статей."""
+        await self._pool.executemany(
+            """
+            UPDATE news
+            SET regions = $2, priority = coalesce($3, priority), priority_factors = coalesce($4, priority_factors),
+                priority_score = $5, priority_score_local = $6, priority_answers = coalesce($7::jsonb, priority_answers)
+            WHERE id = $1
+            """,
+            rows,
+        )

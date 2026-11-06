@@ -13,7 +13,7 @@ from app.config import Settings
 from app.db import Repository
 from app.embedder import EmbeddingsClient
 from app.errors import AuthError
-from app.llm import GigaChatAnnotator, OpenAICompatibleAnnotator
+from app.llm import ANNOTATION_VERSION, GigaChatAnnotator, OpenAICompatibleAnnotator
 from app.processor import Outcome, Processor
 
 logger = logging.getLogger("ai_worker")
@@ -48,7 +48,7 @@ class Worker:
             logger.warning("GIGACHAT_CREDENTIALS не задан: режим «только векторы», без выжимки и отраслей. "
                            "Когда ключ появится, воркер сам допишет выжимки к уже обработанным новостям")
         self._repo = repo
-        self._processor = Processor(repo, embedder, annotator, settings)
+        self._processor = Processor(repo, embedder, annotator, settings, region_names=await repo.regions())
 
         connection = await aio_pika.connect_robust(settings.amqp_url)
         channel = await connection.channel()
@@ -140,6 +140,8 @@ class Worker:
             include_unsummarized=self._settings.llm_enabled,
             limit=self._settings.catchup_batch,
             failed_attempts=self._settings.catchup_failed_attempts,
+            version=ANNOTATION_VERSION,
+            reannotate_days=self._settings.reannotate_days,
         )
         ids = [news_id for news_id in ids if news_id not in self._in_flight]
         for news_id in ids:

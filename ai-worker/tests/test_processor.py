@@ -1,4 +1,4 @@
-"""Тесты обработки новости на фейковых базе, embedder и GigaChat."""
+"""Тесты обработки новости на фейковых базе, embedder и модели."""
 
 import json
 
@@ -7,23 +7,28 @@ import pytest
 from app.config import Settings
 from app.db import NewsRow
 from app.errors import AuthError, BadResponseError, PermanentError, TransientError
-from app.llm import Annotation, SummaryCheck, parse_annotation, parse_check
-from app.priority import priority
+from app.llm import ANNOTATION_VERSION, Annotation, SummaryCheck, clean_topic, parse_annotation, parse_check
+from app.priority import Answers, answers_from_v1, score
 from app.processor import EMBEDDING_ARTICLE_CHARS, Outcome, Processor
 
 INDUSTRIES = {"finance": "Финансы и банки", "machinery": "Машиностроение", "other": "Прочее"}
+REGION_NAMES = {"05": "Республика Дагестан", "66": "Свердловская область", "72": "Тюменская область"}
 LONG_TEXT = "Минпромторг расширил программу льготного лизинга для машиностроителей. " * 20
 
 
 class FakeRepo:
-    def __init__(self, row: NewsRow | None) -> None:
+    def __init__(self, row: NewsRow | None, similarity: float = 0.0) -> None:
         self.row = row
         self.saved = None
         self.status = row.previous_status if row else None
         self.reason = None
         self.released = False
+        self.regions = None
+        # темы: название → id; similarity – близость, которую вернет поиск ближайшей темы
+        self.topics: dict[str, int] = {}
+        self.similarity = similarity
 
-    async def claim(self, news_id, include_unsummarized):
+    async def claim(self, news_id, include_unsummarized, version=0):
         return self.row
 
     async def release(self, row):
@@ -36,11 +41,26 @@ class FakeRepo:
     async def mark_failed(self, news_id, reason):
         self.status, self.reason = "failed", reason
 
-    async def save_indexed(self, news_id, summary, industry_codes, embedding, embedding_model, assessment, note=None):
+    async def save_indexed(self, news_id, summary, industry_codes, embedding, embedding_model, assessment, regions,
+                           note=None):
         self.status = "indexed"
         self.saved = {"summary": summary, "codes": industry_codes, "dim": len(embedding), "model": embedding_model}
         self.assessment = assessment
+        self.regions = regions
         self.note = note
+
+    async def topic_by_name(self, name):
+        return self.topics.get(name)
+
+    async def nearest_topic(self, embedding):
+        if not self.topics:
+            return None
+        name, topic_id = next(iter(self.topics.items()))
+        return topic_id, name, self.similarity
+
+    async def add_topic(self, name, embedding):
+        self.topics[name] = len(self.topics) + 1
+        return self.topics[name]
 
 
 class FakeEmbedder:
@@ -67,11 +87,13 @@ class FakeAnnotator:
         self.verify_calls = 0
         self.sources = []
         self.feedback = []
+        self.places = []
 
-    async def annotate(self, title, content, source, feedback=None):
+    async def annotate(self, title, content, source, feedback=None, places=None):
         self.calls += 1
         self.sources.append(source)
         self.feedback.append(feedback)
+        self.places.append(places)
         response = self.responses.pop(0)
         if isinstance(response, Exception):
             raise response
@@ -85,16 +107,18 @@ class FakeAnnotator:
         return response, 50
 
 
+FEDERAL = Answers(authority="federal", reach="country", economy="direct")
 GOOD = Annotation(summary="Минпромторг расширил льготный лизинг. Это поддержит заводы.", industry_codes=["machinery"],
-                  flags=["government", "scale"], reasons=["Господдержка целой отрасли."])
+                  answers=FEDERAL, reasons=["Господдержка целой отрасли."], topics=["льготный лизинг"])
 WRONG = Annotation(summary="Минпромторг расширил лизинг на 900 млрд рублей.", industry_codes=["machinery"],
-                   flags=["government", "scale"], reasons=["Господдержка целой отрасли."])
+                   answers=FEDERAL, reasons=["Господдержка целой отрасли."], topics=["льготный лизинг"])
 ISSUES = SummaryCheck(ok=False, issues=["В статье нет суммы 900 млрд рублей."])
 
 
-def make_row(content=LONG_TEXT, previous_status="new", source_trust="media") -> NewsRow:
-    return NewsRow(id=1, title="Льготный лизинг для машиностроения", content=content, previous_status=previous_status,
-                   source="ТАСС", source_trust=source_trust)
+def make_row(content=LONG_TEXT, previous_status="new", source_trust="media", title="Льготный лизинг для машиностроения",
+             source_region=None) -> NewsRow:
+    return NewsRow(id=1, title=title, content=content, previous_status=previous_status,
+                   source="ТАСС", source_trust=source_trust, source_region=source_region)
 
 
 def make_processor(repo, embedder, annotator):
@@ -104,7 +128,7 @@ def make_processor(repo, embedder, annotator):
     async def fake_sleep(delay):
         sleeps.append(delay)
 
-    processor = Processor(repo, embedder, annotator, settings, sleep=fake_sleep)
+    processor = Processor(repo, embedder, annotator, settings, sleep=fake_sleep, region_names=REGION_NAMES)
     return processor, sleeps
 
 
@@ -118,11 +142,13 @@ async def test_indexes_news_with_summary_industries_and_vector():
     assert result.tokens == 150 + 50
     assert repo.saved == {"summary": GOOD.summary, "codes": ["machinery"], "dim": 1024, "model": FakeEmbedder.model}
     assert annotator.sources == ["ТАСС (СМИ)"]
-    assert repo.assessment.priority == "high" and repo.assessment.factors == ["government", "scale"]
+    assert repo.assessment.priority == "high" and repo.assessment.score == 9
+    assert repo.assessment.factors == ["authority_federal", "reach_country", "economy_direct"]
+    assert repo.assessment.abroad == "no" and repo.assessment.version == ANNOTATION_VERSION
     assert repo.assessment.reasons == GOOD.reasons
     assert repo.assessment.summary_check == "ok" and repo.assessment.summary_issues == []
     # в вектор идут заголовок и выжимка, они в начале текста
-    assert embedder.texts[0].startswith("Льготный лизинг для машиностроения\n\n" + GOOD.summary)
+    assert embedder.texts[-1].startswith("Льготный лизинг для машиностроения\n\n" + GOOD.summary)
 
 
 async def test_empty_text_is_skipped_without_calls():
@@ -149,7 +175,7 @@ async def test_long_text_is_cut_for_embedding():
 
     await processor.process(1)
 
-    assert len(embedder.texts[0]) <= len(make_row().title) + len(GOOD.summary) + EMBEDDING_ARTICLE_CHARS + 4
+    assert len(embedder.texts[-1]) <= len(make_row().title) + len(GOOD.summary) + EMBEDDING_ARTICLE_CHARS + 4
 
 
 async def test_already_processed_news_costs_nothing():
@@ -215,7 +241,7 @@ async def test_refusal_twice_indexes_without_summary():
     assert repo.saved["summary"] is None and repo.saved["dim"] == 1024 and repo.assessment is None
     assert repo.note == "выжимки нет: опять не JSON"
     # вектор считается по заголовку и тексту, статья попадает в поиск
-    assert embedder.texts[0].startswith("Льготный лизинг для машиностроения\n\n")
+    assert embedder.texts[-1].startswith("Льготный лизинг для машиностроения\n\n")
 
 
 async def test_auth_error_releases_news_and_stops():
@@ -275,52 +301,147 @@ async def test_failed_check_saves_unchecked_summary():
     assert repo.saved["summary"] == GOOD.summary and repo.assessment.summary_check is None
 
 
-async def test_official_source_adds_factor():
-    small = Annotation(summary="Банк России опубликовал мониторинг ставок.", industry_codes=["finance"],
-                       flags=["macro"], reasons=["Данные о ставках по вкладам."])
+def annotation(answers: Answers, regions=None, topics=()) -> Annotation:
+    return Annotation(summary="Выжимка.", industry_codes=["other"], answers=answers, reasons=["Причина."],
+                      topics=list(topics), regions=regions)
+
+
+async def test_official_source_adds_point():
+    figures = Answers(reach="country", economy="direct", figures=True)
     repo = FakeRepo(make_row(source_trust="official"))
-    processor, _ = make_processor(repo, FakeEmbedder(), FakeAnnotator(small))
+    processor, _ = make_processor(repo, FakeEmbedder(), FakeAnnotator(annotation(figures)))
 
     await processor.process(1)
 
-    assert repo.assessment.factors == ["macro", "official"] and repo.assessment.priority == "medium"
+    assert "official" in repo.assessment.factors
+    assert repo.assessment.score == score(figures, official=False).general + 1
 
 
-async def test_region_without_region_places_is_dropped():
-    roads = Annotation(summary="Правительство выделит средства на дороги в Дагестане.", industry_codes=["construction"],
-                       flags=["government", "region", "scale"], reasons=["Решение правительства."])
-    repo = FakeRepo(make_row())
-    processor, _ = make_processor(repo, FakeEmbedder(), FakeAnnotator(roads))
-
-    await processor.process(1)
-
-    assert repo.assessment.factors == ["government", "scale"]
-
-
-async def test_region_with_region_places_is_kept():
-    debt = Annotation(summary="Тюменская область увеличит госдолг.", industry_codes=["macro"],
-                      flags=["government", "region"], reasons=["Бюджет региона."])
-    row = make_row(content="Власти Тюменской области планируют выпустить облигации. " * 10)
+async def test_places_are_offered_to_model_and_only_confirmed_are_kept():
+    # Екатеринбург упомянут случайно: модель оставляет только Тюменскую область
+    row = make_row(title="Тюменская область увеличит госдолг",
+                   content="Власти Тюменской области выпустят облигации. Эксперт из Екатеринбурга оценил план. " * 5)
+    regional = Answers(authority="regional", reach="region", economy="direct")
     repo = FakeRepo(row)
-    processor, _ = make_processor(repo, FakeEmbedder(), FakeAnnotator(debt))
+    annotator = FakeAnnotator(annotation(regional, regions=["72"]))
+    processor, _ = make_processor(repo, FakeEmbedder(), annotator)
 
     await processor.process(1)
 
-    assert repo.assessment.factors == ["government", "region"] and repo.assessment.priority == "high"
+    assert annotator.places == [{"72": "Тюменская область", "66": "Свердловская область"}]
+    assert repo.regions == ["72"]
+    # решение властей региона важнее для самого региона, чем для всех
+    assert repo.assessment.score_local > repo.assessment.score
 
 
-@pytest.mark.parametrize("factors, expected", [
-    (["government", "scale"], "high"),
-    (["region", "scale"], "high"),
-    # мировые рынки и показатели без решения властей или региона: не выше среднего
-    (["macro", "scale", "official"], "medium"),
-    (["region", "private"], "low"),
-    (["macro", "official"], "medium"),
-    (["official"], "low"),
-    ([], "low"),
+async def test_model_cannot_add_region_without_places():
+    # «дороги в Дагестане»: в тексте Дагестан, модель отвечает Свердловской областью – она не из мест статьи
+    row = make_row(title="Дороги в Дагестане", content="Правительство выделит средства на дороги в Дагестане. " * 10)
+    repo = FakeRepo(row)
+    annotator = FakeAnnotator(annotation(FEDERAL, regions=[]))
+    processor, _ = make_processor(repo, FakeEmbedder(), annotator)
+
+    await processor.process(1)
+
+    assert annotator.places == [{"05": "Республика Дагестан"}]
+    assert repo.regions == []
+
+
+async def test_article_without_places_gets_source_region():
+    row = make_row(title="Возле кольцевой фура снесла внедорожник",
+                   content="Авария произошла утром, пострадавших нет, движение затруднено. " * 10, source_region="66")
+    repo = FakeRepo(row)
+    processor, _ = make_processor(repo, FakeEmbedder(),
+                                  FakeAnnotator(annotation(Answers(reach="object", trivia=True))))
+
+    await processor.process(1)
+
+    assert repo.regions == ["66"]
+    assert repo.assessment.score == 1
+
+
+async def test_abroad_news_has_no_regions_and_low_score():
+    abroad = Answers(reach="country", economy="direct", figures=True, abroad="only")
+    row = make_row(title="Индекс настроений потребителей в США вырос",
+                   content="Индекс потребительских настроений в США в ноябре неожиданно вырос. " * 10, source_region="66")
+    repo = FakeRepo(row)
+    processor, _ = make_processor(repo, FakeEmbedder(), FakeAnnotator(annotation(abroad)))
+
+    await processor.process(1)
+
+    assert repo.regions == [] and repo.assessment.abroad == "only"
+    assert repo.assessment.score <= 3 and "abroad_only" in repo.assessment.factors
+
+
+async def test_without_model_regions_come_from_places():
+    row = make_row(title="В Екатеринбурге открыли сквер", content="Новый сквер открыли в центре Екатеринбурга. " * 10)
+    repo = FakeRepo(row)
+    processor, _ = make_processor(repo, FakeEmbedder(), None)
+
+    await processor.process(1)
+
+    assert repo.regions == ["66"] and repo.assessment is None
+
+
+async def test_new_topic_is_added_and_same_topic_is_reused():
+    repo = FakeRepo(make_row())
+    processor, _ = make_processor(repo, FakeEmbedder(),
+                                  FakeAnnotator(annotation(FEDERAL, topics=["льготный лизинг", "льготный лизинг"])))
+
+    await processor.process(1)
+
+    assert repo.topics == {"льготный лизинг": 1} and repo.assessment.topic_ids == [1]
+
+
+async def test_close_topic_is_merged_and_far_topic_is_new():
+    repo = FakeRepo(make_row(), similarity=0.9)
+    repo.topics = {"цены на топливо": 7}
+    processor, _ = make_processor(repo, FakeEmbedder(),
+                                  FakeAnnotator(annotation(FEDERAL, topics=["стоимость топлива"])))
+    await processor.process(1)
+    assert repo.assessment.topic_ids == [7] and "стоимость топлива" not in repo.topics
+
+    far = FakeRepo(make_row(), similarity=0.5)
+    far.topics = {"цены на топливо": 7}
+    processor, _ = make_processor(far, FakeEmbedder(), FakeAnnotator(annotation(FEDERAL, topics=["непогода"])))
+    await processor.process(1)
+    assert far.assessment.topic_ids == [far.topics["непогода"]] and far.topics["непогода"] != 7
+
+
+@pytest.mark.parametrize("answers, general, local", [
+    # беседки во дворе: мелочь и для всех, и для своего региона
+    (Answers(reach="object", trivia=True), 1, 2),
+    # решение правительства РФ об экономике
+    (Answers(authority="federal", reach="country", economy="direct"), 9, 10),
+    # цены на бензин в городе: важнее для своего региона
+    (Answers(reach="city", economy="direct"), 3, 6),
+    # решение властей региона об экономике
+    (Answers(authority="regional", reach="region", economy="direct"), 5, 10),
+    # непогода с разрушениями в городе
+    (Answers(reach="city", economy="indirect"), 2, 5),
+    # показатели США: Россию не касаются
+    (Answers(reach="country", economy="direct", figures=True, abroad="only"), 3, 3),
+    # цены на нефть: за рубежом, но влияют на Россию
+    (Answers(reach="country", economy="direct", abroad="affects_russia"), 6, 7),
+    # указ без связи с экономикой: не выше 5
+    (Answers(authority="federal", reach="country"), 5, 5),
 ])
-def test_priority_by_factors(factors, expected):
-    assert priority(factors) == expected
+def test_scores(answers, general, local):
+    result = score(answers, official=False)
+    assert (result.general, result.local) == (general, local)
+
+
+@pytest.mark.parametrize("value, expected", [(10, "high"), (7, "high"), (6, "medium"), (4, "medium"), (3, "low")])
+def test_band(value, expected):
+    assert score(Answers(), False).band == "low"
+    from app.priority import band
+    assert band(value) == expected
+
+
+def test_answers_from_old_flags():
+    answers = answers_from_v1(["government", "scale"])
+    assert (answers.authority, answers.reach, answers.economy) == ("federal", "country", "direct")
+    assert answers_from_v1(["region", "private"]).trivia is True
 
 
 def test_check_without_issues_counts_as_ok():
@@ -338,29 +459,46 @@ async def test_without_gigachat_only_vector_is_saved():
     assert repo.assessment is None
 
 
-FLAGS = {"government": True, "macro": True, "region": False, "scale": True, "private": False,
-         "reasons": ["Решение Банка России.", " "]}
+ANSWER = {"authority": "federal", "reach": "country", "economy": "direct", "figures": True, "abroad": "no",
+          "trivia": False, "topics": ["Ключевая ставка.", "ключевая  ставка"], "reasons": ["Решение Банка России.", " "]}
 
 
 def test_unknown_industry_is_dropped():
-    raw = json.dumps({"summary": "Ставка сохранена.", "industry_codes": ["finance", "space", "finance"], **FLAGS})
+    raw = json.dumps({"summary": "Ставка сохранена.", "industry_codes": ["finance", "space", "finance"], **ANSWER})
 
     annotation = parse_annotation(raw, INDUSTRIES)
     assert annotation.industry_codes == ["finance"]
-    assert annotation.flags == ["government", "macro", "scale"] and annotation.reasons == ["Решение Банка России."]
+    assert annotation.answers == Answers(authority="federal", reach="country", economy="direct", figures=True)
+    assert annotation.reasons == ["Решение Банка России."]
+    # одинаковые темы в разном написании сводятся в одну
+    assert annotation.topics == ["ключевая ставка"] and annotation.regions is None
+
+
+def test_regions_are_mapped_from_place_names():
+    raw = json.dumps({"summary": "Ставка сохранена.", "industry_codes": ["finance"], **ANSWER,
+                      "regions": ["Тюменская область", "Москва"]})
+
+    annotation = parse_annotation(raw, INDUSTRIES, {"72": "Тюменская область", "66": "Свердловская область"})
+    assert annotation.regions == ["72"]
+
+
+def test_clean_topic():
+    assert clean_topic(" «Цены на топливо». ") == "цены на топливо"
 
 
 def test_only_unknown_industries_is_bad_response():
-    raw = json.dumps({"summary": "Ставка сохранена.", "industry_codes": ["space"], **FLAGS})
+    raw = json.dumps({"summary": "Ставка сохранена.", "industry_codes": ["space"], **ANSWER})
 
     with pytest.raises(BadResponseError):
         parse_annotation(raw, INDUSTRIES)
 
 
 @pytest.mark.parametrize("raw", [None, "", "не JSON",
-                                 json.dumps({"summary": "  ", "industry_codes": ["finance"], **FLAGS}),
-                                 json.dumps({"industry_codes": ["finance"], **FLAGS}),
-                                 json.dumps({"summary": "Ставка сохранена.", "industry_codes": ["finance"]})])
+                                 json.dumps({"summary": "  ", "industry_codes": ["finance"], **ANSWER}),
+                                 json.dumps({"industry_codes": ["finance"], **ANSWER}),
+                                 json.dumps({"summary": "Ставка сохранена.", "industry_codes": ["finance"]}),
+                                 json.dumps({"summary": "Ставка.", "industry_codes": ["finance"],
+                                             **{**ANSWER, "reach": "galaxy"}})])
 def test_broken_answer_is_bad_response(raw):
     with pytest.raises(BadResponseError):
         parse_annotation(raw, INDUSTRIES)

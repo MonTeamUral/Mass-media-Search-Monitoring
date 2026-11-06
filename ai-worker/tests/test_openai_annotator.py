@@ -28,7 +28,8 @@ def completion(content: str, finish_reason: str = "stop") -> dict:
             "usage": {"total_tokens": 321}}
 
 
-FLAGS = {"government": True, "macro": True, "region": False, "scale": True, "private": False}
+FLAGS = {"authority": "federal", "reach": "country", "economy": "direct", "figures": True, "abroad": "no",
+         "trivia": False, "topics": ["ключевая ставка"]}
 
 
 async def test_parses_answer_and_sends_schema_with_industries():
@@ -39,11 +40,27 @@ async def test_parses_answer_and_sends_schema_with_industries():
     annotation, tokens = await annotator.annotate("Ставка", "текст статьи", "Банк России (официальный источник)")
 
     assert annotation.industry_codes == ["finance"] and tokens == 321
-    assert annotation.flags == ["government", "macro", "scale"]
+    assert (annotation.answers.authority, annotation.answers.figures) == ("federal", True)
+    assert annotation.topics == ["ключевая ставка"] and annotation.regions is None
     schema = requests[0]["response_format"]["json_schema"]["schema"]
     assert schema["properties"]["industry_codes"]["items"]["enum"] == ["finance", "other"]
-    assert "Свердловская область" in requests[0]["messages"][0]["content"]
+    # мест в статье нет: модель о регионах не спрашивают
+    assert "regions" not in schema["properties"]
     assert requests[0]["messages"][1]["content"].startswith("Источник: Банк России (официальный источник)")
+
+
+async def test_places_go_to_schema_and_request():
+    answer = json.dumps({"summary": "Тюмень выпустит облигации.", "industry_codes": ["finance"], **FLAGS,
+                         "regions": ["Тюменская область"], "reasons": ["Госдолг региона."]})
+    annotator, requests = annotator_answering(200, completion(answer))
+
+    annotation, _ = await annotator.annotate("Облигации", "текст", "ТАСС (СМИ)",
+                                             places={"72": "Тюменская область", "66": "Свердловская область"})
+
+    assert annotation.regions == ["72"]
+    schema = requests[0]["response_format"]["json_schema"]["schema"]
+    assert schema["properties"]["regions"]["items"]["enum"] == ["Тюменская область", "Свердловская область"]
+    assert "Места статьи (для regions): Тюменская область; Свердловская область." in requests[0]["messages"][1]["content"]
 
 
 async def test_feedback_from_check_goes_to_model():
