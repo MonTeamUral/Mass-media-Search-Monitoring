@@ -1,56 +1,148 @@
-"""Приоритет новости для аналитика министерства: баллы за признаки.
+"""Приоритет новости по шкале 1–10: общий и для региона статьи.
 
-Признаки отмечает модель, отвечая «да/нет» на вопросы о новости (llm.py), а надежность источника берется
-из sources.trust. Сама модель ставит приоритет плохо: на настоящих статьях она почти всем давала «средний».
-На простые вопросы она отвечает надежнее, а итог считается здесь по правилам, которые легко поменять.
+Модель отвечает на вопросы о новости выбором из ступеней (llm.py), а итог считается здесь по правилам, которые
+легко поменять. Сама модель ставит оценку плохо: на настоящих статьях она почти всем давала «средний», а при
+вопросах «да/нет» признак «мелочь» стоял у половины статей и топил важное (#30, п.10).
 
-Принцип: высокий приоритет – решения российских властей и Банка России и заметные события в регионе
-министерства; средний – показатели, рынки, крупные компании и отрасли; низкий – мелочи и частные истории.
-Высокий требует признака government или region: без этого правила высокий получали мировые новости
-(«Трамп объяснил падение цен на нефть»), которые модель отмечала как макропоказатели с большим масштабом.
+Два балла:
+- общий (priority_score) – важность для всех: решения федеральных властей и события масштаба страны;
+  региональные и городские события дают мало;
+- для региона (priority_score_local) – важность для тех, чей регион есть в news.regions: решения властей
+  региона и события в городе весят почти как федеральные.
+
+Ответы модели хранятся в news.priority_answers: после смены весов баллы пересчитываются без модели
+(python -m app.backfill).
 """
 
-import re
+from dataclasses import dataclass
 
-GOVERNMENT = "government"  # решение или инициатива российских властей, налоговой или Банка России
-MACRO = "macro"            # макропоказатели и прогнозы по России: инфляция, ВВП, ставка, занятость, бюджет
-REGION = "region"          # событие в регионе министерства (settings.priority_region) или прямо его касается
-SCALE = "scale"            # целая отрасль, системообразующая компания или сотни тысяч людей
-PRIVATE = "private"        # мелочь: частная история, советы, реклама, продажа отдельного объекта
-OFFICIAL = "official"      # источник – госорган или регулятор (sources.trust)
+# ступени ответов модели (значения в JSON-схеме ответа)
+AUTHORITY = ("none", "municipal", "regional", "federal")
+REACH = ("person", "object", "city", "region", "country")
+ECONOMY = ("none", "indirect", "direct")
+ABROAD = ("no", "affects_russia", "only")
 
-# признаки, которые отмечает модель
-MODEL_FLAGS = (GOVERNMENT, MACRO, REGION, SCALE, PRIVATE)
+OFFICIAL = "official"  # источник – госорган или регулятор (sources.trust)
 
-WEIGHTS = {GOVERNMENT: 2, MACRO: 2, REGION: 2, SCALE: 2, OFFICIAL: 1, PRIVATE: -4}
-HIGH_FROM = 4
-MEDIUM_FROM = 2
-# без одного из этих признаков приоритет не выше среднего
-HIGH_NEEDS = (GOVERNMENT, REGION)
+BASE = 1
+GENERAL_POINTS = {
+    "authority": {"none": 0, "municipal": 0, "regional": 1, "federal": 3},
+    "reach": {"person": 0, "object": 0, "city": 0, "region": 1, "country": 3},
+}
+LOCAL_POINTS = {
+    "authority": {"none": 0, "municipal": 2, "regional": 3, "federal": 3},
+    "reach": {"person": 0, "object": 1, "city": 3, "region": 4, "country": 4},
+}
+ECONOMY_POINTS = {"none": 0, "indirect": 1, "direct": 2}
+FIGURES_POINTS = 1
+OFFICIAL_POINTS = 1
 
-# Признак region модель ставит и статьям про другие регионы («дороги в Дагестане»), поэтому он остается,
-# только если в заголовке или начале статьи названы места региона. Список соответствует
-# settings.priority_region: если меняете регион там, поменяйте и его.
-REGION_WORDS = re.compile(
-    r"\b(свердловск|екатеринбург|нижн\w* тагил|каменск-уральск|первоуральск|верхн\w* пышм|ревд|асбест|"
-    r"серов|урал|урфо|челябинск|магнитогорск|златоуст|миасс|курган|тюмен|тобольск|перм[ьиск]|"
-    r"башкир|уф[аеыу]\b|стерлитамак|ханты-мансийск|югр|хмао|сургут|нижневартовск|ямал|янао|салехард|"
-    r"нов\w* уренго|ноябрьск)",
-    re.IGNORECASE,
-)
-REGION_CHECK_CHARS = 3000
+# Потолки: новость о загранице, которая Россию не касается, и которая на нее влияет; мелочь; новость
+# с косвенной связью с экономикой и без связи. На 81 статье qwen политика без экономики (комиссия по санкциям,
+# законопроект о вейпах) получала 8, а зарубежные рынки, которые модель считала влияющими на Россию, – 7
+ABROAD_MAX = 3
+ABROAD_AFFECTS_MAX = 6
+TRIVIA_MAX = 2
+INDIRECT_ECONOMY_MAX = 6
+NON_ECONOMY_MAX = 4
+
+# полосы для старого поля news.priority и для цвета в кабинете
+HIGH_FROM = 7
+MEDIUM_FROM = 4
 
 
-def confirm_region(flags: list[str], title: str, content: str) -> list[str]:
-    """Убирает признак region, если в статье не названо ни одно место региона."""
-    if REGION in flags and not REGION_WORDS.search(f"{title}\n{content[:REGION_CHECK_CHARS]}"):
-        return [flag for flag in flags if flag != REGION]
-    return flags
+@dataclass
+class Answers:
+    """Ответы модели о новости."""
+    authority: str = "none"
+    reach: str = "person"
+    economy: str = "none"
+    figures: bool = False
+    abroad: str = "no"
+    trivia: bool = False
+
+    def as_dict(self) -> dict:
+        return {"authority": self.authority, "reach": self.reach, "economy": self.economy,
+                "figures": self.figures, "abroad": self.abroad, "trivia": self.trivia}
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "Answers":
+        return cls(**{key: data[key] for key in cls().as_dict() if key in data})
 
 
-def priority(factors: list[str]) -> str:
-    """high, medium или low по сумме баллов признаков."""
-    score = sum(WEIGHTS[factor] for factor in factors)
-    if score >= HIGH_FROM and any(factor in factors for factor in HIGH_NEEDS):
-        return "high"
-    return "medium" if score >= MEDIUM_FROM else "low"
+@dataclass
+class Score:
+    general: int
+    local: int
+    # коды того, из чего сложились баллы: показываются в кабинете как «почему такой приоритет»
+    factors: list[str]
+
+    @property
+    def band(self) -> str:
+        """high, medium или low по общему баллу: для news.priority и старых клиентов."""
+        return band(self.general)
+
+
+def band(score: int) -> str:
+    return "high" if score >= HIGH_FROM else "medium" if score >= MEDIUM_FROM else "low"
+
+
+def _points(answers: Answers, table: dict, official: bool) -> int:
+    # у событий за рубежом решения властей и показатели – иностранные: баллов они не дают
+    domestic = answers.abroad == "no"
+    score = (BASE + (table["authority"][answers.authority] if domestic else 0) + table["reach"][answers.reach]
+             + ECONOMY_POINTS[answers.economy] + (FIGURES_POINTS if answers.figures and domestic else 0)
+             + (OFFICIAL_POINTS if official else 0))
+    caps = (
+        (ABROAD_MAX, answers.abroad == "only"),
+        (ABROAD_AFFECTS_MAX, answers.abroad == "affects_russia"),
+        (TRIVIA_MAX, answers.trivia),
+        (INDIRECT_ECONOMY_MAX, answers.economy == "indirect"),
+        (NON_ECONOMY_MAX, answers.economy == "none"),
+    )
+    for cap, applies in caps:
+        if applies:
+            score = min(score, cap)
+    return max(1, min(10, score))
+
+
+def factors(answers: Answers, official: bool) -> list[str]:
+    result = []
+    if answers.authority != "none":
+        result.append(f"authority_{answers.authority}")
+    if answers.reach in ("city", "region", "country"):
+        result.append(f"reach_{answers.reach}")
+    if answers.economy != "none":
+        result.append(f"economy_{answers.economy}")
+    if answers.figures:
+        result.append("figures")
+    if official:
+        result.append(OFFICIAL)
+    if answers.abroad != "no":
+        result.append(f"abroad_{answers.abroad}")
+    if answers.trivia:
+        result.append("trivia")
+    return result
+
+
+def score(answers: Answers, official: bool) -> Score:
+    """Общий балл, балл для региона статьи и признаки, из которых они сложились."""
+    return Score(
+        general=_points(answers, GENERAL_POINTS, official),
+        local=_points(answers, LOCAL_POINTS, official),
+        factors=factors(answers, official),
+    )
+
+
+# признаки старой разметки «да/нет» (версия 1): government, macro, region, scale, private, official
+def answers_from_v1(old_factors: list[str]) -> Answers:
+    """Примерные ответы для статей старой разметки, которые модель уже не переразметит (старше 3 дней)."""
+    flags = set(old_factors)
+    return Answers(
+        authority="federal" if "government" in flags else "none",
+        reach="country" if "scale" in flags else "city" if "region" in flags else "object",
+        economy="direct" if flags & {"government", "macro", "scale"} else "indirect",
+        figures="macro" in flags,
+        abroad="no",
+        trivia="private" in flags,
+    )

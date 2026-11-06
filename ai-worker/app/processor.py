@@ -1,17 +1,18 @@
-"""Обработка одной новости: выжимка и отрасли, сверка выжимки, приоритет, вектор, запись результата."""
+"""Обработка одной новости: выжимка, отрасли и темы, сверка выжимки, регионы, приоритет, вектор, запись результата."""
 
 import asyncio
 import enum
 import logging
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol, TypeVar
 
 from app.config import Settings
 from app.db import NewsRow
 from app.errors import AuthError, BadResponseError, PermanentError, TransientError
-from app.llm import Annotation, SummaryCheck
-from app.priority import OFFICIAL, confirm_region, priority
+from app.llm import ANNOTATION_VERSION, Annotation, SummaryCheck
+from app.priority import OFFICIAL, score
+from app.regions import article_regions, candidates
 
 logger = logging.getLogger(__name__)
 
@@ -22,14 +23,18 @@ T = TypeVar("T")
 
 
 class Repo(Protocol):
-    async def claim(self, news_id: int, include_unsummarized: bool) -> NewsRow | None: ...
+    async def claim(self, news_id: int, include_unsummarized: bool, version: int = 0) -> NewsRow | None: ...
     async def release(self, row: NewsRow) -> None: ...
     async def mark_skipped(self, news_id: int, reason: str) -> None: ...
     async def mark_failed(self, news_id: int, reason: str) -> None: ...
     async def save_indexed(
         self, news_id: int, summary: str | None, industry_codes: list[str],
-        embedding: list[float], embedding_model: str, assessment: "Assessment | None", note: str | None = None,
+        embedding: list[float], embedding_model: str, assessment: "Assessment | None", regions: list[str],
+        note: str | None = None,
     ) -> None: ...
+    async def topic_by_name(self, name: str) -> int | None: ...
+    async def nearest_topic(self, embedding: list[float]) -> tuple[int, str, float] | None: ...
+    async def add_topic(self, name: str, embedding: list[float]) -> int: ...
 
 
 class Embedder(Protocol):
@@ -39,8 +44,8 @@ class Embedder(Protocol):
 
 
 class Annotator(Protocol):
-    async def annotate(self, title: str, content: str, source: str,
-                       feedback: list[str] | None = None) -> tuple[Annotation, int]: ...
+    async def annotate(self, title: str, content: str, source: str, feedback: list[str] | None = None,
+                       places: dict[str, str] | None = None) -> tuple[Annotation, int]: ...
     async def verify(self, title: str, content: str, summary: str) -> tuple[SummaryCheck, int]: ...
 
 
@@ -54,13 +59,22 @@ class Outcome(enum.Enum):
 
 @dataclass
 class Assessment:
-    """Приоритет и сверка выжимки: пишутся в news вместе с выжимкой."""
+    """Приоритет, зарубежье, темы и сверка выжимки: пишутся в news вместе с выжимкой."""
+    # high, medium или low по общему баллу: старое поле news.priority
     priority: str
+    # баллы 1–10: общий и для региона статьи (app/priority.py)
+    score: int
+    score_local: int
+    # ответы модели, из которых сложились баллы
+    answers: dict
     reasons: list[str]
     factors: list[str]
+    abroad: str
     # ok или issues; None, если модель не ответила на сверку
     summary_check: str | None
     summary_issues: list[str]
+    topic_ids: list[int] = field(default_factory=list)
+    version: int = ANNOTATION_VERSION
 
 
 @dataclass
@@ -83,16 +97,20 @@ class Processor:
         annotator: Annotator | None,
         settings: Settings,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        region_names: dict[str, str] | None = None,
     ) -> None:
         self._repo = repo
         self._embedder = embedder
-        # None: ключа GigaChat нет, считаются только векторы
+        # None: модели нет, считаются только векторы и регионы по справочнику мест
         self._annotator = annotator
         self._settings = settings
         self._sleep = sleep
+        # код региона → название из таблицы regions: так места статьи называются модели
+        self._region_names = region_names or {}
 
     async def process(self, news_id: int) -> Result:
-        row = await self._repo.claim(news_id, include_unsummarized=self._annotator is not None)
+        row = await self._repo.claim(news_id, include_unsummarized=self._annotator is not None,
+                                     version=ANNOTATION_VERSION)
         if row is None:
             return Result(Outcome.ALREADY_DONE)
 
@@ -101,17 +119,23 @@ class Processor:
             await self._repo.mark_skipped(row.id, reason)
             return Result(Outcome.SKIPPED, reason)
 
+        found = candidates(row.title, row.content)
         try:
             annotation, assessment, tokens, note = None, None, 0, None
             if self._annotator is not None:
                 try:
-                    annotation, assessment, tokens = await self._annotate_and_check(row)
+                    annotation, assessment, tokens = await self._annotate_and_check(row, found)
                 except BadResponseError as exc:
                     # Модель дважды ответила не по схеме: так GigaChat отвечает на политические и военные темы,
                     # отказом текстом вместо JSON. Статья все равно попадает в поиск по вектору, без выжимки
                     # и приоритета; причина пишется в last_error, и догонялка не ставит статью в очередь снова
                     note = f"выжимки нет: {exc}"
                     logger.info("Новость %s: модель не составила выжимку, сохраняю без нее: %s", row.id, exc)
+            if annotation is not None:
+                answers = annotation.answers
+                regions = article_regions(found, annotation.regions, row.source_region, answers.abroad, answers.reach)
+            else:
+                regions = article_regions(found, None, row.source_region)
             summary = annotation.summary if annotation else None
             vectors = await self._with_retries(
                 lambda: self._embedder.embed([embedding_text(row, summary)])
@@ -123,6 +147,7 @@ class Processor:
                 vectors[0],
                 self._embedder.model,
                 assessment,
+                regions,
                 note,
             )
             return Result(Outcome.INDEXED, reason=note, tokens=tokens)
@@ -135,19 +160,20 @@ class Processor:
             await self._repo.mark_failed(row.id, reason)
             return Result(Outcome.FAILED, reason)
 
-    async def _annotate_and_check(self, row: NewsRow) -> tuple[Annotation, Assessment, int]:
-        """Разметка, сверка выжимки со статьей и приоритет.
+    async def _annotate_and_check(self, row: NewsRow, found: list[str]) -> tuple[Annotation, Assessment, int]:
+        """Разметка, сверка выжимки, приоритет и темы.
 
         Если сверка нашла в выжимке факты, которых нет в статье, выжимка пишется заново с этими замечаниями
         и сверяется еще раз. Сохраняется последний вариант, а оставшиеся расхождения видны в кабинете.
         """
-        annotation, tokens = await self._annotate(row)
+        places = {code: self._region_names[code] for code in found if code in self._region_names}
+        annotation, tokens = await self._annotate(row, places)
         check, spent = await self._verify(row, annotation.summary)
         tokens += spent
         if check is not None and not check.ok:
             logger.info("Новость %s: сверка нашла расхождения в выжимке, пишу заново: %s", row.id, check.issues)
             try:
-                annotation, spent = await self._annotate(row, check.issues)
+                annotation, spent = await self._annotate(row, places, check.issues)
             except BadResponseError as exc:
                 # новая выжимка не получилась: остается первая, с замечаниями сверки
                 logger.warning("Новость %s: новая выжимка не получилась, остается прежняя: %s", row.id, exc)
@@ -156,26 +182,48 @@ class Processor:
                 check, spent = await self._verify(row, annotation.summary)
                 tokens += spent
 
-        factors = (confirm_region(annotation.flags, row.title, row.content)
-                   + ([OFFICIAL] if row.source_trust == OFFICIAL else []))
+        result = score(annotation.answers, official=row.source_trust == OFFICIAL)
         assessment = Assessment(
-            priority=priority(factors),
+            priority=result.band,
+            score=result.general,
+            score_local=result.local,
+            answers=annotation.answers.as_dict(),
             reasons=annotation.reasons,
-            factors=factors,
+            factors=result.factors,
+            abroad=annotation.answers.abroad,
             summary_check=None if check is None else "ok" if check.ok else "issues",
             summary_issues=check.issues if check is not None else [],
+            topic_ids=await self._topic_ids(annotation.topics),
         )
         return annotation, assessment, tokens
 
-    async def _annotate(self, row: NewsRow, feedback: list[str] | None = None) -> tuple[Annotation, int]:
+    async def _topic_ids(self, names: list[str]) -> list[int]:
+        """Темы статьи в справочнике тем: то же название, близкое по смыслу название или новая тема."""
+        ids: list[int] = []
+        for name in names:
+            topic_id = await self._repo.topic_by_name(name)
+            if topic_id is None:
+                vector = (await self._with_retries(lambda: self._embedder.embed([name])))[0]
+                nearest = await self._repo.nearest_topic(vector)
+                if nearest and nearest[2] >= self._settings.topic_similarity:
+                    logger.info("Тема «%s» сведена к «%s» (близость %.2f)", name, nearest[1], nearest[2])
+                    topic_id = nearest[0]
+                else:
+                    topic_id = await self._repo.add_topic(name, vector)
+            if topic_id not in ids:
+                ids.append(topic_id)
+        return ids
+
+    async def _annotate(self, row: NewsRow, places: dict[str, str],
+                        feedback: list[str] | None = None) -> tuple[Annotation, int]:
         # кривой ответ модели повторяется один раз
         def call():
-            return self._annotator.annotate(row.title, row.content, row.source_label, feedback)
+            return self._annotator.annotate(row.title, row.content, row.source_label, feedback, places or None)
 
         try:
             return await self._with_retries(call)
         except BadResponseError as exc:
-            logger.info("Новость %s: кривой ответ GigaChat, повторяю: %s", row.id, exc)
+            logger.info("Новость %s: кривой ответ модели, повторяю: %s", row.id, exc)
             return await self._with_retries(call)
 
     async def _verify(self, row: NewsRow, summary: str) -> tuple[SummaryCheck | None, int]:

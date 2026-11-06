@@ -1,6 +1,7 @@
-"""Разметка статьи и сверка выжимки через GigaChat: запросы со строгой JSON-схемой.
+"""Разметка статьи и сверка выжимки через модель: запросы со строгой JSON-схемой.
 
-Разметка: выжимка, отрасли, признаки для приоритета (app/priority.py) и причины, почему новость важна.
+Разметка: выжимка, отрасли, темы, ответы для приоритета (app/priority.py), где событие (зарубежье), какие из
+мест статьи действительно ее касаются (app/regions.py) и причины, почему новость важна.
 Сверка: отдельный запрос проверяет, что все факты выжимки есть в статье. Проверено на 14 настоящих
 статьях: правильные выжимки прошли 14 из 14, выжимки с подмененной цифрой пойманы 12 из 12,
 с выдуманным фактом 14 из 14.
@@ -11,7 +12,8 @@
 import asyncio
 import json
 import logging
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, field
 
 import httpx
 from gigachat import GigaChat
@@ -26,7 +28,7 @@ from gigachat.exceptions import (
 
 from app.config import Settings
 from app.errors import AuthError, BadResponseError, PermanentError, TransientError
-from app.priority import MODEL_FLAGS
+from app.priority import ABROAD, AUTHORITY, ECONOMY, REACH, Answers
 
 logger = logging.getLogger(__name__)
 
@@ -34,40 +36,65 @@ logger = logging.getLogger(__name__)
 # Сверка видит ту же часть статьи, что и разметка
 MAX_ARTICLE_CHARS = 6000
 MAX_INDUSTRIES = 3
+MAX_TOPICS = 3
+MAX_TOPIC_CHARS = 60
 MAX_REASONS = 2
 TEMPERATURE = 0.1
+# версия вопросов разметки: при смене вопросов ai-worker переразмечает свежие статьи старой версии
+ANNOTATION_VERSION = 3
 
-SYSTEM_PROMPT = """Ты референт министерства экономики. Тебе дают экономическую новость и ее источник.
+SYSTEM_PROMPT = """Ты референт министерства экономики. Тебе дают новость и ее источник.
 Напиши выжимку из 2–3 предложений на русском языке: что произошло, главные цифры и факты.
 Только факты из статьи: не добавляй цифры, даты, названия, места, причины и прогнозы, которых в ней нет.
 Оценки и прогнозы пиши, только если они есть в статье, и указывай, чьи они.
 Выбери от 1 до 3 отраслей, к которым относится новость, строго из списка кодов ниже.
 Если ни одна отрасль не подходит, выбери other.
 
-Ответь на вопросы о новости (true или false), строго по тексту статьи:
-government – решение, закон, законопроект или инициатива российских властей (федеральных или региональных),
-налоговой или Банка России, которые меняют правила или условия для экономики, бизнеса или граждан России.
-Решения иностранных властей и международных организаций – это не government. Публикация статистики,
-мониторингов и обзоров – тоже не решение;
-macro – новость о макроэкономических показателях или прогнозах по России или ее регионам: инфляция, ВВП,
-ключевая ставка, занятость, доходы, бюджет, госдолг, курс рубля. Показатели других стран – не macro;
-region – событие происходит в регионе министерства или прямо его затрагивает. Регион: {region}.
-Другие регионы России и другие страны – это не region;
-scale – событие затрагивает целую отрасль или рынок России, системообразующую компанию или сотни тысяч людей
-в России. События за рубежом – scale, только если прямо влияют на российскую экономику (цены на нефть, санкции).
-Одна сеть магазинов или АЗС, одна партия продукции, отдельный банк или завод – это не масштаб;
-private – мелкое событие: частная история без общей темы, советы и обзоры для частных лиц, реклама или анонс,
-развлекательная новость, сделка или продажа отдельного объекта. Если частная история показывает общую
-проблему, которая касается многих людей (налоги, цены, зарплаты, ставки), это не private.
+Ответь на вопросы о новости строго по тексту статьи.
+authority – есть ли решение, закон, законопроект или инициатива властей России, которые меняют правила или условия
+для экономики, бизнеса или граждан, и какого уровня:
+none – нет (заявления, мнения, статистика, суды, уголовные дела, назначения без новых правил – тоже none);
+municipal – власти города или района; regional – власти субъекта РФ (губернатор, правительство или
+законодательное собрание области, края, республики); federal – президент, правительство, министерства
+и ведомства РФ, Госдума, Банк России, ФНС, ФАС. Решения иностранных властей – none.
+reach – кого в России затрагивает событие:
+person – отдельного человека или семью, частный случай; object – один дом, двор, улицу, объект, одну организацию
+или предприятие; city – жителей целого города или района; region – жителей всего региона или отрасль в регионе;
+country – всю страну, отрасль или рынок России, системообразующую компанию, сотни тысяч людей.
+economy – связь с экономикой (цены, тарифы, налоги, зарплаты, занятость, бизнес, инвестиции, бюджет, рынки,
+курс рубля, ставка, производство, торговля): none – нет; indirect – косвенная, последствия для экономики
+возможны, но новость не о них; direct – новость прямо об экономике.
+figures – true, если в статье есть официальные показатели или прогнозы по России или ее регионам: инфляция,
+ВВП, ставка, занятость, доходы, бюджет, госдолг, курс рубля.
+abroad – где событие: no – в России; affects_russia – за рубежом, и в статье прямо сказано, как это скажется
+на России (санкции против России, цены на нефть для российского бюджета, торговля с Россией); only – за рубежом,
+а о последствиях для России в статье не сказано: зарубежные биржи, курсы валют к доллару и евро, показатели
+и компании других стран, политика других стран.
+trivia – true, если это мелочь: развлечение, курьез, светская хроника, советы и тесты для частных лиц, реклама
+или анонс, история из жизни, криминальная или бытовая история без последствий для многих людей. Новость
+о ценах, налогах, зарплатах, увольнениях или работе предприятий – не мелочь, даже если рассказана через
+частную историю.
 Примеры:
-«Росстат опубликовал данные о безработице за сентябрь» – government false, macro true, scale false, private false.
-«Правительство продлило льготную ипотеку на 2027 год» – government true, scale true, private false.
-«Жители жалуются на новые штрафы, введенные законом» – government true, scale true, private false.
-«Фермер рассказал, почему дорожает молоко» – government false, scale false, private true.
-«Сеть пекарен в Челябинске подняла цены на хлеб» – region true, scale false, private false.
-«Небольшой завод в Тюмени купил новый станок» – region true, scale false, private true.
-«Казахстан построит три новых аэропорта» – government false, macro false, region false, scale false.
-Регион министерства нужен только для этих вопросов: не упоминай его в выжимке, если его нет в статье.
+«Правительство продлило льготную ипотеку на 2027 год» – authority federal, reach country, economy direct.
+«Росстат опубликовал данные о безработице за сентябрь» – authority none, reach country, economy direct, figures true.
+«В Екатеринбурге выросли цены на бензин» – authority none, reach city, economy direct, trivia false.
+«Губернатор утвердил налоговые льготы для заводов области» – authority regional, reach region, economy direct.
+«Во дворе ЖК в Тюмени установили беседки» – authority none, reach object, economy none, trivia true.
+«Ураган повалил деревья и сорвал крыши в Перми» – authority none, reach city, economy indirect, trivia false.
+«Индекс потребительских настроений в США вырос» – abroad only.
+«Акции компаний Маска подорожали», «Биткоин подешевел», «Импорт нефти в США вырос» – abroad only.
+«Монголия завершит реконструкцию ТЭЦ» – abroad only.
+«Цены на нефть обвалились, это ударит по доходам бюджета России» – abroad affects_russia, reach country,
+economy direct.
+«Курс доллара на Мосбирже поднялся выше 82 рублей» – abroad no, reach country, economy direct.
+«Певец получил сотни штрафов» – authority none, reach person, economy none, trivia true.
+
+topics – 1–3 темы новости. Каждая тема – 1–3 слова в именительном падеже, без мест, дат, имен людей и названий
+компаний, такая, чтобы под нее подошли и другие похожие новости. Например: «цены на топливо», «непогода»,
+«льготная ипотека», «кибератаки», «рынок труда», «ключевая ставка», «благоустройство», «ДТП».
+regions – отвечай, только если в запросе перечислены места статьи: оставь те, где произошло событие или на которые
+оно прямо влияет. Место, упомянутое случайно (спортивный клуб, место рождения человека, название компании),
+не выбирай.
 В reasons назови 1–2 коротких конкретных причины, почему новость важна для министерства или почему нет,
 по фактам статьи.
 
@@ -95,9 +122,12 @@ VERIFY_SCHEMA = {
 class Annotation:
     summary: str
     industry_codes: list[str]
-    # признаки для приоритета, на которые модель ответила «да» (app/priority.py)
-    flags: list[str]
+    # ответы на вопросы для приоритета (app/priority.py)
+    answers: Answers
     reasons: list[str]
+    topics: list[str] = field(default_factory=list)
+    # коды регионов, которые модель оставила из мест статьи; None – мест не было, модель не спрашивали
+    regions: list[str] | None = None
 
 
 @dataclass
@@ -106,59 +136,97 @@ class SummaryCheck:
     issues: list[str]
 
 
-def response_schema(industry_codes: list[str]) -> dict:
+def response_schema(industry_codes: list[str], place_names: list[str] | None = None) -> dict:
+    properties = {
+        "summary": {"type": "string"},
+        "industry_codes": {
+            "type": "array",
+            "items": {"type": "string", "enum": industry_codes},
+            "minItems": 1,
+            "maxItems": MAX_INDUSTRIES,
+        },
+        "authority": {"type": "string", "enum": list(AUTHORITY)},
+        "reach": {"type": "string", "enum": list(REACH)},
+        "economy": {"type": "string", "enum": list(ECONOMY)},
+        "figures": {"type": "boolean"},
+        "abroad": {"type": "string", "enum": list(ABROAD)},
+        "trivia": {"type": "boolean"},
+        "topics": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": MAX_TOPICS},
+    }
+    if place_names:
+        properties["regions"] = {"type": "array", "items": {"type": "string", "enum": place_names}}
+    properties["reasons"] = {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": MAX_REASONS}
     return {
         "type": "object",
-        "properties": {
-            "summary": {"type": "string"},
-            "industry_codes": {
-                "type": "array",
-                "items": {"type": "string", "enum": industry_codes},
-                "minItems": 1,
-                "maxItems": MAX_INDUSTRIES,
-            },
-            **{flag: {"type": "boolean"} for flag in MODEL_FLAGS},
-            "reasons": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": MAX_REASONS},
-        },
-        "required": ["summary", "industry_codes", *MODEL_FLAGS, "reasons"],
+        "properties": properties,
+        "required": list(properties),
         "additionalProperties": False,
     }
 
 
-def parse_annotation(raw: str | None, industries: dict[str, str]) -> Annotation:
-    """Разбирает ответ модели и оставляет только отрасли из справочника."""
+def clean_topic(topic: str) -> str:
+    """Тема в одном виде: строчные буквы, ё как е, без кавычек и точек, одиночные пробелы."""
+    topic = re.sub(r"[«»\"'“”.,;:!?()]", " ", topic.lower().replace("ё", "е"))
+    return re.sub(r"\s+", " ", topic).strip()[:MAX_TOPIC_CHARS]
+
+
+def parse_annotation(raw: str | None, industries: dict[str, str],
+                     places: dict[str, str] | None = None) -> Annotation:
+    """Разбирает ответ модели: отрасли только из справочника, регионы только из мест статьи.
+
+    places – места статьи, о которых спрашивали модель: код региона → название.
+    """
     if not raw:
-        raise BadResponseError("GigaChat вернул пустой ответ")
+        raise BadResponseError("модель вернула пустой ответ")
     try:
         data = json.loads(raw)
         summary = str(data["summary"]).strip()
         codes = list(dict.fromkeys(str(code) for code in data["industry_codes"]))
-        flags = [flag for flag in MODEL_FLAGS if data[flag] is True]
+        answers = Answers(
+            authority=str(data["authority"]),
+            reach=str(data["reach"]),
+            economy=str(data["economy"]),
+            figures=data["figures"] is True,
+            abroad=str(data["abroad"]),
+            trivia=data["trivia"] is True,
+        )
+        topics = list(dict.fromkeys(clean_topic(str(topic)) for topic in data.get("topics") or []))
         reasons = [str(reason).strip() for reason in data["reasons"] if str(reason).strip()][:MAX_REASONS]
+        chosen = [str(name) for name in data.get("regions") or []]
     except (json.JSONDecodeError, KeyError, TypeError) as exc:
-        raise BadResponseError(f"ответ GigaChat не по схеме: {exc!r}") from exc
+        raise BadResponseError(f"ответ модели не по схеме: {exc!r}") from exc
+
+    if (answers.authority not in AUTHORITY or answers.reach not in REACH or answers.economy not in ECONOMY
+            or answers.abroad not in ABROAD):
+        raise BadResponseError(f"ответ модели не по схеме: {answers}")
 
     unknown = [code for code in codes if code not in industries]
     if unknown:
-        logger.warning("GigaChat вернул отрасли не из справочника, они отброшены: %s", unknown)
+        logger.warning("Модель вернула отрасли не из справочника, они отброшены: %s", unknown)
     codes = [code for code in codes if code in industries][:MAX_INDUSTRIES]
 
     if not summary:
-        raise BadResponseError("GigaChat вернул пустую выжимку")
+        raise BadResponseError("модель вернула пустую выжимку")
     if not codes:
-        raise BadResponseError("GigaChat не выбрал ни одной отрасли из справочника")
-    return Annotation(summary=summary, industry_codes=codes, flags=flags, reasons=reasons)
+        raise BadResponseError("модель не выбрала ни одной отрасли из справочника")
+
+    regions = None
+    if places:
+        by_name = {name.lower(): code for code, name in places.items()}
+        regions = [by_name[name.lower()] for name in chosen if name.lower() in by_name]
+    return Annotation(summary=summary, industry_codes=codes, answers=answers, reasons=reasons,
+                      topics=[topic for topic in topics if topic][:MAX_TOPICS], regions=regions)
 
 
 def parse_check(raw: str | None) -> SummaryCheck:
     if not raw:
-        raise BadResponseError("GigaChat вернул пустой ответ на сверку")
+        raise BadResponseError("модель вернула пустой ответ на сверку")
     try:
         data = json.loads(raw)
         issues = [str(issue).strip() for issue in data["issues"] if str(issue).strip()]
         ok = data["ok"] is True
     except (json.JSONDecodeError, KeyError, TypeError) as exc:
-        raise BadResponseError(f"ответ GigaChat на сверку не по схеме: {exc!r}") from exc
+        raise BadResponseError(f"ответ модели на сверку не по схеме: {exc!r}") from exc
     # «ok: false» без единого замечания показать нечего: считаем, что расхождений нет
     return SummaryCheck(ok=ok or not issues, issues=[] if ok else issues)
 
@@ -167,8 +235,11 @@ def article_text(title: str, content: str) -> str:
     return f"{title}\n\n{content[:MAX_ARTICLE_CHARS]}"
 
 
-def annotation_request(title: str, content: str, source: str, feedback: list[str] | None) -> str:
+def annotation_request(title: str, content: str, source: str, feedback: list[str] | None,
+                       places: dict[str, str] | None = None) -> str:
     text = f"Источник: {source}\n\n{article_text(title, content)}"
+    if places:
+        text += "\n\nМеста статьи (для regions): " + "; ".join(places.values()) + "."
     if feedback:
         # сверка нашла в прошлой выжимке факты, которых нет в статье
         text += ("\n\nВ прошлой выжимке этой статьи проверка нашла ошибки: " + "; ".join(feedback)
@@ -185,22 +256,23 @@ class BaseAnnotator:
 
     def __init__(self, settings: Settings, industries: dict[str, str]) -> None:
         self._industries = industries
-        self._schema = response_schema(list(industries))
         self._system = SYSTEM_PROMPT.format(
-            region=settings.priority_region,
             industries="\n".join(f"{code}: {name}" for code, name in industries.items()),
         )
         self._semaphore = asyncio.Semaphore(settings.gigachat_max_concurrency)
 
-    async def annotate(self, title: str, content: str, source: str,
-                       feedback: list[str] | None = None) -> tuple[Annotation, int]:
-        """Выжимка, отрасли, признаки и причины приоритета и число потраченных токенов.
+    async def annotate(self, title: str, content: str, source: str, feedback: list[str] | None = None,
+                       places: dict[str, str] | None = None) -> tuple[Annotation, int]:
+        """Выжимка, отрасли, темы, ответы и причины приоритета, регионы и число потраченных токенов.
 
         feedback – расхождения, которые сверка нашла в прошлой выжимке этой статьи.
+        places – места статьи по справочнику (app/regions.py): код региона → название.
         """
-        raw, tokens = await self._complete(self._system, annotation_request(title, content, source, feedback),
-                                           "annotation", self._schema)
-        return parse_annotation(raw, self._industries), tokens
+        schema = response_schema(list(self._industries), list(places.values()) if places else None)
+        raw, tokens = await self._complete(
+            self._system, annotation_request(title, content, source, feedback, places), "annotation", schema
+        )
+        return parse_annotation(raw, self._industries, places), tokens
 
     async def verify(self, title: str, content: str, summary: str) -> tuple[SummaryCheck, int]:
         """Сверка выжимки со статьей и число потраченных токенов."""
