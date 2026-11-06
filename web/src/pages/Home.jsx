@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useApp } from '../AppContext.jsx';
-import { PERIODS, TOPIC_GROUPS } from '../data.js';
-import { fetchOverview, formatDate, formatTime, isoDate, useLive } from '../live.jsx';
+import { PERIODS } from '../data.js';
+import { fetchOverview, fetchTopics, formatDate, formatTime, isoDate, useLive } from '../live.jsx';
 import { downloadReport } from '../report/download.js';
 import EventList from '../components/EventList.jsx';
 import Icon from '../components/Icon.jsx';
 import InstallCard from '../components/InstallCard.jsx';
+import NewsMap from '../components/NewsMap.jsx';
 
 const KEY_EVENTS = 5;
 // в сводку за прошлый день идут самые важные статьи дня, а не все сотни
@@ -25,16 +26,26 @@ function periodRange(id) {
 }
 const rangeLabel = ({ from, to }) => (isoDate(from) === isoDate(to) ? formatDate(from) : `${formatDate(from)} - ${formatDate(to)}`);
 
-const EMPTY_OVERVIEW = { total: 0, high: 0, keyEvents: [], trends: [], days: [], loading: true, error: null };
-const CATEGORIES = TOPIC_GROUPS.filter((group) => group.category);
+const EMPTY_OVERVIEW = {
+  total: 0, high: 0, region: null, keyEvents: [], regionEvents: [], countryEvents: [], trends: [], days: [],
+  loading: true, error: null,
+};
+// категории – самые частые темы периода, их выделяет система
+const CATEGORIES_LIMIT = 8;
 const formatNumber = (value) => value.toLocaleString('ru-RU');
 
 export default function Home() {
   const { notify } = useApp();
   const live = useLive();
   const [periodId, setPeriodId] = useState(PERIODS[0].id);
-  // выбранная категория; null значит «Все»
+  // выбранная категория – тема {id, name}; null значит «Все»
   const [category, setCategory] = useState(null);
+  const [categories, setCategories] = useState([]);
+  // отбор для карты событий: тот же период и тема, приоритет карта выбирает сама
+  const mapFilter = useMemo(
+    () => ({ ...periodRange(periodId), topicIds: category ? [category.id] : [] }),
+    [periodId, category],
+  );
   // какая сводка сейчас готовится к скачиванию: id периода или дата из архива
   const [preparing, setPreparing] = useState(null);
   const trendsRef = useRef(null);
@@ -46,18 +57,28 @@ export default function Home() {
     if (!live.version) return undefined;
     let cancelled = false;
     setOverview((current) => ({ ...current, loading: true }));
-    const topics = category ? category.items : [];
-    fetchOverview({ ...periodRange(periodId), topics, key_events: KEY_EVENTS }, live.industries)
+    const topicIds = category ? [category.id] : [];
+    fetchOverview({ ...periodRange(periodId), topicIds, key_events: KEY_EVENTS }, live.industries)
       .then((data) => !cancelled && setOverview({ ...data, loading: false, error: null }))
       .catch((error) => !cancelled && setOverview((current) => ({ ...current, loading: false, error: error.message })));
     return () => { cancelled = true; };
   }, [periodId, category, live.version, live.industries]);
 
-  // «Сначала важное»: ключевые события – с высоким приоритетом, внутри приоритета новые выше
+  useEffect(() => {
+    if (!live.version) return undefined;
+    let cancelled = false;
+    fetchTopics({ ...periodRange(periodId), limit: CATEGORIES_LIMIT })
+      .then((items) => !cancelled && setCategories(items))
+      .catch(() => !cancelled && setCategories([]));
+    return () => { cancelled = true; };
+  }, [periodId, live.version]);
+
+  // ключевые события по приоритету для меня: в файл сводки; на экране – главное в регионе и по стране
   const keyEvents = overview.keyEvents;
-  // тенденции: отрасли, по которым за неделю статей больше, чем неделей ранее
+  const regionName = overview.region?.name || 'мой регион';
+  // тенденции: темы, по которым за неделю статей больше, чем неделей ранее
   const trends = overview.trends.map((trend) => ({
-    topic: trend.industry, title: trend.industry, text: 'Отрасль определила модель ИИ по тексту статей.', now: trend.now, before: trend.before,
+    id: trend.id, topic: trend.name, title: trend.name, text: 'Тему выделила система по текстам статей.', now: trend.now, before: trend.before,
   }));
   const ARCHIVE = overview.days.map((item) => ({ date: formatDate(item.day), day: item.day, events: item.total, important: item.high }));
   const UPDATED = live.loadedAt
@@ -67,7 +88,7 @@ export default function Home() {
 
   const stats = [
     { to: '/events', icon: 'doc', color: '', label: 'Всего найдено', value: formatNumber(overview.total), hint: `статей ${period.title}` },
-    { to: '/events', icon: 'user', color: 'red', label: 'Важных событий', value: formatNumber(overview.high), hint: 'с высоким приоритетом' },
+    { to: '/events?min=7', icon: 'user', color: 'red', label: 'Важных событий', value: formatNumber(overview.high), hint: 'приоритет для вас от 7' },
     { icon: 'trend', color: 'green', label: 'Тенденции', value: trends.length, hint: 'выявлено за неделю' },
     { to: '/sources', icon: 'sources', color: 'purple', label: 'Источники', value: live.sources.filter((source) => source.ok).length, hint: 'опрашиваются' },
   ];
@@ -91,8 +112,8 @@ export default function Home() {
     return {
       title: `Сводка ${period.title}`,
       days,
-      category: category ? `Категория: ${category.category}` : 'Все категории',
-      fileName: `Сводка за ${days}${category ? `, ${category.category}` : ''}.pdf`,
+      category: category ? `Тема: ${category.name}` : 'Все темы',
+      fileName: `Сводка за ${days}${category ? `, ${category.name}` : ''}.pdf`,
       stats,
       events: keyEvents,
       emptyText: 'В этой категории за выбранный период событий нет.',
@@ -105,7 +126,7 @@ export default function Home() {
     return {
       title: 'Сводка за день',
       days: item.date,
-      category: 'Все категории',
+      category: 'Все темы',
       fileName: `Сводка за ${item.date}.pdf`,
       stats: [
         { icon: 'doc', color: '', label: 'Статей за день', value: item.events, hint: 'собрано системой' },
@@ -156,9 +177,12 @@ export default function Home() {
 
       <div className="pills" role="group" aria-label="Категория">
         <button aria-pressed={!category} onClick={() => setCategory(null)}>Все</button>
-        {CATEGORIES.map((item) => (
-          <button aria-pressed={item === category} onClick={() => setCategory(item)} key={item.category}>
-            {item.category}
+        {category && !categories.some((item) => item.id === category.id) && (
+          <button aria-pressed onClick={() => setCategory(null)}>{category.name}</button>
+        )}
+        {categories.map((item) => (
+          <button aria-pressed={item.id === category?.id} onClick={() => setCategory(item)} key={item.id}>
+            {item.name}
           </button>
         ))}
       </div>
@@ -183,13 +207,35 @@ export default function Home() {
       </div>
 
       <div className="section-head">
-        <h2>Ключевые события</h2>
-        <Link className="more-link" to="/events">Все события <Icon name="arrowRight" /></Link>
+        <h2>Карта событий</h2>
+        {overview.region && <span className="small muted">Ваш регион: {overview.region.name}</span>}
       </div>
-      <EventList
-        events={keyEvents}
-        emptyText={overview.loading ? 'Загружаем новости...' : 'В этой категории за выбранный период статей нет. Выберите другую категорию или период.'}
-      />
+      <NewsMap filter={mapFilter} regions={live.regions} myRegion={live.myRegion} />
+
+      <div className="home-columns">
+        <div>
+          <div className="section-head">
+            <h2>Главное в регионе: {regionName}</h2>
+            {overview.region && (
+              <Link className="more-link" to={`/events?region=${overview.region.code}`}>Все <Icon name="arrowRight" /></Link>
+            )}
+          </div>
+          <EventList
+            events={overview.regionEvents}
+            emptyText={overview.loading ? 'Загружаем новости...' : 'О вашем регионе за выбранный период статей нет.'}
+          />
+        </div>
+        <div>
+          <div className="section-head">
+            <h2>Главное по стране</h2>
+            <Link className="more-link" to="/events?score=general&min=4&abroad=exclude">Все <Icon name="arrowRight" /></Link>
+          </div>
+          <EventList
+            events={overview.countryEvents}
+            emptyText={overview.loading ? 'Загружаем новости...' : 'За выбранный период статей нет. Выберите другую тему или период.'}
+          />
+        </div>
+      </div>
 
       <div className="section-head" ref={trendsRef}>
         <h2>Тенденции недели</h2>
@@ -197,11 +243,11 @@ export default function Home() {
       <div className="event-list">
         {trends.length === 0 && (
           <div className="empty">
-            {overview.loading ? 'Загружаем...' : 'За неделю ни по одной отрасли статей не стало больше, чем неделей ранее.'}
+            {overview.loading ? 'Загружаем...' : 'За неделю ни по одной теме статей не стало больше, чем неделей ранее.'}
           </div>
         )}
         {trends.map((trend) => (
-          <Link className="menu-row" to={`/events?q=${encodeURIComponent(trend.topic)}`} key={trend.topic}>
+          <Link className="menu-row" to={`/events?topic=${trend.id}`} key={trend.id}>
             <div className="icon-box green"><Icon name="trend" /></div>
             <div>
               <div className="event-title">{trend.title}</div>

@@ -1,4 +1,6 @@
 import { NavLink, useLocation } from 'react-router-dom';
+import { useApp } from '../AppContext.jsx';
+import ChatList from './ChatList.jsx';
 import Icon from './Icon.jsx';
 import { NAV, inCabinet } from '../nav.js';
 import { formatDate, formatTime, useLive } from '../live.jsx';
@@ -32,11 +34,14 @@ export default function Sidebar() {
   const { loadedAt } = useLive();
   const lastUpdate = loadedAt ? `${formatTime(loadedAt)} ${formatDate(loadedAt)}` : 'загрузка...';
   const { pathname } = useLocation();
+  const { chat } = useApp();
   // карточка события относится к разделу «События»
   const inEvent = pathname.startsWith('/event/');
+  // на странице ассистента под разделами идёт список разговоров, разделы остаются на месте
+  const inAssistant = pathname === '/assistant';
 
   return (
-    <aside className="sidebar">
+    <aside className={inAssistant ? 'sidebar with-chats' : 'sidebar'}>
       <Brand />
 
       <nav className="nav" aria-label="Разделы">
@@ -55,6 +60,12 @@ export default function Sidebar() {
           </NavLink>
         ))}
       </nav>
+
+      {inAssistant && (
+        <section className="sidebar-chats" aria-label="Разговоры">
+          <ChatList onSelect={chat.selectChat} onNew={() => chat.startChat()} />
+        </section>
+      )}
 
       <div className="sidebar-status">
         <SystemStatus />

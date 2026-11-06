@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../api/client.js';
 import { FACTOR_LABELS, toEvent, useLive } from '../live.jsx';
-import { PriorityBadge, Tags } from '../components/EventList.jsx';
+import { ABROAD_LABELS, PriorityBadge } from '../components/EventList.jsx';
 import Icon from '../components/Icon.jsx';
 import RemoteImage from '../components/RemoteImage.jsx';
 import ArticleBody, { hasImages } from '../components/ArticleBody.jsx';
@@ -24,7 +24,7 @@ const NO_SUMMARY = {
 // статья целиком и похожие по смыслу из backend (/api/news/:id)
 export default function EventDetail() {
   const { id } = useParams();
-  const { industries } = useLive();
+  const { industries, regionNames } = useLive();
   const [state, setState] = useState({ loading: true, event: null, content: '', related: [] });
 
   useEffect(() => {
@@ -76,7 +76,12 @@ export default function EventDetail() {
             <span aria-hidden="true">·</span>
             <a href={event.url} target="_blank" rel="noopener noreferrer">https://{event.link}</a>
           </div>
-          <Tags items={event.topics} large />
+          <div className="tags large">
+            {event.abroad && ABROAD_LABELS[event.abroad] && <span className="tag tag-abroad">{ABROAD_LABELS[event.abroad]}</span>}
+            {event.topicRefs.map((topic) => (
+              <Link className="tag" to={`/events?topic=${topic.id}`} key={topic.id}>{topic.name}</Link>
+            ))}
+          </div>
           {!hasImages(contentHtml) && <RemoteImage src={event.image} className="article-image" />}
 
           <div className="card">
@@ -137,11 +142,26 @@ export default function EventDetail() {
 
         <div>
           <div className="card">
-            <div className="side-head"><PriorityBadge priority={event.priority} /></div>
+            <div className="side-head"><PriorityBadge score={event.myScore} general={event.score} /></div>
+            {event.score && (
+              <p className="small muted factors">
+                {event.myScore !== event.score
+                  ? `Приоритет для вас ${event.myScore} из 10: статья о вашем регионе. Для всех ${event.score} из 10.`
+                  : `Приоритет ${event.score} из 10.`}
+              </p>
+            )}
             {event.factors.length > 0 && (
               <p className="small muted factors">
                 Приоритет учитывает: {event.factors.map((factor) => FACTOR_LABELS[factor] || factor).join(', ')}.
               </p>
+            )}
+            {event.regions.length > 0 && (
+              <p className="small muted factors">
+                Регионы: {event.regions.map((code) => regionNames[code] || code).join(', ')}.
+              </p>
+            )}
+            {event.industries.length > 0 && (
+              <p className="small muted factors">Отрасли: {event.industries.join(', ')}.</p>
             )}
             <h2 className="h-small">Похожие по смыслу</h2>
             {related.length === 0 && <p className="muted">Похожих статей пока нет.</p>}

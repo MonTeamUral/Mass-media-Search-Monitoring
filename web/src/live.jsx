@@ -3,7 +3,10 @@
 // Ленту и сводку для главной экраны запрашивают сами, с отбором на сервере (fetchNews, fetchOverview):
 // статей собирается сотни в день, загружать их все в браузер нельзя.
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { api } from './api/client.js';
+import { api, tokenStore } from './api/client.js';
+
+// регион по умолчанию для приоритета «для меня», как в backend (settings.default_region)
+export const DEFAULT_REGION = '66';
 
 const MONTHS = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
 // тот же формат даты, что в data.js: по нему работают периоды «Сегодня», «Вчера», «Неделя»
@@ -15,19 +18,38 @@ const KIND_LABELS = { html: 'Сайт', rss: 'RSS-лента', telegram: 'Telegr
 // надежность источника (sources.trust)
 export const TRUST_LABELS = { official: 'Официальный', media: 'СМИ', other: 'Прочий' };
 
-// из каких признаков сложился приоритет (ai-worker/app/priority.py)
-export const FACTOR_LABELS = {
-  government: 'решение властей или Банка России',
-  macro: 'макроэкономические показатели',
-  region: 'касается Свердловской области или Урала',
-  scale: 'затрагивает отрасль или много людей',
-  official: 'официальный источник',
-  private: 'частная история или мелкое событие',
+// как идет сбор у источника (backend, /api/sources)
+export const SOURCE_STATE_LABELS = {
+  ok: 'Работает',
+  late: 'Задерживается',
+  waiting: 'Еще не опрашивался',
+  disabled: 'Отключен администратором',
 };
+
+// из чего сложился приоритет (ai-worker/app/priority.py)
+export const FACTOR_LABELS = {
+  authority_federal: 'решение федеральных властей или Банка России',
+  authority_regional: 'решение властей региона',
+  authority_municipal: 'решение властей города',
+  reach_country: 'касается всей страны или отрасли',
+  reach_region: 'касается всего региона',
+  reach_city: 'касается жителей города',
+  economy_direct: 'прямо об экономике',
+  economy_indirect: 'косвенно связано с экономикой',
+  figures: 'официальные показатели',
+  official: 'официальный источник',
+  abroad_only: 'за рубежом, Россию не касается',
+  abroad_affects_russia: 'за рубежом, влияет на Россию',
+  trivia: 'мелкое событие',
+};
+
+// полосы балла 1–10: цвет значка и прежние «высокий/средний/низкий»
+export const scoreBand = (score) => (score >= 7 ? 'high' : score >= 4 ? 'medium' : 'low');
 
 export function toEvent(item, industries = {}) {
   const published = new Date(item.published_at);
   const url = new URL(item.url);
+  const topicRefs = item.topics || [];
   return {
     id: item.id,
     title: item.title,
@@ -41,15 +63,22 @@ export function toEvent(item, industries = {}) {
     shortDate: published.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }),
     time: formatTime(published),
     publishedAt: published,
-    // приоритет и «почему важно» ставит ai-worker по признакам новости и надежности источника
+    // приоритет 1–10 ставит ai-worker: общий и для меня (с учетом моего региона)
+    score: item.priority_score ?? null,
+    myScore: item.my_priority_score ?? item.priority_score ?? null,
     priority: item.priority || null,
     why: item.priority_reasons || [],
     factors: item.priority_factors || [],
+    regions: item.regions || [],
+    abroad: item.abroad || null,
     sourceTrust: item.source_trust,
     // сверка выжимки со статьей: ok, issues или null, если еще не проверялась
     summaryCheck: item.summary_check || null,
     summaryIssues: item.summary_issues || [],
-    topics: (item.industry_codes || []).map((code) => industries[code] || code),
+    // темы выделяет система; отрасли – из справочника
+    topics: topicRefs.map((topic) => topic.name),
+    topicRefs,
+    industries: (item.industry_codes || []).map((code) => industries[code] || code),
     industryCodes: item.industry_codes || [],
     summary: item.summary || item.excerpt,
     // картинка статьи на сайте источника или null
@@ -68,6 +97,9 @@ function toSource(item) {
     name: item.name,
     kind: KIND_LABELS[item.kind] || item.kind,
     ok: item.enabled,
+    state: item.state,
+    hidden: item.hidden,
+    region: item.region,
     last: polled ? (formatDate(polled) === today ? formatTime(polled) : `${formatDate(polled)}, ${formatTime(polled)}`) : 'ещё не опрашивался',
     found: item.news_24h,
     total: item.news_total,
@@ -83,9 +115,12 @@ export function fromIsoDate(value) {
   return new Date(year, month - 1, day);
 }
 
-// Отбор для /news и /news/overview. Дни сервер считает в часовом поясе пользователя (utc_offset),
+// Отбор для /news, /news/overview и /topics. Дни сервер считает в часовом поясе пользователя (utc_offset),
 // поэтому «сегодня» в кабинете и на сервере одно и то же.
-function feedQuery({ from, to, sourceId, priority, q, topics = [], ...rest }) {
+function feedQuery({
+  from, to, sourceId, priority, q, topics = [], regions = [], minScore, scoreKind, abroad, topicIds = [],
+  industries = [], sourceIds = [], sourceScope, ...rest
+}) {
   const params = new URLSearchParams({ utc_offset: String(-new Date().getTimezoneOffset()) });
   if (from) params.set('date_from', isoDate(from));
   if (to) params.set('date_to', isoDate(to));
@@ -93,6 +128,14 @@ function feedQuery({ from, to, sourceId, priority, q, topics = [], ...rest }) {
   if (priority) params.set('priority', priority);
   if (q && q.trim()) params.set('q', q.trim());
   topics.forEach((topic) => params.append('topics', topic));
+  regions.forEach((code) => params.append('region', code));
+  if (minScore) params.set('min_score', String(minScore));
+  if (scoreKind && scoreKind !== 'mine') params.set('score', scoreKind);
+  if (abroad && abroad !== 'all') params.set('abroad', abroad);
+  topicIds.forEach((id) => params.append('topic', String(id)));
+  industries.forEach((code) => params.append('industry', code));
+  sourceIds.forEach((id) => params.append('source', String(id)));
+  if (sourceScope) params.set('source_scope', sourceScope);
   Object.entries(rest).forEach(([key, value]) => value !== undefined && params.set(key, String(value)));
   return params.toString();
 }
@@ -103,33 +146,55 @@ export async function fetchNews(filter, industries) {
   return { events: page.items.map((item) => toEvent(item, industries)), total: page.total };
 }
 
-// сводка для главной: счетчики за период, ключевые события, тенденции недели и прошлые дни
+// сводка для главной: счетчики, ключевые события, главное в моем регионе и по стране, тенденции и прошлые дни
 export async function fetchOverview(filter, industries) {
   const data = await api(`/news/overview?${feedQuery(filter)}`);
+  const events = (items) => items.map((item) => toEvent(item, industries));
   return {
     total: data.total,
     high: data.high,
-    keyEvents: data.key_events.map((item) => toEvent(item, industries)),
+    region: data.region,
+    keyEvents: events(data.key_events),
+    regionEvents: events(data.region_events),
+    countryEvents: events(data.country_events),
     trends: data.trends,
     days: data.days.map((day) => ({ ...day, day: fromIsoDate(day.date) })),
   };
 }
+
+// статьи периода с регионами для карты на главной: самые важные первыми
+export async function fetchMap(filter) {
+  const data = await api(`/news/map?${feedQuery(filter)}`);
+  return { items: data.items, withRegions: data.with_regions, withoutRegion: data.without_region };
+}
+
+// самые частые темы за период: [{id, name, count}]
+export const fetchTopics = (filter) => api(`/topics?${feedQuery(filter)}`);
 
 const LiveContext = createContext(null);
 export const useLive = () => useContext(LiveContext);
 
 export function LiveProvider({ children }) {
   // version растет при каждой загрузке: по нему экраны заново запрашивают свои новости
-  const [state, setState] = useState({ sources: [], industries: {}, loading: true, error: null, loadedAt: null, version: 0 });
+  const [state, setState] = useState({
+    sources: [], industries: {}, regions: [], myRegion: DEFAULT_REGION, loading: true, error: null, loadedAt: null,
+    version: 0,
+  });
 
   const reload = useCallback(async () => {
     setState((current) => ({ ...current, loading: true }));
     try {
-      const [sources, industries] = await Promise.all([api('/sources'), api('/industries')]);
+      // мой регион – из фокуса пользователя; без входа или без выбора – регион по умолчанию
+      const focus = tokenStore.get() ? api('/focus').catch(() => null) : Promise.resolve(null);
+      const [sources, industries, regions, myFocus] = await Promise.all([
+        api('/sources'), api('/industries'), api('/regions'), focus,
+      ]);
       const names = Object.fromEntries(industries.map((item) => [item.code, item.name]));
       setState((current) => ({
         sources: sources.map(toSource),
         industries: names,
+        regions,
+        myRegion: myFocus?.region_code || DEFAULT_REGION,
         loading: false,
         error: null,
         loadedAt: new Date(),
@@ -143,6 +208,8 @@ export function LiveProvider({ children }) {
 
   useEffect(() => { reload(); }, [reload]);
 
-  const value = useMemo(() => ({ ...state, reload }), [state, reload]);
+  // название региона по коду: «66» → «Свердловская область»
+  const regionNames = useMemo(() => Object.fromEntries(state.regions.map((item) => [item.code, item.name])), [state.regions]);
+  const value = useMemo(() => ({ ...state, regionNames, reload }), [state, regionNames, reload]);
   return <LiveContext.Provider value={value}>{children}</LiveContext.Provider>;
 }

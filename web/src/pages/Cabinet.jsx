@@ -5,6 +5,7 @@ import { useAuth } from '../auth.jsx';
 import { api } from '../api/client.js';
 import { formatDateTime, formatNumber } from '../format.js';
 import Icon from '../components/Icon.jsx';
+import { DEFAULT_REGION, useLive } from '../live.jsx';
 
 const TASK_LIMIT = 2000;
 
@@ -43,7 +44,10 @@ function FocusCard() {
   const [focus, setFocus] = useState(null);
   const [industry, setIndustry] = useState('');
   const [task, setTask] = useState('');
+  const [region, setRegion] = useState('');
   const [saving, setSaving] = useState(false);
+  // справочник регионов и общий контекст: после сохранения кабинет пересчитывает приоритет для меня
+  const live = useLive();
   const [error, setError] = useState(null);
 
   useEffect(() => {
@@ -53,6 +57,7 @@ function FocusCard() {
         setFocus(current);
         setIndustry(current.industry_code ?? '');
         setTask(current.task_text);
+        setRegion(current.region_code ?? '');
       })
       .catch(setError);
   }, []);
@@ -64,11 +69,12 @@ function FocusCard() {
     try {
       const saved = await api('/focus', {
         method: 'PUT',
-        body: { industry_code: industry || null, task_text: task.trim() },
+        body: { industry_code: industry || null, task_text: task.trim(), region_code: region || null },
       });
       setFocus(saved);
       setTask(saved.task_text);
-      notify('Фокус сохранён. Ассистент учтёт его со следующего вопроса.');
+      live.reload();
+      notify('Фокус сохранён. Ассистент учтёт его со следующего вопроса, приоритет для вас уже пересчитан.');
     } catch (failure) {
       setError(failure);
     }
@@ -91,6 +97,20 @@ function FocusCard() {
               <option value="">Не выбрана: новости всех отраслей</option>
               {industries.map((item) => <option key={item.code} value={item.code}>{item.name}</option>)}
             </select>
+          </div>
+
+          <div className="field">
+            <label htmlFor="region">Мой регион</label>
+            <select id="region" value={region} onChange={(event) => setRegion(event.target.value)} aria-describedby="region-hint">
+              <option value="">По умолчанию: {live.regionNames[DEFAULT_REGION] || 'Свердловская область'}</option>
+              {[...live.regions].sort((a, b) => a.name.localeCompare(b.name, 'ru')).map((item) => (
+                <option key={item.code} value={item.code}>{item.name}</option>
+              ))}
+            </select>
+            <span className="field-hint" id="region-hint">
+              Новости о вашем регионе с решениями властей, ценами и событиями для многих жителей получают
+              приоритет выше: так считается «приоритет для вас» в ленте и на главной.
+            </span>
           </div>
 
           <div className="field">

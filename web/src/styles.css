@@ -466,8 +466,22 @@ input[type="checkbox"] { width: 18px; height: 18px; margin: 0; accent-color: var
 .chat-focus span { flex: 1; }
 .chat-focus .icon-btn { width: 32px; height: 32px; color: var(--accent); }
 
-/* Список разговоров ассистента, как в ChatGPT */
-.assistant-layout { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 24px; align-items: start; }
+/* Список разговоров ассистента, как в ChatGPT: на компьютере в боковом меню под разделами */
+.sidebar-chats {
+  flex: 1; min-height: 0;
+  display: flex; flex-direction: column;
+  margin: 16px -16px 16px; padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.sidebar-chats .chats-head { padding: 0 16px 10px; border-bottom: 0; }
+.sidebar-chats .chats-search { margin: 0 16px 6px; }
+.sidebar-chats .chats-body { flex: 1; padding: 0 12px; }
+.sidebar-chats .chats-item:hover { background: #e9eff7; }
+.sidebar.with-chats .brand { padding-bottom: 20px; }
+.sidebar.with-chats .demo-note { display: none; }
+.chats-search input { padding-top: 8px; padding-bottom: 8px; }
+/* на странице список только для телефона */
+.assistant-layout > .chats { display: none; }
 .chats {
   position: sticky; top: 24px;
   display: flex; flex-direction: column;
@@ -800,11 +814,11 @@ code, .code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; f
   .filter-foot { padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); }
 
   /* разговоры ассистента: список открывается кнопкой поверх страницы */
-  .assistant-layout { display: block; }
   .chats-open, .chats-close { display: flex; }
   .chats { display: none; position: fixed; inset: 0; z-index: 10; max-height: none; border: 0; border-radius: 0; }
   .chats.open { display: flex; }
   .chats-head { padding-top: calc(12px + env(safe-area-inset-top)); }
+  .chats .chats-search { margin: 12px 12px 4px; }
   .chats-delete { opacity: 1; }
 
   /* таблица становится списком карточек, подпись берётся из data-label */
@@ -844,3 +858,132 @@ code, .code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; f
   }
   .ask-form textarea, .ask-form textarea:focus-visible { padding: 8px 0; }
 }
+
+/* #30, п.4, 5, 10: зарубежье, фильтры событий, выбор региона, источники по группам */
+
+.tag-abroad { color: var(--purple); background: var(--purple-bg); }
+a.tag:hover { background: var(--accent-bg); }
+.segmented.wrap { display: flex; flex-wrap: wrap; }
+.segmented.wrap button { padding: 8px 12px; }
+.filter-body .check .small { margin-left: auto; }
+.region-picker { display: flex; flex-direction: column; gap: 10px; }
+.chip-add { padding: 7px 14px; background: none; border: 1px dashed var(--accent); }
+.source-group { margin: 24px 0 8px; }
+.source-group:first-of-type { margin-top: 0; }
+.source-state-ok { color: var(--green); background: var(--green-bg); }
+.source-state-late, .source-state-waiting { color: var(--orange); background: var(--orange-bg); }
+.source-state-disabled { color: var(--red); background: var(--red-bg); }
+.toggle { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.home-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+@media (max-width: 1100px) {
+  .home-columns { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Карта регионов */
+
+.region-search { display: flex; gap: 8px; }
+.region-search .search { flex: 1; min-width: 0; }
+.map-dialog {
+  position: fixed; inset: 0; z-index: 100;
+  display: flex; align-items: center; justify-content: center;
+  padding: 16px;
+  background: rgba(16, 32, 56, 0.45);
+}
+.map-card {
+  display: flex; flex-direction: column;
+  width: min(1040px, 100%); max-height: calc(100vh - 32px);
+  background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow);
+  overflow: hidden;
+}
+.map-body { display: flex; flex-direction: column; gap: 10px; padding: 12px 20px; overflow-y: auto; }
+.map-body .pills { margin-bottom: 0; }
+.map-frame { background: var(--bg); border-radius: var(--radius); }
+.map-svg { display: block; width: 100%; height: auto; max-height: 60vh; }
+.map-region {
+  fill: var(--surface); stroke: #9fb3c8; stroke-width: 0.6; stroke-linejoin: round;
+  vector-effect: non-scaling-stroke; cursor: pointer; transition: fill 0.1s;
+}
+.map-region:hover { fill: var(--tag-bg); stroke: var(--accent); }
+.map-region.mine { fill: var(--accent-bg); }
+.map-region.selected { fill: var(--accent); stroke: #fff; }
+.map-region.faded { fill: #d5dde7; stroke: #bfcad6; }
+.map-region.faded.selected { fill: var(--accent); }
+.map-hint { margin: 0; min-height: 1.5em; }
+.map-credit { margin: 0; padding: 0 20px 10px; font-size: 0.75rem; color: var(--muted); }
+
+/* Карта событий на главной */
+
+.news-map { margin-bottom: 8px; }
+.news-map-frame {
+  position: relative;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow);
+  touch-action: manipulation;
+}
+.news-map-frame .map-svg { max-height: 70vh; }
+.news-map-empty { padding: 32px 20px; text-align: center; }
+.news-map-region { fill: #f4f7fb; stroke: #c3d0de; stroke-width: 0.6; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.news-map-region.mine { fill: var(--accent-bg); stroke: var(--accent); stroke-width: 1.6; }
+.news-map-region.affected { fill: var(--purple-bg); stroke: var(--purple); stroke-width: 1.4; }
+.news-map-arrow {
+  stroke: var(--purple); stroke-width: 2; stroke-dasharray: 6 4; stroke-linecap: round;
+  vector-effect: non-scaling-stroke; pointer-events: none;
+}
+.news-map-arrowhead { fill: var(--purple); }
+.news-map-target { fill: var(--purple); pointer-events: none; }
+.news-map-ring { fill: none; stroke: var(--purple); stroke-width: 2.2; vector-effect: non-scaling-stroke; }
+.news-map-point, .news-map-cluster { cursor: pointer; outline: none; }
+.news-map-point circle:not(.news-map-ring), .news-map-cluster circle:not(.news-map-cluster-halo) {
+  stroke: #fff; stroke-width: 1.5; vector-effect: non-scaling-stroke;
+}
+.news-map-point text, .news-map-cluster text { fill: #fff; font-weight: 700; text-anchor: middle; pointer-events: none; }
+.point-high > circle:not(.news-map-ring):not(.news-map-cluster-halo) { fill: var(--red); }
+.point-medium > circle:not(.news-map-ring):not(.news-map-cluster-halo) { fill: var(--orange); }
+.point-low > circle:not(.news-map-ring):not(.news-map-cluster-halo) { fill: var(--green); }
+.point-none > circle:not(.news-map-ring):not(.news-map-cluster-halo) { fill: var(--muted); }
+.news-map-cluster-halo { fill: currentColor; opacity: 0.18; }
+.news-map-cluster.point-high { color: var(--red); }
+.news-map-cluster.point-medium { color: var(--orange); }
+.news-map-cluster.point-low { color: var(--green); }
+.news-map-count rect { fill: var(--surface); stroke: var(--text-soft); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.news-map-count text { fill: var(--text); }
+.news-map-point:hover circle:not(.news-map-ring), .news-map-point:focus-visible circle:not(.news-map-ring),
+.news-map-cluster:hover circle:not(.news-map-cluster-halo), .news-map-cluster:focus-visible circle:not(.news-map-cluster-halo) {
+  stroke: var(--text); stroke-width: 2.5;
+}
+.news-map-point.faded, .news-map-cluster.faded { opacity: 0.3; }
+.news-map-toolbar { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
+.news-map-affects { color: var(--purple); }
+.news-map-list { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.news-map-list li { display: flex; gap: 8px; align-items: flex-start; }
+.news-map-list .priority { padding: 1px 8px; flex-shrink: 0; }
+button.news-map-open { margin-top: 8px; padding: 6px 12px; }
+.news-map-tooltip {
+  position: absolute; z-index: 5;
+  width: min(300px, 80%); transform: translate(-50%, calc(-100% - 16px));
+  padding: 10px 12px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-small); box-shadow: var(--shadow);
+}
+.news-map-tooltip-title { font-weight: 600; margin-bottom: 4px; }
+.news-map-open { display: inline-block; margin-top: 6px; font-weight: 600; font-size: 0.875rem; }
+.news-map-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 10px; }
+.news-map-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.news-map-legend .dot { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
+.news-map-legend .dot.point-high { background: var(--red); }
+.news-map-legend .dot.point-medium { background: var(--orange); }
+.news-map-legend .dot.point-low { background: var(--green); }
+.news-map-legend .dot.mine { background: var(--accent-bg); border: 2px solid var(--accent); border-radius: 3px; }
+.news-map-legend .dot.ring { background: var(--muted); box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--purple); }
+.news-map-legend .dot.cluster { background: var(--orange); box-shadow: 0 0 0 4px var(--orange-bg); }
+.news-map-note { margin: 6px 0 0; }
+.news-map-svg { touch-action: none; cursor: grab; user-select: none; }
+.news-map-svg:active { cursor: grabbing; }
+.news-map-zoom {
+  position: absolute; top: 10px; right: 10px; z-index: 4;
+  display: flex; flex-direction: column; gap: 6px;
+}
+.news-map-zoom .icon-btn {
+  width: 34px; height: 34px; justify-content: center;
+  font-size: 1.2rem; font-weight: 700; line-height: 1;
+  background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow);
+}
+.news-map-zoom .icon-btn:disabled { opacity: 0.45; cursor: default; }
