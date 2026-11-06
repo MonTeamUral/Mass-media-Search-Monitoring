@@ -1,5 +1,5 @@
 from datetime import datetime
-from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Text, func
+from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, SmallInteger, Text, func
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column
 from pgvector.sqlalchemy import Vector
@@ -12,6 +12,32 @@ class Industry(Base):
 
     code: Mapped[str] = mapped_column(Text, primary_key=True)
     name: Mapped[str] = mapped_column(Text)
+
+
+class Region(Base):
+    """Субъект РФ: двузначный код (66 – Свердловская область), название и федеральный округ."""
+
+    __tablename__ = "regions"
+
+    code: Mapped[str] = mapped_column(Text, primary_key=True)
+    name: Mapped[str] = mapped_column(Text)
+    federal_district: Mapped[str] = mapped_column(Text)
+
+
+class Topic(Base):
+    """Тема статей: называет модель, одинаковые темы сводит ai-worker."""
+
+    __tablename__ = "topics"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    name: Mapped[str] = mapped_column(Text)
+
+
+class NewsTopic(Base):
+    __tablename__ = "news_topics"
+
+    news_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("news.id"), primary_key=True)
+    topic_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("topics.id"), primary_key=True)
 
 
 class User(Base):
@@ -32,7 +58,19 @@ class UserConfig(Base):
     industry_code: Mapped[str | None] = mapped_column(Text, ForeignKey("industries.code"))
     task_text: Mapped[str] = mapped_column(Text, server_default="")
     task_embedding: Mapped[list[float] | None] = mapped_column(Vector(settings.embeddings_dim))
+    # мой регион: по нему считается приоритет для меня
+    region_code: Mapped[str | None] = mapped_column(Text, ForeignKey("regions.code"))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class UserHiddenSource(Base):
+    """Источник, который пользователь скрыл у себя: его статьи не попадают в ленту, главную и поиск."""
+
+    __tablename__ = "user_hidden_sources"
+
+    user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    source_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("sources.id", ondelete="CASCADE"), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class ApiToken(Base):
@@ -61,6 +99,9 @@ class Source(Base):
     enabled: Mapped[bool] = mapped_column(Boolean)
     # надежность: official – госорганы и Банк России, media – СМИ, other – прочие
     trust: Mapped[str] = mapped_column(Text)
+    # регион источника; None – всероссийский
+    region_code: Mapped[str | None] = mapped_column(Text, ForeignKey("regions.code"))
+    poll_interval_min: Mapped[int] = mapped_column(Integer)
     last_polled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
@@ -98,3 +139,9 @@ class News(Base):
     # сверка выжимки со статьей: ok, issues или null (еще не проверялась), расхождения – в summary_issues
     summary_check: Mapped[str | None] = mapped_column(Text)
     summary_issues: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default="{}")
+    # регионы статьи (коды из regions) и зарубежье: no, affects_russia, only (ai-worker)
+    regions: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default="{}")
+    abroad: Mapped[str | None] = mapped_column(Text)
+    # приоритет 1–10: общий и для тех, чей регион есть в regions (ai-worker/app/priority.py)
+    priority_score: Mapped[int | None] = mapped_column(SmallInteger)
+    priority_score_local: Mapped[int | None] = mapped_column(SmallInteger)

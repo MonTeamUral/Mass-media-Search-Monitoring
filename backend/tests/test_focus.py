@@ -9,7 +9,7 @@ async def test_focus_empty_by_default(client):
     response = await client.get("/api/focus", headers=headers)
 
     assert response.status_code == 200
-    assert response.json() == {"industry_code": None, "task_text": "", "updated_at": None}
+    assert response.json() == {"industry_code": None, "task_text": "", "region_code": None, "updated_at": None}
 
 
 async def test_focus_requires_token(client):

@@ -50,6 +50,13 @@ class UnknownIndustryError(AppError):
     default_field = "industry_code"
 
 
+class UnknownRegionError(AppError):
+    status_code = 422
+    code = "unknown_region"
+    default_message = "Такого региона нет в списке. Обновите страницу и выберите регион заново."
+    default_field = "region_code"
+
+
 class NotFoundError(AppError):
     status_code = 404
     code = "not_found"

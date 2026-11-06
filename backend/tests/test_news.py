@@ -8,7 +8,7 @@
 from datetime import datetime, timedelta, timezone
 
 from app.services import raw_pages
-from tests.helpers import add_news, add_source
+from tests.helpers import add_news, add_source, add_topic, register, set_focus
 
 UTC = {"utc_offset": 0}
 
@@ -113,8 +113,10 @@ async def test_overview_for_home(client, db):
     high = await add_news(db, source_id, "Решение по ставке", ["finance"], days_ago=0, priority="high")
     medium = await add_news(db, source_id, "Курс рубля", ["finance"], days_ago=0, priority="medium")
     low = await add_news(db, source_id, "Мелкая новость", ["finance"], days_ago=0, priority="low")
-    await add_news(db, source_id, "Старое решение", ["finance"], days_ago=2, priority="high")
-    await add_news(db, source_id, "Газ подешевел", ["energy"], days_ago=9)
+    old = await add_news(db, source_id, "Старое решение", ["finance"], days_ago=2, priority="high")
+    gas = await add_news(db, source_id, "Газ подешевел", ["energy"], days_ago=9)
+    rate = await add_topic(db, "ключевая ставка", high, medium, low, old)
+    await add_topic(db, "цены на газ", gas)
 
     response = await client.get("/api/news/overview", params={**UTC, "date_from": utc_day(), "date_to": utc_day()})
 
@@ -122,8 +124,9 @@ async def test_overview_for_home(client, db):
     overview = response.json()
     assert overview["total"] == 3 and overview["high"] == 1
     assert [item["id"] for item in overview["key_events"]] == [high, medium, low]
-    # финансы: 4 статьи за неделю против 0 неделей ранее; энергетика – одна статья, и та старше недели
-    assert overview["trends"] == [{"code": "finance", "industry": "Финансы и банки", "now": 4, "before": 0}]
+    # ключевая ставка: 4 статьи за неделю против 0 неделей ранее; газ – одна статья, и та старше недели
+    assert overview["trends"] == [{"id": rate, "name": "ключевая ставка", "now": 4, "before": 0}]
+    assert overview["region"] == {"code": "66", "name": "Свердловская область"}
     assert overview["days"][0] == {"date": utc_day(2), "total": 1, "high": 1}
     assert [day["date"] for day in overview["days"]] == [utc_day(2), utc_day(9)]
 
@@ -153,7 +156,6 @@ async def test_overview_follows_topics_and_key_events_limit(client, db):
 
     assert overview["total"] == 3 and overview["high"] == 0
     assert len(overview["key_events"]) == 2
-    assert [trend["industry"] for trend in overview["trends"]] == ["Энергетика"]
 
 
 async def test_news_detail_with_similar_and_original_flag(client, db):
@@ -291,3 +293,109 @@ async def test_search_with_embedder_down_is_503(client, fake_embeddings):
 
     assert response.status_code == 503
     assert response.json()["error"]["code"] == "embedder_unavailable"
+
+
+async def test_my_priority_uses_local_score_for_my_region(client, db):
+    source_id = await add_source(db)
+    # цены на бензин в Екатеринбурге: для всех 3, для Свердловской области 6
+    fuel = await add_news(db, source_id, "Цены на бензин в Екатеринбурге", ["oil_gas"], days_ago=0,
+                          score=3, score_local=6, regions=["66"])
+    tyumen = await add_news(db, source_id, "Беседки в Тюмени", ["other"], days_ago=0, score=1, score_local=2,
+                            regions=["72"])
+    params = {**UTC, "date_from": utc_day(), "date_to": utc_day()}
+
+    items = {item["id"]: item for item in (await client.get("/api/news", params=params)).json()["items"]}
+    # без входа – регион по умолчанию, Свердловская область
+    assert (items[fuel]["priority_score"], items[fuel]["my_priority_score"]) == (3, 6)
+    assert items[tyumen]["my_priority_score"] == 1
+
+    headers = await register(client)
+    await set_focus(client, headers, None, "", region="72")
+    items = {item["id"]: item for item in (await client.get("/api/news", params=params, headers=headers)).json()["items"]}
+    assert items[fuel]["my_priority_score"] == 3 and items[tyumen]["my_priority_score"] == 2
+
+    mine = await client.get("/api/news", params={**params, "min_score": 5})
+    general = await client.get("/api/news", params={**params, "min_score": 5, "score": "general"})
+    assert [item["id"] for item in mine.json()["items"]] == [fuel] and general.json()["total"] == 0
+
+
+async def test_filters_by_region_abroad_topic_and_source_scope(client, db):
+    federal = await add_source(db, "Федеральное")
+    city = await add_source(db, "Городское", region="66")
+    ekb = await add_news(db, city, "Сквер в Екатеринбурге", ["other"], days_ago=0, score=2, regions=["66"])
+    chel = await add_news(db, federal, "Завод в Челябинске", ["metals"], days_ago=0, score=5, regions=["74"])
+    usa = await add_news(db, federal, "Настроения в США", ["macro"], days_ago=0, score=3, abroad="only")
+    topic = await add_topic(db, "благоустройство", ekb)
+    params = {**UTC, "date_from": utc_day(), "date_to": utc_day()}
+
+    async def ids(**extra):
+        response = await client.get("/api/news", params={**params, **extra})
+        assert response.status_code == 200, response.text
+        return sorted(item["id"] for item in response.json()["items"])
+
+    assert await ids(region=["66", "74"]) == sorted([ekb, chel])
+    assert await ids(abroad="exclude") == sorted([ekb, chel])
+    assert await ids(abroad="only") == [usa]
+    assert await ids(topic=[topic]) == [ekb]
+    assert await ids(source_scope="regional") == [ekb]
+    assert await ids(industry=["metals"]) == [chel]
+
+    topics = (await client.get("/api/topics", params=params)).json()
+    assert topics == [{"id": topic, "name": "благоустройство", "count": 1}]
+
+
+async def test_hidden_source_is_left_out_only_for_that_user(client, db):
+    shown = await add_source(db, "Видимый")
+    hidden = await add_source(db, "Скрытый", region="74")
+    await add_news(db, shown, "Новость видимого", ["other"], days_ago=0, score=4)
+    await add_news(db, hidden, "Новость скрытого", ["other"], days_ago=0, score=4)
+    headers = await register(client)
+    params = {**UTC, "date_from": utc_day(), "date_to": utc_day()}
+
+    assert (await client.put(f"/api/sources/{hidden}/hidden")).status_code == 401
+    assert (await client.put(f"/api/sources/{hidden}/hidden", headers=headers)).status_code == 204
+    assert (await client.put("/api/sources/999999/hidden", headers=headers)).status_code == 404
+
+    assert (await client.get("/api/news", params=params, headers=headers)).json()["total"] == 1
+    assert (await client.get("/api/news", params=params)).json()["total"] == 2
+    sources = {item["name"]: item for item in (await client.get("/api/sources", headers=headers)).json()}
+    assert sources["Скрытый"]["hidden"] and not sources["Видимый"]["hidden"]
+    assert sources["Скрытый"]["region"] == {"code": "74", "name": "Челябинская область"}
+    assert sources["Видимый"]["region"] is None and sources["Видимый"]["state"] == "waiting"
+
+    assert (await client.delete(f"/api/sources/{hidden}/hidden", headers=headers)).status_code == 204
+    assert (await client.get("/api/news", params=params, headers=headers)).json()["total"] == 2
+
+
+async def test_regions_and_focus_region(client):
+    regions = (await client.get("/api/regions")).json()
+    assert len(regions) == 89
+    assert {"code": "66", "name": "Свердловская область", "federal_district": "Уральский"} in regions
+
+    headers = await register(client)
+    assert (await set_focus(client, headers, None, "", region="66"))["region_code"] == "66"
+    response = await client.put("/api/focus", json={"industry_code": None, "task_text": "", "region_code": "00"},
+                                headers=headers)
+    assert response.status_code == 422 and response.json()["error"]["code"] == "unknown_region"
+
+
+async def test_map_has_only_articles_with_regions_most_important_first(client, db):
+    source_id = await add_source(db)
+    city = await add_news(db, source_id, "Сквер в Екатеринбурге", ["other"], days_ago=0, score=2, score_local=4,
+                          regions=["66"])
+    plant = await add_news(db, source_id, "Завод в Челябинске", ["metals"], days_ago=0, score=6, regions=["74", "66"])
+    await add_news(db, source_id, "Решение правительства", ["macro"], days_ago=0, score=9)
+    params = {**UTC, "date_from": utc_day(), "date_to": utc_day()}
+
+    response = await client.get("/api/news/map", params=params)
+
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert (data["with_regions"], data["without_region"]) == (2, 1)
+    # без входа – Свердловская область: у сквера балл для региона 4, у завода 6
+    assert [(item["id"], item["my_priority_score"]) for item in data["items"]] == [(plant, 6), (city, 4)]
+    assert data["items"][0]["regions"] == ["74", "66"]
+    assert len((await client.get("/api/news/map", params={**params, "limit": 1})).json()["items"]) == 1
+    # по общему приоритету: сквер (2) ниже завода (6), от 5 – только завод
+    general = (await client.get("/api/news/map", params={**params, "score": "general", "min_score": 5})).json()
+    assert [item["id"] for item in general["items"]] == [plant]

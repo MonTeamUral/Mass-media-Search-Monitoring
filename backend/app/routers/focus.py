@@ -6,8 +6,8 @@ from sqlalchemy.dialects.postgresql import insert
 
 from app.db import DbSession
 from app.deps import CurrentUser
-from app.errors import UnknownIndustryError, responses
-from app.models import Industry, UserConfig
+from app.errors import UnknownIndustryError, UnknownRegionError, responses
+from app.models import Industry, Region, UserConfig
 from app.schemas import Focus, FocusUpdate
 from app.services.embeddings import Embeddings, EmbeddingsError
 
@@ -20,7 +20,7 @@ router = APIRouter(prefix="/api", tags=["focus"])
 async def get_focus(user: CurrentUser, db: DbSession):
     config = await db.get(UserConfig, user.id)
     if config is None:
-        return Focus(industry_code=None, task_text="", updated_at=None)
+        return Focus(industry_code=None, task_text="", region_code=None, updated_at=None)
     return config
 
 
@@ -28,6 +28,8 @@ async def get_focus(user: CurrentUser, db: DbSession):
 async def update_focus(data: FocusUpdate, user: CurrentUser, db: DbSession, embeddings: Embeddings):
     if data.industry_code is not None and await db.get(Industry, data.industry_code) is None:
         raise UnknownIndustryError()
+    if data.region_code is not None and await db.get(Region, data.region_code) is None:
+        raise UnknownRegionError()
 
     task_embedding = None
     if data.task_text:
@@ -40,6 +42,7 @@ async def update_focus(data: FocusUpdate, user: CurrentUser, db: DbSession, embe
         "industry_code": data.industry_code,
         "task_text": data.task_text,
         "task_embedding": task_embedding,
+        "region_code": data.region_code,
         "updated_at": func.now(),
     }
     stmt = (
