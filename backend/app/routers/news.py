@@ -24,7 +24,7 @@ from app.errors import (
 )
 from app.models import News, Source
 from app.schemas import NewsDetail, NewsOverview, NewsPage, NewsSearchResult, Priority, SourceItem
-from app.services import news_feed, raw_pages
+from app.services import feed_item, news_feed, raw_pages
 from app.services.embeddings import Embeddings, EmbeddingsError
 from app.services.news_feed import LIST_COLUMNS, FeedFilter
 
@@ -157,6 +157,10 @@ async def original_page(id: int, db: DbSession):
         raise NotFoundError("Сохраненной страницы нет в хранилище. Откройте первоисточник.")
     except httpx.HTTPError:
         raise StorageUnavailableError()
+
+    # текст статьи пришел в ленте (РБК): сохранен элемент ленты, из него собирается читаемая страница
+    if feed_item.is_feed_item(page):
+        return Response(feed_item.render(page, row.url), media_type="text/html; charset=utf-8", headers=ORIGINAL_HEADERS)
 
     # картинки и стили с относительными адресами грузятся с сайта статьи
     base = f'<base href="{html.escape(row.url)}">'.encode()
