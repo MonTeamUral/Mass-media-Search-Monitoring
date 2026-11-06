@@ -1,7 +1,20 @@
-"""Новости и источники для экранов кабинета: лента, карточка статьи, сохраненная страница и поиск."""
+"""Новости и источники для экранов кабинета: лента, сводка для главной, карточка статьи, сохраненная страница
+и поиск.
+
+Дни в отборе считаются в часовом поясе пользователя; в тестах он UTC (utc_offset=0), а даты берутся от момента
+публикации тестовой новости, поэтому тесты не зависят от часового пояса компьютера.
+"""
+
+from datetime import datetime, timedelta, timezone
 
 from app.services import raw_pages
 from tests.helpers import add_news, add_source
+
+UTC = {"utc_offset": 0}
+
+
+def utc_day(days_ago: float = 0) -> str:
+    return (datetime.now(timezone.utc) - timedelta(days=days_ago)).date().isoformat()
 
 
 async def test_news_list_newest_first_without_token(client, db):
@@ -12,7 +25,9 @@ async def test_news_list_newest_first_without_token(client, db):
     response = await client.get("/api/news")
 
     assert response.status_code == 200
-    items = response.json()
+    page = response.json()
+    assert page["total"] == 2
+    items = page["items"]
     assert [item["id"] for item in items] == [new, old]
     assert items[0]["source"] == "РБК-тест"
     assert items[0]["source_trust"] == "media"
@@ -21,15 +36,101 @@ async def test_news_list_newest_first_without_token(client, db):
     assert items[0]["excerpt"].startswith("Свежая новость про нефть")
 
 
-async def test_news_list_limit(client, db):
+async def test_news_list_pages(client, db):
     source_id = await add_source(db)
-    await add_news(db, source_id, "Первая", ["energy"], days_ago=2)
-    await add_news(db, source_id, "Вторая", ["energy"], days_ago=1)
+    first = await add_news(db, source_id, "Первая", ["energy"], days_ago=3)
+    second = await add_news(db, source_id, "Вторая", ["energy"], days_ago=2)
+    third = await add_news(db, source_id, "Третья", ["energy"], days_ago=1)
 
-    assert len((await client.get("/api/news", params={"limit": 1})).json()) == 1
+    page_one = (await client.get("/api/news", params={"limit": 2})).json()
+    page_two = (await client.get("/api/news", params={"limit": 2, "offset": 2})).json()
+
+    assert [item["id"] for item in page_one["items"]] == [third, second]
+    assert [item["id"] for item in page_two["items"]] == [first]
+    assert page_one["total"] == page_two["total"] == 3
     wrong = await client.get("/api/news", params={"limit": 0})
     assert wrong.status_code == 422
     assert wrong.json()["error"]["code"] == "validation_error"
+
+
+async def test_news_list_filters(client, db):
+    rbc = await add_source(db, "РБК-тест")
+    bank = await add_source(db, "Банк России", trust="official")
+    gas = await add_news(db, rbc, "Газ подешевел", ["energy"], days_ago=1)
+    rate = await add_news(db, bank, "Ставку сохранили", ["finance"], days_ago=1, priority="high")
+    old = await add_news(db, rbc, "Старая новость про газ", ["energy"], days_ago=10)
+
+    async def ids(**params) -> list[int]:
+        response = await client.get("/api/news", params={**UTC, **params})
+        assert response.status_code == 200, response.text
+        return [item["id"] for item in response.json()["items"]]
+
+    assert set(await ids()) == {gas, rate, old}  # без отбора лимита по датам нет
+    assert set(await ids(date_from=utc_day(1), date_to=utc_day(1))) == {gas, rate}
+    assert await ids(date_from=utc_day(10), date_to=utc_day(10)) == [old]
+    assert await ids(source_id=bank) == [rate]
+    assert await ids(priority="high") == [rate]
+    assert set(await ids(q="ГАЗ")) == {gas, old}  # слова ищутся без учета регистра
+    # тема из дерева тем находит статью по названию отрасли, как раньше в кабинете
+    assert set(await ids(topics=["Энергетика"])) == {gas, old}
+    assert set(await ids(topics=["Энергетика", "Финансы"])) == {gas, rate, old}
+
+
+async def test_news_list_wrong_period_is_422(client):
+    response = await client.get("/api/news", params={"date_from": "2026-11-05", "date_to": "2026-11-01"})
+
+    assert response.status_code == 422
+    error = response.json()["error"]
+    assert error["field"] == "date_from"
+    assert error["message"].startswith("Начало периода позже конца")
+
+
+async def test_overview_for_home(client, db):
+    source_id = await add_source(db)
+    high = await add_news(db, source_id, "Решение по ставке", ["finance"], days_ago=0, priority="high")
+    medium = await add_news(db, source_id, "Курс рубля", ["finance"], days_ago=0, priority="medium")
+    low = await add_news(db, source_id, "Мелкая новость", ["finance"], days_ago=0, priority="low")
+    await add_news(db, source_id, "Старое решение", ["finance"], days_ago=2, priority="high")
+    await add_news(db, source_id, "Газ подешевел", ["energy"], days_ago=9)
+
+    response = await client.get("/api/news/overview", params={**UTC, "date_from": utc_day(), "date_to": utc_day()})
+
+    assert response.status_code == 200, response.text
+    overview = response.json()
+    assert overview["total"] == 3 and overview["high"] == 1
+    assert [item["id"] for item in overview["key_events"]] == [high, medium, low]
+    # финансы: 4 статьи за неделю против 0 неделей ранее; энергетика – одна статья, и та старше недели
+    assert overview["trends"] == [{"code": "finance", "industry": "Финансы и банки", "now": 4, "before": 0}]
+    assert overview["days"][0] == {"date": utc_day(2), "total": 1, "high": 1}
+    assert [day["date"] for day in overview["days"]] == [utc_day(2), utc_day(9)]
+
+
+async def test_overview_for_several_days_starts_with_best_of_each_day(client, db):
+    source_id = await add_source(db)
+    await add_news(db, source_id, "Сегодня, еще решение", ["finance"], days_ago=0, priority="high")
+    # баллы у всех равные, поэтому за день первой идет самая свежая
+    today_first = await add_news(db, source_id, "Сегодня, решение властей", ["finance"], days_ago=0, priority="high")
+    yesterday_first = await add_news(db, source_id, "Вчера, решение", ["finance"], days_ago=1, priority="high")
+
+    params = {**UTC, "date_from": utc_day(6), "date_to": utc_day(), "key_events": 2}
+    overview = (await client.get("/api/news/overview", params=params)).json()
+
+    # не две сегодняшние новости, а главное из каждого дня
+    assert [item["id"] for item in overview["key_events"]] == [today_first, yesterday_first]
+
+
+async def test_overview_follows_topics_and_key_events_limit(client, db):
+    source_id = await add_source(db)
+    for n in range(3):
+        await add_news(db, source_id, f"Газ {n}", ["energy"], days_ago=0, priority="medium")
+    await add_news(db, source_id, "Ставка", ["finance"], days_ago=0, priority="high")
+
+    params = {**UTC, "date_from": utc_day(), "date_to": utc_day(), "topics": ["Энергетика"], "key_events": 2}
+    overview = (await client.get("/api/news/overview", params=params)).json()
+
+    assert overview["total"] == 3 and overview["high"] == 0
+    assert len(overview["key_events"]) == 2
+    assert [trend["industry"] for trend in overview["trends"]] == ["Энергетика"]
 
 
 async def test_news_detail_with_similar_and_original_flag(client, db):

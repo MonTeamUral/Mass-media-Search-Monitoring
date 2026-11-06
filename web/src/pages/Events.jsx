@@ -1,11 +1,14 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useApp } from '../AppContext.jsx';
-import { useLive } from '../live.jsx';
-import { matchesTopics } from '../filters.js';
+import { fetchNews, useLive } from '../live.jsx';
 import EventList from '../components/EventList.jsx';
 import Icon from '../components/Icon.jsx';
 import TopicTree from '../components/TopicTree.jsx';
+
+const PAGE_SIZE = 50;
+// слова уходят в поиск, когда пользователь перестал печатать
+const TYPING_PAUSE = 400;
 
 export default function Events() {
   const [params] = useSearchParams();
@@ -13,15 +16,47 @@ export default function Events() {
   // настоящие статьи; вида сообщения (тендер, отчет) у них пока нет, вместо него отбор по источнику
   const live = useLive();
   const [query, setQuery] = useState(params.get('q') || '');
+  const [words, setWords] = useState(query);
   const [sourceId, setSourceId] = useState(params.get('source') || '');
   // на телефоне фильтры открываются поверх страницы
   const [panelOpen, setPanelOpen] = useState(false);
+  // Отбирает сервер, сюда приходят страницы по PAGE_SIZE статей. total – сколько всего подходит под отбор
+  const [feed, setFeed] = useState({ events: [], total: 0, loading: true, error: null });
+  // номер последнего запроса: ответ на устаревший запрос (отбор успел смениться) не показывается
+  const request = useRef(0);
 
-  const words = query.trim().toLowerCase();
-  const events = live.events.filter((event) =>
-    (!sourceId || String(event.sourceId) === sourceId) &&
-    (!words || `${event.title} ${event.summary} ${event.topics.join(' ')}`.toLowerCase().includes(words)) &&
-    matchesTopics(event, selectedTopics));
+  useEffect(() => {
+    const timer = setTimeout(() => setWords(query), TYPING_PAUSE);
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  const filter = useMemo(() => ({ q: words, sourceId, topics: selectedTopics }), [words, sourceId, selectedTopics]);
+
+  async function load(offset) {
+    const id = ++request.current;
+    setFeed((current) => ({ ...current, loading: true }));
+    try {
+      const page = await fetchNews({ ...filter, limit: PAGE_SIZE, offset }, live.industries);
+      if (id !== request.current) return;
+      setFeed((current) => ({
+        events: offset ? [...current.events, ...page.events] : page.events,
+        total: page.total,
+        loading: false,
+        error: null,
+      }));
+    } catch (error) {
+      if (id === request.current) setFeed((current) => ({ ...current, loading: false, error: error.message }));
+    }
+  }
+
+  useEffect(() => {
+    if (live.version) load(0);
+  }, [filter, live.version, live.industries]);
+
+  const { events } = feed;
+  const emptyText = feed.loading
+    ? 'Загружаем новости...'
+    : feed.error && `Не удалось загрузить новости: ${feed.error}`;
 
   const activeFilters = selectedTopics.length + (sourceId ? 1 : 0);
 
@@ -71,10 +106,20 @@ export default function Events() {
         </div>
       )}
 
-      <p className="muted found">Показано сообщений: {events.length}</p>
+      <p className="muted found">
+        Найдено сообщений: {feed.total.toLocaleString('ru-RU')}
+        {events.length < feed.total && `, показаны первые ${events.length}`}
+      </p>
 
       <div className="events-layout">
-        <EventList events={events} emptyText={live.loading ? 'Загружаем новости...' : undefined} />
+        <div>
+          <EventList events={events} emptyText={emptyText || undefined} />
+          {events.length > 0 && events.length < feed.total && (
+            <button className="btn more-btn" disabled={feed.loading} onClick={() => load(events.length)}>
+              {feed.loading ? 'Загружаем...' : `Показать еще ${Math.min(PAGE_SIZE, feed.total - events.length)}`}
+            </button>
+          )}
+        </div>
 
         <aside className={panelOpen ? 'filter-panel open' : 'filter-panel'} aria-label="Темы и фильтры">
           <div className="filter-head">
@@ -99,7 +144,7 @@ export default function Events() {
           <div className="filter-foot">
             <button className="btn" onClick={reset}>Сбросить всё</button>
             <button className="btn btn-primary filter-apply" onClick={() => setPanelOpen(false)}>
-              Показать: {events.length}
+              Показать: {feed.total}
             </button>
           </div>
         </aside>

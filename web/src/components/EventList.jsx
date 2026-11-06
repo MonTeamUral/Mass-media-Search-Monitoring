@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
 import { PRIORITY_LABELS } from '../data.js';
+import { formatDate } from '../live.jsx';
 import Icon from './Icon.jsx';
 
 export function PriorityBadge({ priority }) {
@@ -19,6 +20,8 @@ export function Tags({ items, large }) {
 const EMPTY_TEXT = 'Ничего не найдено. Измените условия поиска или нажмите «Сбросить всё».';
 
 export default function EventList({ events, emptyText = EMPTY_TEXT }) {
+  // у статей не за сегодня рядом со временем видна дата
+  const today = formatDate(new Date());
   if (!events.length) {
     return (
       <div className="event-list">
@@ -37,7 +40,7 @@ export default function EventList({ events, emptyText = EMPTY_TEXT }) {
             <Tags items={event.topics.slice(0, 3)} />
           </div>
           <div className="event-time">
-            {event.time}
+            {event.shortDate && event.date !== today ? `${event.shortDate}, ${event.time}` : event.time}
             <span>{event.source}</span>
           </div>
           <PriorityBadge priority={event.priority} />

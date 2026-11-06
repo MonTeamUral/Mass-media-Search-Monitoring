@@ -6,56 +6,88 @@
 
 import html
 import re
-from datetime import timedelta
+from datetime import date, timedelta
+from typing import Annotated
 
 import httpx
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response
 from sqlalchemy import func, select
 
 from app.db import DbSession
-from app.errors import EmbedderUnavailableError, NotFoundError, StorageUnavailableError, responses
+from app.errors import (
+    EmbedderUnavailableError,
+    InvalidPeriodError,
+    NotFoundError,
+    StorageUnavailableError,
+    responses,
+)
 from app.models import News, Source
-from app.schemas import NewsDetail, NewsItem, NewsSearchResult, SourceItem
-from app.services import raw_pages
+from app.schemas import NewsDetail, NewsOverview, NewsPage, NewsSearchResult, Priority, SourceItem
+from app.services import news_feed, raw_pages
 from app.services.embeddings import Embeddings, EmbeddingsError
+from app.services.news_feed import LIST_COLUMNS, FeedFilter
 
 router = APIRouter(prefix="/api", tags=["news"])
 
-EXCERPT_CHARS = 600
 SIMILAR_LIMIT = 4
 NEWS_NOT_FOUND = "Новость не найдена: возможно, ее удалили. Вернитесь к списку."
-
-# строка ленты: новость, ее источник и начало текста
-LIST_COLUMNS = (
-    News.id,
-    News.title,
-    News.url,
-    News.source_id,
-    Source.name.label("source"),
-    Source.trust.label("source_trust"),
-    News.published_at,
-    News.collected_at,
-    News.status,
-    News.summary,
-    News.industry_codes,
-    func.left(News.content, EXCERPT_CHARS).label("excerpt"),
-    News.priority,
-    News.priority_reasons,
-    News.priority_factors,
-    News.summary_check,
-    News.summary_issues,
-)
 
 
 def news_select(*extra):
     return select(*LIST_COLUMNS, *extra).join(Source, Source.id == News.source_id)
 
 
-@router.get("/news", response_model=list[NewsItem], summary="Лента новостей", responses=responses(422))
-async def list_news(db: DbSession, limit: int = Query(500, ge=1, le=2000)):
-    rows = await db.execute(news_select().order_by(News.published_at.desc()).limit(limit))
-    return [dict(row._mapping) for row in rows]
+def feed_filter(
+    date_from: Annotated[date | None, Query(description="Первый день периода, включительно")] = None,
+    date_to: Annotated[date | None, Query(description="Последний день периода, включительно")] = None,
+    utc_offset: Annotated[
+        int, Query(ge=-720, le=840, description="Часовой пояс пользователя, минуты от UTC: по нему считаются дни")
+    ] = 180,
+    source_id: Annotated[int | None, Query(description="Только этот источник")] = None,
+    priority: Annotated[Priority | None, Query(description="Только этот приоритет")] = None,
+    q: Annotated[str, Query(max_length=200, description="Слова в заголовке, выжимке или отраслях статьи")] = "",
+    topics: Annotated[
+        list[str], Query(description="Темы, организации и отрасли: подходит статья хотя бы с одной из них")
+    ] = [],
+) -> FeedFilter:
+    try:
+        return FeedFilter(date_from, date_to, utc_offset, source_id, priority, q, topics)
+    except news_feed.InvalidPeriod:
+        raise InvalidPeriodError()
+
+
+Feed = Annotated[FeedFilter, Depends(feed_filter)]
+
+
+@router.get(
+    "/news",
+    response_model=NewsPage,
+    summary="Лента новостей",
+    description="Новости по отбору, новые сверху, по страницам. total – сколько всего подходит под отбор.",
+    responses=responses(422),
+)
+async def list_news(
+    db: DbSession,
+    feed: Feed,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+):
+    return await news_feed.news_page(db, feed, limit, offset)
+
+
+@router.get(
+    "/news/overview",
+    response_model=NewsOverview,
+    summary="Сводка для главной",
+    description=(
+        "Сколько статей и важных за период, ключевые события (сначала высокий приоритет), тенденции недели "
+        "и прошлые дни со статьями. Отбор тот же, что у ленты."
+    ),
+    responses=responses(422),
+)
+async def news_overview(db: DbSession, feed: Feed, key_events: Annotated[int, Query(ge=1, le=50)] = 5):
+    return await news_feed.overview(db, feed, key_events)
 
 
 @router.get("/news/{id}", response_model=NewsDetail, summary="Статья целиком", responses=responses(404, 422))

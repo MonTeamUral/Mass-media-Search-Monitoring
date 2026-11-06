@@ -238,19 +238,56 @@ paths:
       operationId: listNews
       tags: [news]
       summary: Лента новостей
+      description: Новости по отбору, новые сверху, по страницам. `total` – сколько всего подходит под отбор.
       security: []
       parameters:
+        - $ref: "#/components/parameters/DateFrom"
+        - $ref: "#/components/parameters/DateTo"
+        - $ref: "#/components/parameters/UtcOffset"
+        - $ref: "#/components/parameters/SourceId"
+        - $ref: "#/components/parameters/PriorityFilter"
+        - $ref: "#/components/parameters/Words"
+        - $ref: "#/components/parameters/Topics"
         - name: limit
           in: query
-          schema: { type: integer, minimum: 1, maximum: 2000, default: 500 }
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: offset
+          in: query
+          schema: { type: integer, minimum: 0, default: 0 }
       responses:
         "200":
-          description: Последние новости, новые сверху
+          description: Страница ленты
           content:
             application/json:
-              schema:
-                type: array
-                items: { $ref: "#/components/schemas/NewsItem" }
+              schema: { $ref: "#/components/schemas/NewsPage" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /api/news/overview:
+    get:
+      operationId: getNewsOverview
+      tags: [news]
+      summary: Сводка для главной
+      description: |
+        Сколько статей и важных за период, ключевые события (сначала высокий приоритет, внутри приоритета новые
+        выше), тенденции недели и прошлые дни со статьями. Отбор тот же, что у ленты.
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/DateFrom"
+        - $ref: "#/components/parameters/DateTo"
+        - $ref: "#/components/parameters/UtcOffset"
+        - $ref: "#/components/parameters/SourceId"
+        - $ref: "#/components/parameters/PriorityFilter"
+        - $ref: "#/components/parameters/Words"
+        - $ref: "#/components/parameters/Topics"
+        - name: key_events
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50, default: 5 }
+      responses:
+        "200":
+          description: Сводка
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NewsOverview" }
         "422": { $ref: "#/components/responses/ValidationError" }
 
   /api/news/{id}:
@@ -402,6 +439,45 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
+
+  # Отбор ленты и сводки для главной
+  parameters:
+    DateFrom:
+      name: date_from
+      in: query
+      description: Первый день периода, включительно
+      schema: { type: string, format: date }
+    DateTo:
+      name: date_to
+      in: query
+      description: Последний день периода, включительно
+      schema: { type: string, format: date }
+    UtcOffset:
+      name: utc_offset
+      in: query
+      description: Часовой пояс пользователя, минуты от UTC – по нему считаются дни (по умолчанию Москва)
+      schema: { type: integer, minimum: -720, maximum: 840, default: 180 }
+    SourceId:
+      name: source_id
+      in: query
+      description: Только этот источник
+      schema: { type: integer }
+    PriorityFilter:
+      name: priority
+      in: query
+      description: Только этот приоритет
+      schema: { type: string, enum: [high, medium, low] }
+    Words:
+      name: q
+      in: query
+      description: Слова в заголовке, выжимке или отраслях статьи
+      schema: { type: string, maxLength: 200, default: "" }
+    Topics:
+      name: topics
+      in: query
+      description: Темы, организации и отрасли – подходит статья хотя бы с одной из них
+      explode: true
+      schema: { type: array, items: { type: string } }
 
   responses:
     Unauthorized:
@@ -571,6 +647,49 @@ components:
           type: array
           items: { type: string }
           description: Расхождения выжимки со статьей, если они нашлись
+
+    NewsPage:
+      type: object
+      required: [items, total]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/NewsItem" } }
+        total: { type: integer, description: Сколько всего новостей подходит под отбор }
+
+    NewsTrend:
+      type: object
+      required: [code, industry, now, before]
+      properties:
+        code: { type: string, examples: [finance] }
+        industry: { type: string, examples: [Финансы и банки] }
+        now: { type: integer, description: Статей за последние 7 дней }
+        before: { type: integer, description: Статей за 7 дней до того }
+
+    NewsDay:
+      type: object
+      required: [date, total, high]
+      properties:
+        date: { type: string, format: date }
+        total: { type: integer }
+        high: { type: integer, description: Из них с высоким приоритетом }
+
+    NewsOverview:
+      type: object
+      required: [total, high, key_events, trends, days]
+      properties:
+        total: { type: integer, description: Статей за период }
+        high: { type: integer, description: Из них с высоким приоритетом }
+        key_events:
+          type: array
+          items: { $ref: "#/components/schemas/NewsItem" }
+          description: Сначала высокий приоритет, внутри приоритета новые выше
+        trends:
+          type: array
+          items: { $ref: "#/components/schemas/NewsTrend" }
+          description: Отрасли, по которым за неделю статей больше, чем неделей ранее
+        days:
+          type: array
+          items: { $ref: "#/components/schemas/NewsDay" }
+          description: Последние прошлые дни со статьями, новые сверху – для архива сводок
 
     SimilarNews:
       type: object

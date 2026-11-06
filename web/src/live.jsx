@@ -1,5 +1,7 @@
 // Новости и источники из backend вместо демонстрационных данных data.js.
 // События приводятся к тому же виду, что и в data.js, поэтому экраны почти не меняются.
+// Ленту и сводку для главной экраны запрашивают сами, с отбором на сервере (fetchNews, fetchOverview):
+// статей собирается сотни в день, загружать их все в браузер нельзя.
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { api } from './api/client.js';
 
@@ -35,6 +37,8 @@ export function toEvent(item, industries = {}) {
     url: item.url,
     link: url.host + url.pathname,
     date: formatDate(published),
+    // для списков, где есть статьи разных дней: «5 нояб.»
+    shortDate: published.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }),
     time: formatTime(published),
     publishedAt: published,
     // приоритет и «почему важно» ставит ai-worker по признакам новости и надежности источника
@@ -70,27 +74,68 @@ function toSource(item) {
   };
 }
 
+// день ГГГГ-ММ-ДД по часам пользователя и обратно
+export const isoDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+export function fromIsoDate(value) {
+  const [year, month, day] = value.split('-').map(Number);
+  return new Date(year, month - 1, day);
+}
+
+// Отбор для /news и /news/overview. Дни сервер считает в часовом поясе пользователя (utc_offset),
+// поэтому «сегодня» в кабинете и на сервере одно и то же.
+function feedQuery({ from, to, sourceId, priority, q, topics = [], ...rest }) {
+  const params = new URLSearchParams({ utc_offset: String(-new Date().getTimezoneOffset()) });
+  if (from) params.set('date_from', isoDate(from));
+  if (to) params.set('date_to', isoDate(to));
+  if (sourceId) params.set('source_id', sourceId);
+  if (priority) params.set('priority', priority);
+  if (q && q.trim()) params.set('q', q.trim());
+  topics.forEach((topic) => params.append('topics', topic));
+  Object.entries(rest).forEach(([key, value]) => value !== undefined && params.set(key, String(value)));
+  return params.toString();
+}
+
+// страница ленты (limit, offset) и сколько всего статей подходит под отбор
+export async function fetchNews(filter, industries) {
+  const page = await api(`/news?${feedQuery(filter)}`);
+  return { events: page.items.map((item) => toEvent(item, industries)), total: page.total };
+}
+
+// сводка для главной: счетчики за период, ключевые события, тенденции недели и прошлые дни
+export async function fetchOverview(filter, industries) {
+  const data = await api(`/news/overview?${feedQuery(filter)}`);
+  return {
+    total: data.total,
+    high: data.high,
+    keyEvents: data.key_events.map((item) => toEvent(item, industries)),
+    trends: data.trends,
+    days: data.days.map((day) => ({ ...day, day: fromIsoDate(day.date) })),
+  };
+}
+
 const LiveContext = createContext(null);
 export const useLive = () => useContext(LiveContext);
 
 export function LiveProvider({ children }) {
-  const [state, setState] = useState({ events: [], sources: [], industries: {}, loading: true, error: null, loadedAt: null });
+  // version растет при каждой загрузке: по нему экраны заново запрашивают свои новости
+  const [state, setState] = useState({ sources: [], industries: {}, loading: true, error: null, loadedAt: null, version: 0 });
 
   const reload = useCallback(async () => {
     setState((current) => ({ ...current, loading: true }));
     try {
-      const [news, sources, industries] = await Promise.all([api('/news'), api('/sources'), api('/industries')]);
+      const [sources, industries] = await Promise.all([api('/sources'), api('/industries')]);
       const names = Object.fromEntries(industries.map((item) => [item.code, item.name]));
-      setState({
-        events: news.map((item) => toEvent(item, names)),
+      setState((current) => ({
         sources: sources.map(toSource),
         industries: names,
         loading: false,
         error: null,
         loadedAt: new Date(),
-      });
+        version: current.version + 1,
+      }));
     } catch (error) {
-      setState((current) => ({ ...current, loading: false, error: error.message }));
+      // экраны все равно пробуют загрузить новости: без справочника отраслей вместо названий будут коды
+      setState((current) => ({ ...current, loading: false, error: error.message, version: current.version + 1 }));
     }
   }, []);
 
