@@ -127,6 +127,8 @@ class FeedFilter:
     source_ids: list[int] = field(default_factory=list)
     # federal – только всероссийские источники, regional – только региональные
     source_scope: str | None = None
+    # только статьи, собранные позже этого момента: «новое с прошлого визита»
+    since: datetime | None = None
 
     def __post_init__(self) -> None:
         if self.date_from and self.date_to and self.date_from > self.date_to:
@@ -174,6 +176,8 @@ def apply_filter(stmt, feed: FeedFilter, viewer: Viewer):
         stmt = stmt.where(News.source_id.in_(scoped))
     if feed.priority:
         stmt = stmt.where(News.priority == feed.priority)
+    if feed.since:
+        stmt = stmt.where(News.collected_at > feed.since)
     if feed.min_score:
         value = my_score(viewer.region) if feed.score == "mine" else News.priority_score
         stmt = stmt.where(value >= feed.min_score)

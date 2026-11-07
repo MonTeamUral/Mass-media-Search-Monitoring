@@ -212,6 +212,33 @@ class NewsMap(BaseModel):
     without_region: int = Field(description="Сколько статей периода без региона: федеральные и о загранице")
 
 
+class DigestPoint(BaseModel):
+    text: str = Field(description="Вывод: одно-два предложения")
+    refs: list[int] = Field(description="Номера статей из articles, на которых основан вывод")
+
+
+class DigestArticle(BaseModel):
+    n: int = Field(description="Номер статьи, на него ссылаются выводы")
+    id: int
+    title: str
+    source: str
+    url: str
+    published_at: datetime
+    priority_score: int | None
+    my_priority_score: int | None
+
+
+class NewsDigest(BaseModel):
+    generated_at: datetime = Field(description="Когда составлена сводка: она хранится в кэше до получаса")
+    region: RegionRef | None = Field(description="Мой регион, для которого написан раздел region")
+    available: bool = Field(description="Модель составила выводы; false – не ответила, есть только статьи")
+    articles: list[DigestArticle] = Field(description="Статьи, по которым написана сводка")
+    main: list[DigestPoint] = Field(description="Главные выводы периода, самые важные первыми")
+    region_points: list[DigestPoint] = Field(description="Что важно для моего региона")
+    trends: list[DigestPoint] = Field(description="Тенденции: что стоит за растущими темами")
+    watch: list[DigestPoint] = Field(description="На что обратить внимание в ближайшее время")
+
+
 class NewsPage(BaseModel):
     items: list[NewsItem]
     total: int = Field(description="Сколько всего новостей подходит под отбор")
@@ -294,6 +321,10 @@ class ChatMessage(BaseModel):
 class ChatRequest(BaseModel):
     messages: list[ChatMessage] = Field(min_length=1, description="Разговор целиком, последнее – новый вопрос")
     article_id: int | None = Field(None, description="Разговор об одной статье: модель получает ее полный текст")
+    article_ids: list[int] = Field(
+        [], max_length=3,
+        description="Статьи, отмеченные в вопросе (до 3): модель получает их тексты. Если заданы, article_id не нужен",
+    )
 
     @field_validator("messages")
     @classmethod

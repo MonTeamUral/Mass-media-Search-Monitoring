@@ -1,0 +1,193 @@
+"""Аналитическая сводка за период (#30, п.3 и 13): выводы модели по самым важным статьям.
+
+Backend отбирает статьи – главное по приоритету для меня, главное в моем регионе и по стране – и темы, по которым
+статей стало больше, нумерует статьи и просит модель написать выводы со ссылками на номера. Ответ строго по
+JSON-схеме, ссылки на несуществующие номера отбрасываются. Модель – та же, что у ассистента (LLM_BASE_URL,
+LLM_MODEL, LLM_API_KEY): локальная или шлюз GigaChat, смотря что задано в настройках.
+
+Сводка пишется десятки секунд, поэтому хранится в памяти backend DIGEST_CACHE_SECONDS: главная и файл сводки
+за тот же период ее не пересчитывают. Если модель не ответила, отдаются статьи без выводов (available = false).
+"""
+
+import asyncio
+import json
+import logging
+import time
+from datetime import datetime, timezone
+from typing import Any
+
+import httpx
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import settings
+from app.models import Region
+from app.services.news_feed import FeedFilter, Viewer, key_news, weekly_trends
+
+logger = logging.getLogger(__name__)
+
+# сколько статей каждого блока идет модели: всего до 14, повторы убираются
+KEY_ARTICLES = 8
+REGION_ARTICLES = 4
+COUNTRY_ARTICLES = 4
+TREND_TOPICS = 5
+ARTICLE_CHARS = 500
+# сколько пунктов каждого раздела и ссылок у пункта оставлять
+LIMITS = {"main": 5, "region": 3, "trends": 3, "watch": 3}
+MAX_REFS = 3
+
+PROMPT = """Ты аналитик министерства экономики. Тебе дают самые важные статьи за период с номерами в квадратных
+скобках, их приоритет (от 1 до 10) для региона пользователя и для всей страны, и темы, по которым статей за неделю
+стало больше. Напиши аналитическую сводку для руководителя строго по фактам этих статей.
+
+Каждый пункт – одно-два предложения: вывод, а не пересказ заголовка. Что произошло и что это значит для экономики
+страны или региона, для бизнеса или жителей. Не добавляй цифры, даты, названия и события, которых нет в статьях.
+В refs укажи номера статей, на которых основан пункт (от 1 до 3 номеров).
+
+main – от 3 до 5 главных выводов периода, самые важные первыми.
+region – до 3 пунктов о регионе пользователя ({region}); если о нем в статьях ничего важного нет, пустой список.
+trends – до 3 пунктов о темах, по которым статей стало больше: что за этим стоит; если тем нет, пустой список.
+watch – от 1 до 3 пунктов: на что обратить внимание в ближайшее время (решения, которые вступят в силу, риски,
+ожидаемые события), только если это прямо следует из статей.
+Пиши на русском языке."""
+
+POINT = {
+    "type": "object",
+    "properties": {"text": {"type": "string"}, "refs": {"type": "array", "items": {"type": "integer"}}},
+    "required": ["text", "refs"],
+    "additionalProperties": False,
+}
+SCHEMA = {
+    "type": "object",
+    "properties": {name: {"type": "array", "items": POINT} for name in LIMITS},
+    "required": list(LIMITS),
+    "additionalProperties": False,
+}
+
+_cache: dict[tuple, tuple[float, dict]] = {}
+_locks: dict[tuple, asyncio.Lock] = {}
+
+
+def cache_key(feed: FeedFilter, viewer: Viewer) -> tuple:
+    return (feed.date_from, feed.date_to, feed.utc_offset, tuple(sorted(feed.topic_ids)), viewer.region,
+            tuple(sorted(viewer.hidden_sources)))
+
+
+async def gather(db: AsyncSession, feed: FeedFilter, viewer: Viewer) -> tuple[list[dict], list[dict]]:
+    """Статьи для сводки (главное, мой регион, страна – без повторов) и растущие темы."""
+    blocks = [
+        await key_news(db, feed, viewer, KEY_ARTICLES),
+        await key_news(db, feed, viewer, REGION_ARTICLES, only_region=True),
+        await key_news(db, feed, viewer, COUNTRY_ARTICLES, general=True),
+    ]
+    articles, seen = [], set()
+    for block in blocks:
+        for item in block:
+            if item["id"] not in seen:
+                seen.add(item["id"])
+                articles.append(item)
+    trends = (await weekly_trends(db, viewer))[:TREND_TOPICS]
+    return articles, trends
+
+
+def model_request(articles: list[dict], trends: list[dict], region: str, period: str,
+                  region_names: dict[str, str]) -> str:
+    parts = [f"Период: {period}. Регион пользователя: {region}.", "Статьи:"]
+    for n, item in enumerate(articles, 1):
+        regions = ", ".join(region_names.get(code, code) for code in item["regions"]) or "без региона"
+        abroad = "; за рубежом" if item.get("abroad") in ("only", "affects_russia") else ""
+        text = (item.get("summary") or item.get("excerpt") or "")[:ARTICLE_CHARS]
+        parts.append(
+            f"[{n}] {item['title']} ({item['source']}, {item['published_at']:%d.%m.%Y}; приоритет для региона "
+            f"{item.get('my_priority_score') or '–'}, для страны {item.get('priority_score') or '–'}; "
+            f"регионы: {regions}{abroad})\n{text}"
+        )
+    if trends:
+        parts.append("Темы, по которым статей за неделю стало больше: " + "; ".join(
+            f"{trend['name']} ({trend['now']}, неделей ранее {trend['before']})" for trend in trends))
+    return "\n\n".join(parts)
+
+
+def clean(raw: dict | None, count: int) -> dict[str, list[dict]] | None:
+    """Пункты по схеме: без пустых, ссылки только на существующие номера, не больше LIMITS."""
+    if not isinstance(raw, dict):
+        return None
+    result = {}
+    for name, limit in LIMITS.items():
+        points = []
+        for point in raw.get(name) or []:
+            text = str(point.get("text", "")).strip() if isinstance(point, dict) else ""
+            refs = [ref for ref in dict.fromkeys(point.get("refs") or []) if isinstance(ref, int) and 1 <= ref <= count]
+            if text:
+                points.append({"text": text, "refs": refs[:MAX_REFS]})
+        result[name] = points[:limit]
+    return result if result["main"] else None
+
+
+async def ask_model(content: str, region: str) -> dict | None:
+    """Сводка от модели по JSON-схеме; None, если модель не ответила или ответила не по схеме."""
+    payload = {
+        "model": settings.llm_model,
+        "messages": [{"role": "system", "content": PROMPT.format(region=region)}, {"role": "user", "content": content}],
+        "response_format": {"type": "json_schema", "json_schema": {"name": "digest", "schema": SCHEMA, "strict": True}},
+        "temperature": 0.2,
+    }
+    try:
+        async with httpx.AsyncClient(timeout=settings.digest_timeout) as client:
+            response = await client.post(
+                settings.llm_base_url.rstrip("/") + "/chat/completions",
+                json=payload,
+                headers={"Authorization": f"Bearer {settings.llm_api_key}"},
+            )
+            response.raise_for_status()
+            return json.loads(response.json()["choices"][0]["message"]["content"])
+    except (httpx.HTTPError, KeyError, IndexError, ValueError) as exc:
+        logger.warning("Сводка: модель не ответила: %r", exc)
+        return None
+
+
+def period_label(feed: FeedFilter) -> str:
+    if feed.date_from and feed.date_to and feed.date_from != feed.date_to:
+        return f"{feed.date_from:%d.%m.%Y} – {feed.date_to:%d.%m.%Y}"
+    day = feed.date_from or feed.date_to
+    return f"{day:%d.%m.%Y}" if day else "все время"
+
+
+async def build(db: AsyncSession, feed: FeedFilter, viewer: Viewer) -> dict[str, Any]:
+    articles, trends = await gather(db, feed, viewer)
+    region = await db.get(Region, viewer.region)
+    region_name = region.name if region else viewer.region
+    codes = {code for item in articles for code in item["regions"]}
+    names = dict((await db.execute(select(Region.code, Region.name).where(Region.code.in_(codes)))).all()) if codes else {}
+    points = None
+    if articles:
+        content = model_request(articles, trends, region_name, period_label(feed), names)
+        points = clean(await ask_model(content, region_name), len(articles))
+    empty = {name: [] for name in LIMITS}
+    return {
+        "generated_at": datetime.now(timezone.utc),
+        "region": {"code": region.code, "name": region.name} if region else None,
+        "available": points is not None,
+        "articles": [
+            {"n": n, "id": item["id"], "title": item["title"], "source": item["source"], "url": item["url"],
+             "published_at": item["published_at"], "priority_score": item["priority_score"],
+             "my_priority_score": item["my_priority_score"]}
+            for n, item in enumerate(articles, 1)
+        ],
+        **{("region_points" if name == "region" else name): value for name, value in (points or empty).items()},
+    }
+
+
+async def digest(db: AsyncSession, feed: FeedFilter, viewer: Viewer) -> dict[str, Any]:
+    """Сводка из кэша или новая. Одновременные запросы одной сводки ждут одну генерацию."""
+    key = cache_key(feed, viewer)
+    lock = _locks.setdefault(key, asyncio.Lock())
+    async with lock:
+        cached = _cache.get(key)
+        if cached and cached[0] > time.monotonic():
+            return cached[1]
+        result = await build(db, feed, viewer)
+        # сводку без выводов (модель не ответила) не держим долго: попробуем снова через минуту
+        ttl = settings.digest_cache_seconds if result["available"] or not result["articles"] else 60
+        _cache[key] = (time.monotonic() + ttl, result)
+        return result

@@ -34,6 +34,9 @@ class Settings(BaseSettings):
     llm_base_url: str = "http://localhost:11434/v1"
     llm_model: str = "qwen2.5:7b"
     llm_api_key: str = "ollama"
+    # аналитическая сводка (app/services/digest.py) той же моделью: сколько ждать ответа и сколько хранить сводку
+    digest_timeout: float = 180.0
+    digest_cache_seconds: int = 1800
     # поиск в интернете для чата (SearXNG). Пусто: ассистент отвечает только по статьям
     web_search_url: str = ""
 

@@ -28,6 +28,7 @@ from app.errors import (
 from app.models import News, Region, Source, UserHiddenSource
 from app.schemas import (
     NewsDetail,
+    NewsDigest,
     NewsMap,
     NewsOverview,
     NewsPage,
@@ -37,7 +38,7 @@ from app.schemas import (
     SourceItem,
     TopicCount,
 )
-from app.services import feed_item, news_feed, raw_pages
+from app.services import digest, feed_item, news_feed, raw_pages
 from app.services.embeddings import Embeddings, EmbeddingsError
 from app.services.news_feed import HIGH_SCORE, FeedFilter, Viewer, attach_topics, feed_select, load_viewer
 
@@ -86,12 +87,15 @@ def feed_filter(
     source_scope: Annotated[
         Literal["federal", "regional"] | None, Query(description="Только всероссийские или только региональные")
     ] = None,
+    since: Annotated[
+        datetime | None, Query(description="Только статьи, собранные позже этого момента: новое с прошлого визита")
+    ] = None,
 ) -> FeedFilter:
     try:
         return FeedFilter(
             date_from, date_to, utc_offset, source_id, priority, q, topics,
             regions=region, min_score=min_score, score=score, abroad=abroad, topic_ids=topic,
-            industries=industry, source_ids=source, source_scope=source_scope,
+            industries=industry, source_ids=source, source_scope=source_scope, since=since,
         )
     except news_feed.InvalidPeriod:
         raise InvalidPeriodError()
@@ -143,6 +147,19 @@ async def news_overview(
 )
 async def news_map(db: DbSession, feed: Feed, me: CurrentViewer, limit: Annotated[int, Query(ge=1, le=500)] = 300):
     return await news_feed.map_points(db, feed, me, limit)
+
+
+@router.get(
+    "/news/digest",
+    response_model=NewsDigest,
+    summary="Аналитическая сводка за период",
+    description="Выводы модели по самым важным статьям периода со ссылками на статьи: главное, мой регион, "
+    "тенденции и на что обратить внимание. Составляется десятки секунд и хранится в кэше до получаса. "
+    "Если модель не ответила, available = false и есть только статьи. Отбор тот же, что у ленты.",
+    responses=responses(422),
+)
+async def news_digest(db: DbSession, feed: Feed, me: CurrentViewer):
+    return await digest.digest(db, feed, me)
 
 
 @router.get(

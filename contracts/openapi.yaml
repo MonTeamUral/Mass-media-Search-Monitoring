@@ -259,6 +259,7 @@ paths:
         - $ref: "#/components/parameters/IndustryCodes"
         - $ref: "#/components/parameters/SourceIds"
         - $ref: "#/components/parameters/SourceScope"
+        - $ref: "#/components/parameters/Since"
         - name: limit
           in: query
           schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
@@ -298,6 +299,7 @@ paths:
         - $ref: "#/components/parameters/IndustryCodes"
         - $ref: "#/components/parameters/SourceIds"
         - $ref: "#/components/parameters/SourceScope"
+        - $ref: "#/components/parameters/Since"
         - name: key_events
           in: query
           schema: { type: integer, minimum: 1, maximum: 50, default: 5 }
@@ -335,6 +337,7 @@ paths:
         - $ref: "#/components/parameters/IndustryCodes"
         - $ref: "#/components/parameters/SourceIds"
         - $ref: "#/components/parameters/SourceScope"
+        - $ref: "#/components/parameters/Since"
         - name: limit
           in: query
           schema: { type: integer, minimum: 1, maximum: 500, default: 300 }
@@ -344,6 +347,41 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/NewsMap" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /api/news/digest:
+    get:
+      operationId: getNewsDigest
+      tags: [news]
+      summary: Аналитическая сводка за период
+      description: |
+        Выводы модели по самым важным статьям периода со ссылками на статьи: главное, мой регион, тенденции и на что
+        обратить внимание. Модель – та же, что у ассистента (настройки LLM_*). Составляется десятки секунд и хранится
+        в кэше до получаса. Если модель не ответила, `available` = false и есть только статьи. Отбор тот же, что у ленты.
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/DateFrom"
+        - $ref: "#/components/parameters/DateTo"
+        - $ref: "#/components/parameters/UtcOffset"
+        - $ref: "#/components/parameters/SourceId"
+        - $ref: "#/components/parameters/PriorityFilter"
+        - $ref: "#/components/parameters/Words"
+        - $ref: "#/components/parameters/Topics"
+        - $ref: "#/components/parameters/Regions"
+        - $ref: "#/components/parameters/MinScore"
+        - $ref: "#/components/parameters/ScoreKind"
+        - $ref: "#/components/parameters/Abroad"
+        - $ref: "#/components/parameters/TopicIds"
+        - $ref: "#/components/parameters/IndustryCodes"
+        - $ref: "#/components/parameters/SourceIds"
+        - $ref: "#/components/parameters/SourceScope"
+        - $ref: "#/components/parameters/Since"
+      responses:
+        "200":
+          description: Сводка
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NewsDigest" }
         "422": { $ref: "#/components/responses/ValidationError" }
 
   /api/topics:
@@ -371,6 +409,7 @@ paths:
         - $ref: "#/components/parameters/IndustryCodes"
         - $ref: "#/components/parameters/SourceIds"
         - $ref: "#/components/parameters/SourceScope"
+        - $ref: "#/components/parameters/Since"
         - name: limit
           in: query
           schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
@@ -662,6 +701,11 @@ components:
       description: Источники – подходит статья любого из них
       explode: true
       schema: { type: array, items: { type: integer } }
+    Since:
+      name: since
+      in: query
+      description: Только статьи, собранные позже этого момента – новое с прошлого визита
+      schema: { type: [string, "null"], format: date-time }
     SourceScope:
       name: source_scope
       in: query
@@ -892,6 +936,61 @@ components:
         with_regions: { type: integer, description: Сколько всего статей периода с регионами – на карту попадают первые limit }
         without_region: { type: integer, description: Сколько статей периода без региона – федеральные и о загранице }
 
+    DigestPoint:
+      type: object
+      required: [text, refs]
+      properties:
+        text: { type: string, description: Вывод – одно-два предложения }
+        refs:
+          type: array
+          items: { type: integer }
+          description: Номера статей из articles, на которых основан вывод
+
+    DigestArticle:
+      type: object
+      required: [n, id, title, source, url, published_at, priority_score, my_priority_score]
+      properties:
+        n: { type: integer, description: Номер статьи – на него ссылаются выводы }
+        id: { type: integer }
+        title: { type: string }
+        source: { type: string }
+        url: { type: string }
+        published_at: { type: string, format: date-time }
+        priority_score: { type: [integer, "null"] }
+        my_priority_score: { type: [integer, "null"] }
+
+    NewsDigest:
+      type: object
+      required: [generated_at, region, available, articles, main, region_points, trends, watch]
+      properties:
+        generated_at: { type: string, format: date-time, description: Когда составлена сводка – она хранится в кэше до получаса }
+        region:
+          anyOf:
+            - $ref: "#/components/schemas/RegionRef"
+            - type: "null"
+          description: Мой регион, для которого написан раздел region_points
+        available: { type: boolean, description: Модель составила выводы; false – не ответила, есть только статьи }
+        articles:
+          type: array
+          items: { $ref: "#/components/schemas/DigestArticle" }
+          description: Статьи, по которым написана сводка
+        main:
+          type: array
+          items: { $ref: "#/components/schemas/DigestPoint" }
+          description: Главные выводы периода, самые важные первыми
+        region_points:
+          type: array
+          items: { $ref: "#/components/schemas/DigestPoint" }
+          description: Что важно для моего региона
+        trends:
+          type: array
+          items: { $ref: "#/components/schemas/DigestPoint" }
+          description: Тенденции – что стоит за растущими темами
+        watch:
+          type: array
+          items: { $ref: "#/components/schemas/DigestPoint" }
+          description: На что обратить внимание в ближайшее время
+
     NewsPage:
       type: object
       required: [items, total]
@@ -1064,3 +1163,9 @@ components:
         article_id:
           type: [integer, "null"]
           description: Разговор об одной статье, модель получает ее полный текст
+        article_ids:
+          type: array
+          items: { type: integer }
+          maxItems: 3
+          default: []
+          description: Статьи, отмеченные в вопросе (до 3) – модель получает их тексты. Если заданы, article_id не нужен
