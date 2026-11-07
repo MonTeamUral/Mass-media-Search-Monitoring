@@ -31,10 +31,17 @@ async def test_anonymous_chat_uses_default_region():
 
 async def test_revoked_key_falls_back_with_notice():
     svc, api, store = service([Chat(1, api_token=GOOD_KEY, user_id=1)])
+    await svc.important(store.chats[1])
+    assert api.calls[-1][1] == GOOD_KEY
+
+    # ключ отозвали в кабинете, прошлая проверка ключа устарела
     api.revoked = True
+    svc._key_checked.clear()
     parts = await svc.important(store.chats[1])
     assert parts[0].startswith(texts.REVOKED)
     assert store.chats[1].api_token is None
+    # открытый раздел запрошен уже без ключа
+    assert api.calls[-1][1] is None
 
 
 async def test_digest_falls_back_to_yesterday():

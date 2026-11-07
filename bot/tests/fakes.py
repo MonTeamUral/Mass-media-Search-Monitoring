@@ -51,17 +51,15 @@ class FakeApi:
         return {"region_code": self.focus_region}
 
     async def news(self, token, **params):
-        self._auth(token)
+        # как настоящий API: открытый раздел с отозванным ключом отвечает как без входа, без 401
         self.calls.append(("news", token, params))
         return self.news_pages.pop(0) if self.news_pages else {"items": [], "total": 0}
 
     async def digest(self, token, **params):
-        self._auth(token)
         self.calls.append(("digest", token, params))
         return self.digests.pop(0) if self.digests else {"available": False, "articles": []}
 
     async def queries(self, token, **params):
-        self._auth(token)
         self.calls.append(("queries", token, params))
         return {"items": [], "total": 0}
 
