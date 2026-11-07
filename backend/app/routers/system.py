@@ -5,7 +5,8 @@ from app.db import DbSession
 from app.deps import get_current_user
 from app.errors import responses
 from app.models import News, Source
-from app.schemas import Health, NewsByStatus, Stats
+from app.config import settings
+from app.schemas import Health, NewsByStatus, Stats, TelegramBot
 
 router = APIRouter(prefix="/api", tags=["system"])
 
@@ -13,6 +14,17 @@ router = APIRouter(prefix="/api", tags=["system"])
 @router.get("/health", response_model=Health, summary="Сервис жив")
 async def health():
     return Health()
+
+
+@router.get(
+    "/telegram",
+    response_model=TelegramBot,
+    summary="Telegram-бот",
+    description="Адрес бота для кнопки «Подключить Telegram» в кабинете. Бот подключается ключом доступа "
+    "из /api/tokens: кабинет открывает t.me/<адрес>?start=<ключ>.",
+)
+async def telegram_bot():
+    return TelegramBot(username=settings.telegram_bot_username.strip().lstrip("@") or None)
 
 
 # Пользователь в функции не нужен, но эндпоинт закрыт токеном: зависимость в dependencies

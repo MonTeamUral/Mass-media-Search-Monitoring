@@ -116,6 +116,13 @@ class Health(BaseModel):
     status: Literal["ok"] = "ok"
 
 
+class TelegramBot(BaseModel):
+    username: str | None = Field(
+        description="Адрес бота без @ для ссылки t.me/<адрес>?start=<ключ доступа>; null – бот не настроен",
+        examples=["msmm_economy_bot"],
+    )
+
+
 class NewsByStatus(BaseModel):
     model_config = ConfigDict(json_schema_serialization_defaults_required=True)
 
@@ -212,6 +219,33 @@ class NewsMap(BaseModel):
     without_region: int = Field(description="Сколько статей периода без региона: федеральные и о загранице")
 
 
+class DigestPoint(BaseModel):
+    text: str = Field(description="Вывод: одно-два предложения")
+    refs: list[int] = Field(description="Номера статей из articles, на которых основан вывод")
+
+
+class DigestArticle(BaseModel):
+    n: int = Field(description="Номер статьи, на него ссылаются выводы")
+    id: int
+    title: str
+    source: str
+    url: str
+    published_at: datetime
+    priority_score: int | None
+    my_priority_score: int | None
+
+
+class NewsDigest(BaseModel):
+    generated_at: datetime = Field(description="Когда составлена сводка: она хранится в кэше до получаса")
+    region: RegionRef | None = Field(description="Мой регион, для которого написан раздел region")
+    available: bool = Field(description="Модель составила выводы; false – не ответила, есть только статьи")
+    articles: list[DigestArticle] = Field(description="Статьи, по которым написана сводка")
+    main: list[DigestPoint] = Field(description="Главные выводы периода, самые важные первыми")
+    region_points: list[DigestPoint] = Field(description="Что важно для моего региона")
+    trends: list[DigestPoint] = Field(description="Тенденции: что стоит за растущими темами")
+    watch: list[DigestPoint] = Field(description="На что обратить внимание в ближайшее время")
+
+
 class NewsPage(BaseModel):
     items: list[NewsItem]
     total: int = Field(description="Сколько всего новостей подходит под отбор")
@@ -283,6 +317,126 @@ class SourceItem(BaseModel):
     high_priority: int = Field(description="Сколько новостей с общим приоритетом от 7")
 
 
+# --- поисковые запросы жителей (#33) ---
+
+QueryKind = Literal["mood", "event", "entertainment", "navigation", "other"]
+QueryHiddenReason = Literal["decision", "stoplist", "pending", "event", "entertainment", "navigation", "other"]
+
+
+class SearchSphere(BaseModel):
+    id: int
+    name: str = Field(examples=["Цены"])
+    hint: str = Field(description="О чем сфера: подсказка модели", examples=["подорожание продуктов, товаров и услуг"])
+
+
+class SphereRef(BaseModel):
+    id: int
+    name: str
+
+
+class QueryNews(BaseModel):
+    title: str
+    url: str
+    source: str = Field(description="Сайт новости, как его называет поисковик")
+
+
+class SphereMood(BaseModel):
+    id: int | None = Field(description="Сфера; null – настроения без сферы («Другое»)")
+    name: str
+    queries: int = Field(description="Сколько запросов-настроений за период")
+    traffic: int = Field(description="Примерное число поисков за период")
+    prev_queries: int = Field(description="То же за прошлый период такой же длины")
+    prev_traffic: int
+    worried: int = Field(description="Сколько из запросов тревожные: беспокойство или сильная тревога")
+    top: list[str] = Field(description="Самые частые запросы сферы за период, до 3")
+
+
+class MoodTotals(BaseModel):
+    queries: int
+    traffic: int
+    prev_queries: int
+    prev_traffic: int
+
+
+class QueryMoods(BaseModel):
+    region: RegionRef | None = Field(description="Регион; null – вся Россия")
+    available: bool = Field(description="По региону есть данные поисковика: у части регионов их нет")
+    date_from: date
+    date_to: date
+    prev_from: date = Field(description="Прошлый период для сравнения: начало")
+    prev_to: date
+    spheres: list[SphereMood] = Field(description="Все сферы, сначала с большим числом поисков")
+    total: MoodTotals
+    hidden: int = Field(description="Сколько запросов периода скрыто как мусор")
+    pending: int = Field(description="Сколько запросов периода еще не разобрано")
+    updated_at: datetime | None = Field(description="Когда последний раз собирались запросы региона")
+
+
+class SearchQueryItem(BaseModel):
+    id: int
+    text: str = Field(examples=["ипотека"])
+    kind: QueryKind | None = Field(
+        description="Что стоит за запросом: mood – заботы жителей, event – интерес к событию, entertainment – "
+        "развлечения и спорт, navigation – переход на сайт, other – прочее; null – еще не разобран"
+    )
+    sphere: SphereRef | None
+    concern: int | None = Field(description="Тревожность: 0 – спокойно, 1 – беспокойство, 2 – сильная тревога")
+    summary: str | None = Field(description="Что ищут люди и почему, одной фразой")
+    traffic: int = Field(description="Примерное число поисков за период")
+    days: int = Field(description="Сколько дней периода запрос был в числе взлетевших")
+    first_day: date
+    last_day: date
+    started_at: datetime | None = Field(description="Когда запрос взлетел")
+    news: list[QueryNews] = Field(description="Новости, которыми поисковик объясняет всплеск")
+    decision: Literal["show", "hide"] | None = Field(description="Решение человека: показать или скрыть")
+    visible: bool = Field(description="Запрос показан как настроение жителей")
+    hidden_reason: QueryHiddenReason | None = Field(
+        description="Почему скрыт: decision – вручную, stoplist – слово-фильтр, pending – еще не разобран, "
+        "иначе вид запроса"
+    )
+    stop_phrase: str | None = Field(description="Слово-фильтр, из-за которого запрос скрыт")
+
+
+class SearchQueryPage(BaseModel):
+    total: int
+    items: list[SearchQueryItem]
+
+
+class QueryDay(BaseModel):
+    day: date
+    traffic: int
+
+
+class RelatedNews(BaseModel):
+    id: int
+    title: str
+    source: str
+    published_at: datetime
+    similarity: float = Field(description="Близость по смыслу к запросу, 0..1")
+
+
+class SearchQueryDetail(SearchQueryItem):
+    series: list[QueryDay] = Field(description="Число поисков по дням, все собранные дни")
+    related: list[RelatedNews] = Field(description="Похожие по смыслу статьи из собранных")
+
+
+class QueryDecision(BaseModel):
+    decision: Literal["show", "hide"] | None = Field(
+        description="show – это настроение жителей, hide – мусор, null – вернуть решение модели"
+    )
+
+
+class StopPhrase(BaseModel):
+    id: int
+    phrase: str = Field(examples=["госуслуги"])
+
+
+class StopPhraseCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    phrase: str = Field(min_length=2, max_length=60, description="Слово или фраза: запросы с ними скрываются")
+
+
 # --- assistant ---
 
 
@@ -294,6 +448,10 @@ class ChatMessage(BaseModel):
 class ChatRequest(BaseModel):
     messages: list[ChatMessage] = Field(min_length=1, description="Разговор целиком, последнее – новый вопрос")
     article_id: int | None = Field(None, description="Разговор об одной статье: модель получает ее полный текст")
+    article_ids: list[int] = Field(
+        [], max_length=3,
+        description="Статьи, отмеченные в вопросе (до 3): модель получает их тексты. Если заданы, article_id не нужен",
+    )
 
     @field_validator("messages")
     @classmethod

@@ -5,9 +5,13 @@
 публикации тестовой новости, поэтому тесты не зависят от часового пояса компьютера.
 """
 
+import json
 from datetime import datetime, timedelta, timezone
 
-from app.services import raw_pages
+import httpx
+import pytest
+
+from app.services import digest, raw_pages
 from tests.helpers import add_news, add_source, add_topic, register, set_focus
 
 UTC = {"utc_offset": 0}
@@ -399,3 +403,89 @@ async def test_map_has_only_articles_with_regions_most_important_first(client, d
     # по общему приоритету: сквер (2) ниже завода (6), от 5 – только завод
     general = (await client.get("/api/news/map", params={**params, "score": "general", "min_score": 5})).json()
     assert [item["id"] for item in general["items"]] == [plant]
+
+
+@pytest.fixture
+def digest_model(monkeypatch):
+    """Модель для сводки: отвечает заданными пунктами, запросы к ней видны. Кэш сводок пустой."""
+    calls = []
+    answer = {"main": [{"text": "Решение по ставке сохраняет дорогие кредиты.", "refs": [1, 99]},
+                       {"text": "  ", "refs": [1]}],
+              "region": [{"text": "Для области важен завод.", "refs": [2]}], "trends": [], "watch": []}
+
+    def handler(request):
+        calls.append(json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(answer, ensure_ascii=False)}}]})
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(digest.httpx, "AsyncClient",
+                        lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs))
+    digest._cache.clear()
+    return calls
+
+
+async def test_digest_points_refer_to_existing_articles_and_are_cached(client, db, digest_model):
+    source_id = await add_source(db)
+    await add_news(db, source_id, "Решение по ставке", ["finance"], days_ago=0, score=9, score_local=9)
+    await add_news(db, source_id, "Завод в Екатеринбурге", ["metals"], days_ago=0, score=4, score_local=7, regions=["66"])
+    params = {**UTC, "date_from": utc_day(), "date_to": utc_day()}
+
+    data = (await client.get("/api/news/digest", params=params)).json()
+
+    assert data["available"] is True
+    assert [article["title"] for article in data["articles"]] == ["Решение по ставке", "Завод в Екатеринбурге"]
+    # ссылка на несуществующую статью 99 и пустой пункт отброшены
+    assert data["main"] == [{"text": "Решение по ставке сохраняет дорогие кредиты.", "refs": [1]}]
+    assert data["region_points"] == [{"text": "Для области важен завод.", "refs": [2]}]
+    assert data["region"] == {"code": "66", "name": "Свердловская область"}
+    assert "[2] Завод в Екатеринбурге" in digest_model[0]["messages"][1]["content"]
+
+    await client.get("/api/news/digest", params=params)
+    assert len(digest_model) == 1
+
+
+async def test_digest_without_model_has_articles_only(client, db, monkeypatch):
+    def handler(request):
+        return httpx.Response(503)
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(digest.httpx, "AsyncClient",
+                        lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs))
+    digest._cache.clear()
+    source_id = await add_source(db)
+    await add_news(db, source_id, "Решение по ставке", ["finance"], days_ago=0, score=9)
+
+    data = (await client.get("/api/news/digest", params={**UTC, "date_from": utc_day(), "date_to": utc_day()})).json()
+
+    assert data["available"] is False and data["main"] == [] and len(data["articles"]) == 1
+
+
+async def test_news_since_moment(client, db):
+    source_id = await add_source(db)
+    await add_news(db, source_id, "Новость", ["other"], days_ago=0)
+    params = {**UTC, "date_from": utc_day(), "date_to": utc_day()}
+
+    assert (await client.get("/api/news", params={**params, "since": "2000-01-01T00:00:00Z"})).json()["total"] == 1
+    assert (await client.get("/api/news", params={**params, "since": "2100-01-01T00:00:00Z"})).json()["total"] == 0
+
+
+async def test_words_match_in_any_order(client, db):
+    source_id = await add_source(db)
+    news_id = await add_news(db, source_id, "В Екатеринбурге взлетели цены на бензин", ["oil_gas"], days_ago=0)
+    params = {**UTC, "date_from": utc_day(), "date_to": utc_day()}
+
+    found = (await client.get("/api/news", params={**params, "q": "бензин в Екатер"})).json()
+    assert [item["id"] for item in found["items"]] == [news_id]
+    assert (await client.get("/api/news", params={**params, "q": "бензин Москва"})).json()["total"] == 0
+
+
+async def test_important_first_sorting(client, db):
+    source_id = await add_source(db)
+    newer = await add_news(db, source_id, "Свежая мелочь", ["other"], days_ago=0.01, score=2)
+    older = await add_news(db, source_id, "Важное решение", ["macro"], days_ago=0.2, score=9)
+    params = {**UTC, "date_from": utc_day(), "date_to": utc_day()}
+
+    by_date = (await client.get("/api/news", params=params)).json()["items"]
+    by_score = (await client.get("/api/news", params={**params, "sort": "important"})).json()["items"]
+    assert [item["id"] for item in by_date] == [newer, older]
+    assert [item["id"] for item in by_score] == [older, newer]

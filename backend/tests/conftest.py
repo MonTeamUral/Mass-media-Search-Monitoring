@@ -118,6 +118,11 @@ async def clean_tables(database, fake_embeddings):
 
     async with SessionLocal() as db:
         await db.execute(text("TRUNCATE api_tokens, user_config, users, news, sources RESTART IDENTITY CASCADE"))
+        await db.execute(text("TRUNCATE search_queries RESTART IDENTITY CASCADE"))
+        # слова-фильтры из миграции добавлены одной командой, с одним временем; добавленные тестами – удаляются
+        await db.execute(text(
+            "DELETE FROM search_stoplist WHERE created_at <> (SELECT min(created_at) FROM search_stoplist)"
+        ))
         await db.commit()
 
 

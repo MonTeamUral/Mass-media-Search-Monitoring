@@ -2,7 +2,7 @@ from fastapi import APIRouter, Response, status
 from sqlalchemy import func, select, update
 
 from app.db import DbSession
-from app.deps import CurrentUser
+from app.deps import CabinetUser
 from app.errors import NotFoundError, responses
 from app.models import ApiToken
 from app.schemas import ApiTokenCreated, TokenCreate
@@ -19,7 +19,7 @@ router = APIRouter(prefix="/api", tags=["tokens"])
     description="Только действующие ключи, новые сверху. Сам ключ не возвращается — он показывается один раз при создании.",
     responses=responses(401),
 )
-async def list_tokens(user: CurrentUser, db: DbSession):
+async def list_tokens(user: CabinetUser, db: DbSession):
     stmt = (
         select(ApiToken)
         .where(ApiToken.user_id == user.id, ApiToken.revoked_at.is_(None))  # свои и действующие
@@ -36,7 +36,7 @@ async def list_tokens(user: CurrentUser, db: DbSession):
     description="Возвращает ключ целиком один раз. В базе хранится только его хеш.",
     responses=responses(401, 422),
 )
-async def create_token(data: TokenCreate, user: CurrentUser, db: DbSession):
+async def create_token(data: TokenCreate, user: CabinetUser, db: DbSession):
     token = generate_api_token()
     row = ApiToken(user_id=user.id, name=data.name, token_hash=hash_api_token(token))
     db.add(row)
@@ -60,7 +60,7 @@ async def create_token(data: TokenCreate, user: CurrentUser, db: DbSession):
     description="Ключ перестаёт работать сразу. Строка в базе остаётся с заполненным `revoked_at`.",
     responses=responses(401, 404, 422),
 )
-async def revoke_token(id: int, user: CurrentUser, db: DbSession):  # имя id — как в контракте
+async def revoke_token(id: int, user: CabinetUser, db: DbSession):  # имя id — как в контракте
     # Один UPDATE: чужой (user_id) и уже отозванный (revoked_at IS NULL) ключ не затронет.
     # RETURNING id покажет, изменилась ли строка.
     result = await db.execute(

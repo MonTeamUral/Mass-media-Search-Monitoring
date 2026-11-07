@@ -8,7 +8,7 @@ from app.config import settings
 from app.db import engine
 from app.errors import register_error_handlers
 from app.mcp_server import mcp_routes, session_manager, set_embeddings_client
-from app.routers import assistant, auth, focus, industries, news, system, tokens
+from app.routers import assistant, auth, focus, industries, news, queries, system, tokens
 from app.services.embeddings import EmbeddingsClient
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -40,6 +40,7 @@ TAGS = [
     {"name": "focus", "description": "Рабочий фокус аналитика — отрасль и текущая задача"},
     {"name": "tokens", "description": "Ключи доступа для подключения ИИ-ассистента по MCP"},
     {"name": "news", "description": "Новости и источники для экранов кабинета"},
+    {"name": "queries", "description": "Поисковые запросы жителей: настроения по сферам жизни"},
     {"name": "assistant", "description": "Чат с ИИ-ассистентом в кабинете"},
     {"name": "system", "description": "Состояние системы"},
 ]
@@ -64,6 +65,7 @@ app.include_router(industries.router)
 app.include_router(focus.router)
 app.include_router(tokens.router)
 app.include_router(news.router)
+app.include_router(queries.router)
 app.include_router(assistant.router)
 
 # MCP для ИИ-ассистентов: /mcp (Streamable HTTP) и /mcp/sse (старые клиенты). В OpenAPI не попадает:

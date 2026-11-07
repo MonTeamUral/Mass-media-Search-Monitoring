@@ -127,6 +127,8 @@ class FeedFilter:
     source_ids: list[int] = field(default_factory=list)
     # federal – только всероссийские источники, regional – только региональные
     source_scope: str | None = None
+    # только статьи, собранные позже этого момента: «новое с прошлого визита»
+    since: datetime | None = None
 
     def __post_init__(self) -> None:
         if self.date_from and self.date_to and self.date_from > self.date_to:
@@ -174,6 +176,8 @@ def apply_filter(stmt, feed: FeedFilter, viewer: Viewer):
         stmt = stmt.where(News.source_id.in_(scoped))
     if feed.priority:
         stmt = stmt.where(News.priority == feed.priority)
+    if feed.since:
+        stmt = stmt.where(News.collected_at > feed.since)
     if feed.min_score:
         value = my_score(viewer.region) if feed.score == "mine" else News.priority_score
         stmt = stmt.where(value >= feed.min_score)
@@ -189,10 +193,11 @@ def apply_filter(stmt, feed: FeedFilter, viewer: Viewer):
         stmt = stmt.where(
             exists().where(NewsTopic.news_id == News.id, NewsTopic.topic_id.in_(feed.topic_ids))
         )
-    words = feed.q.strip().lower()
+    # подходит статья, где есть все слова, в любом порядке: «бензин Екатеринбург» находит
+    # «В Екатеринбурге взлетели цены на бензин»
     text = searchable_text()
-    if words:
-        stmt = stmt.where(text.contains(words, autoescape=True))
+    for word in feed.q.lower().split():
+        stmt = stmt.where(text.contains(word, autoescape=True))
     topics = [topic.strip().lower() for topic in feed.topics if topic.strip()]
     if topics:
         stmt = stmt.where(or_(*(text.contains(topic, autoescape=True) for topic in topics)))
@@ -225,12 +230,21 @@ def feed_select(viewer: Viewer, *extra):
     return select(*list_columns(viewer), *extra).join(Source, Source.id == News.source_id)
 
 
-async def news_page(db: AsyncSession, feed: FeedFilter, viewer: Viewer, limit: int, offset: int) -> dict[str, Any]:
-    """Страница ленты, новые сверху, и сколько всего статей подходит под отбор."""
+async def news_page(db: AsyncSession, feed: FeedFilter, viewer: Viewer, limit: int, offset: int,
+                    sort: str = "new") -> dict[str, Any]:
+    """Страница ленты и сколько всего статей подходит под отбор.
+
+    sort: new – новые сверху; important – сначала больший приоритет (для меня или общий, как feed.score),
+    при равенстве новые.
+    """
     total = await db.scalar(apply_filter(select(func.count(News.id)), feed, viewer))
+    order = (News.published_at.desc(), News.id.desc())
+    if sort == "important":
+        score = my_score(viewer.region) if feed.score == "mine" else News.priority_score
+        order = (score.desc().nulls_last(), *order)
     stmt = (
         apply_filter(feed_select(viewer), feed, viewer)
-        .order_by(News.published_at.desc(), News.id.desc())
+        .order_by(*order)
         .limit(limit)
         .offset(offset)
     )

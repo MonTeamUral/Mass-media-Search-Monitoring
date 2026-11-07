@@ -39,6 +39,8 @@ logger = logging.getLogger(__name__)
 SEARCH_ARTICLES = 4
 SEARCH_ARTICLE_CHARS = 1800
 SINGLE_ARTICLE_CHARS = 7000
+# отмеченных в вопросе статей бывает до трех: каждой меньше места
+MARKED_ARTICLE_CHARS = 3000
 HISTORY_MESSAGES = 8
 
 # Qwen иногда посреди ответа переходит на китайский: такой ответ генерируется заново
@@ -167,17 +169,26 @@ ARTICLE_COLUMNS = (
 )
 
 
+def marked_ids(request: ChatRequest) -> list[int]:
+    """Статьи, о которых спрашивают: отмеченные в вопросе или статья разговора."""
+    if request.article_ids:
+        return list(dict.fromkeys(request.article_ids))
+    return [request.article_id] if request.article_id is not None else []
+
+
 async def find_articles(db: AsyncSession, embeddings: EmbeddingsClient, request: ChatRequest) -> list[dict]:
-    """Статьи для ответа: одна, если разговор о ней, иначе ближайшие по смыслу к последним вопросам."""
-    if request.article_id is not None:
-        row = (
-            await db.execute(
-                select(*ARTICLE_COLUMNS).join(Source, Source.id == News.source_id).where(News.id == request.article_id)
+    """Статьи для ответа: отмеченные в вопросе (или статья разговора), иначе ближайшие по смыслу к последним вопросам."""
+    ids = marked_ids(request)
+    if ids:
+        rows = {
+            row.id: dict(row._mapping)
+            for row in await db.execute(
+                select(*ARTICLE_COLUMNS).join(Source, Source.id == News.source_id).where(News.id.in_(ids))
             )
-        ).first()
-        if row is None:
+        }
+        if not rows:
             raise NotFoundError("Статья не найдена: возможно, ее удалили. Начните новый разговор.")
-        return [dict(row._mapping)]
+        return [rows[news_id] for news_id in ids if news_id in rows]
 
     # в поиск идут два последних вопроса: уточнение вроде «а кого это коснется?» без прошлого вопроса не найти
     questions = [message.content for message in request.messages if message.role == "user"][-2:]
@@ -414,7 +425,8 @@ async def stream_model(messages: list[dict]) -> AsyncIterator[str]:
 
 
 async def stream_answer(request: ChatRequest, articles: list) -> AsyncIterator[str]:
-    chars = SINGLE_ARTICLE_CHARS if request.article_id is not None else SEARCH_ARTICLE_CHARS
+    marked = len(marked_ids(request))
+    chars = SINGLE_ARTICLE_CHARS if marked == 1 else MARKED_ARTICLE_CHARS if marked else SEARCH_ARTICLE_CHARS
     # без статей и без поиска отвечать не на чем: скорее всего, вопрос посторонний
     if not articles and not settings.web_search_url:
         for line in fixed_answer(OFF_TOPIC):

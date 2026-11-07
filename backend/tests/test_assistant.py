@@ -176,3 +176,23 @@ def test_known_gigachat_refusals_are_recognized():
     ]
     assert all(assistant.is_refusal(text) for text in refusals)
     assert not assistant.is_refusal("Банк России сохранил ключевую ставку на уровне 16% [1].")
+
+
+async def test_marked_articles_go_to_model_in_order(client, db, fake_model):
+    source_id = await add_source(db)
+    first = await add_news(db, source_id, "Банк России сохранил ставку", ["finance"], content="Ставка 16%. " * 30)
+    second = await add_news(db, source_id, "Минфин разместил ОФЗ", ["finance"], content="Выпуск ОФЗ. " * 30)
+
+    response = await client.post(CHAT_URL, json={**question("Как связаны эти новости?"), "article_ids": [second, first]})
+
+    events = parse_events(response.text)
+    assert [source["id"] for source in events[0][1]] == [second, first]
+    # статьи идут в последний вопрос пользователя, между метками <материалы>
+    context = fake_model[-1]["messages"][-2]["content"]
+    assert context.index("Минфин разместил ОФЗ") < context.index("Банк России сохранил ставку")
+
+
+async def test_more_than_three_marked_articles_is_422(client):
+    response = await client.post(CHAT_URL, json={**question("Что общего?"), "article_ids": [1, 2, 3, 4]})
+
+    assert response.status_code == 422

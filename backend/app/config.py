@@ -27,6 +27,13 @@ class Settings(BaseSettings):
     search_timezone_offset_hours: int = 3  # границы дней и даты в ответе — по Москве
     article_max_chars: int = 30000  # get_news_article: длиннее — обрезаем, чтобы не забить контекст модели
 
+    # похожие статьи у поискового запроса (#33): близость вектора статьи к вектору запроса с пояснением не меньше.
+    # На стенде (bge-m3): та же новость – 0,76, случайные статьи – до 0,52
+    query_news_similarity: float = 0.6
+
+    # Telegram-бот (#31): его адрес без @ для ссылки «Подключить» в кабинете. Пусто – бот не настроен
+    telegram_bot_username: str = ""
+
     # регион для приоритета «для меня», пока пользователь не вошел или не выбрал свой (66 – Свердловская область)
     default_region: str = "66"
 
@@ -34,6 +41,9 @@ class Settings(BaseSettings):
     llm_base_url: str = "http://localhost:11434/v1"
     llm_model: str = "qwen2.5:7b"
     llm_api_key: str = "ollama"
+    # аналитическая сводка (app/services/digest.py) той же моделью: сколько ждать ответа и сколько хранить сводку
+    digest_timeout: float = 180.0
+    digest_cache_seconds: int = 1800
     # поиск в интернете для чата (SearXNG). Пусто: ассистент отвечает только по статьям
     web_search_url: str = ""
 
