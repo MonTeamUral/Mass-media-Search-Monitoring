@@ -9,6 +9,7 @@ import Home from './pages/Home.jsx';
 import Events from './pages/Events.jsx';
 import EventDetail from './pages/EventDetail.jsx';
 import Sources from './pages/Sources.jsx';
+import Queries from './pages/Queries.jsx';
 import Assistant from './pages/Assistant.jsx';
 import Login from './pages/Login.jsx';
 import Cabinet from './pages/Cabinet.jsx';
@@ -60,6 +61,7 @@ export default function App() {
               <Route path="/" element={<Home />} />
               <Route path="/events" element={<Events />} />
               <Route path="/event/:id" element={<EventDetail />} />
+              <Route path="/queries" element={<Queries />} />
               <Route path="/sources" element={<Sources />} />
               <Route path="/assistant" element={<Assistant />} />
               <Route path="/login" element={<Login mode="login" />} />

@@ -3,20 +3,60 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useApp } from '../AppContext.jsx';
 import { api } from '../api/client.js';
 import { streamChat } from '../api/chat.js';
-import { formatDate, formatTime } from '../live.jsx';
+import { fetchNews, fetchTopics, formatDate, formatTime, useLive } from '../live.jsx';
 import ChatList from '../components/ChatList.jsx';
 import Icon from '../components/Icon.jsx';
 
 // Ассистент находит статьи по смыслу и отвечает по ним, а если
 // в статьях нет ответа, ищет в интернете; про одну статью можно расспросить отдельно, тогда модель видит её целиком.
 // Разговоров может быть много, как вкладок в ChatGPT: к любому можно вернуться.
-const QUESTIONS = [
-  'Что меняется для пенсионеров?',
-  'Почему дорожают продукты?',
-  'Какие проблемы у аграриев?',
-];
+// Подсказки для начала разговора берутся из данных за последние дни: самые важные статьи (подсказка сразу
+// отмечает статью), растущие темы и мой регион
+const SUGGEST_DAYS = 3;
+const SUGGESTIONS = 4;
+const SHORT_TITLE = 70;
+
+const shorten = (title) => (title.length > SHORT_TITLE ? `${title.slice(0, SHORT_TITLE).trimEnd()}…` : title);
+
+function daysAgo(n) {
+  const day = new Date();
+  day.setDate(day.getDate() - n);
+  return day;
+}
+
+async function loadSuggestions(regionName) {
+  const range = { from: daysAgo(SUGGEST_DAYS - 1), to: daysAgo(0) };
+  const [important, topics] = await Promise.all([
+    fetchNews({ ...range, minScore: 7, limit: 2 }).then((page) => page.events).catch(() => []),
+    fetchTopics({ ...range, limit: 1 }).catch(() => []),
+  ]);
+  const items = important.map((event) => ({
+    key: `article-${event.id}`,
+    icon: 'doc',
+    text: `Чем важна новость «${shorten(event.title)}»?`,
+    hint: `${event.source}, ${event.shortDate}`,
+    articles: [{ id: event.id, title: event.title }],
+  }));
+  topics.forEach((topic) => items.push({
+    key: `topic-${topic.id}`, icon: 'trend', text: `Что нового по теме «${topic.name}»?`, hint: `статей за ${SUGGEST_DAYS} дня: ${topic.count}`,
+  }));
+  if (regionName) {
+    items.push({ key: 'region', icon: 'home', text: `Что важного произошло в регионе: ${regionName}?`, hint: 'по статьям последних дней' });
+  }
+  return items.slice(0, SUGGESTIONS);
+}
 
 const currentTime = () => formatTime(new Date());
+
+// Отметить статью в вопросе (#30, п.7): «@» и слова в поле или кнопка-скрепка открывают список статей
+const MAX_MARKED = 3;
+const MENTION_RESULTS = 6;
+const MENTION_PAUSE = 250;
+// наибольшая высота списка статей и отступ от края экрана
+const MENTION_HEIGHT = 320;
+const MENTION_GAP = 16;
+// «@» в начале строки или после пробела и слова за ним до курсора
+const MENTION = /(?:^|\s)@([^@\n]{0,40})$/;
 
 // надежность страницы из интернета (backend/app/services/web_search.py)
 // other бывает только в старых разговорах: теперь незнакомые сайты в ответ не попадают
@@ -74,10 +114,22 @@ function Answer({ text, sources }) {
 
 export default function Assistant() {
   const { chat } = useApp();
+  const live = useLive();
+  // подсказки, что спросить, для пустого разговора
+  const [suggestions, setSuggestions] = useState([]);
+  const form = useRef(null);
+  // список статей по «@» открывается туда, где больше места, и не выше этого места
+  const [mentionPlace, setMentionPlace] = useState({ below: false, height: MENTION_HEIGHT });
   const { active, chats, busyId, setBusyId, selectChat, startChat, updateChat } = chat;
   const [params, setParams] = useSearchParams();
   const [article, setArticle] = useState(null);
   const [text, setText] = useState('');
+  // статьи, отмеченные для следующего вопроса: [{id, title}]
+  const [marked, setMarked] = useState([]);
+  // открытый список статей: где стоит «@» в тексте и что набрано после него; найденное и выбранная строка
+  const [mention, setMention] = useState(null);
+  const [found, setFound] = useState([]);
+  const [foundIndex, setFoundIndex] = useState(0);
   // на телефоне список разговоров открывается поверх страницы
   const [listOpen, setListOpen] = useState(false);
   const bottom = useRef(null);
@@ -115,7 +167,71 @@ export default function Assistant() {
     element.style.height = `${element.scrollHeight}px`;
   }, [text]);
 
-  async function ask(question) {
+  const regionName = live.regionNames[live.myRegion];
+  useEffect(() => {
+    if (!live.version) return undefined;
+    let cancelled = false;
+    loadSuggestions(regionName).then((items) => !cancelled && setSuggestions(items));
+    return () => { cancelled = true; };
+  }, [live.version, regionName]);
+
+  // сторона и высота списка «@» по месту над полем и под ним: иначе он уходит за край экрана
+  useLayoutEffect(() => {
+    if (!mention || !form.current) return;
+    const rect = form.current.getBoundingClientRect();
+    const above = rect.top - MENTION_GAP;
+    const below = window.innerHeight - rect.bottom - MENTION_GAP;
+    setMentionPlace({ below: below > above, height: Math.min(MENTION_HEIGHT, Math.max(above, below)) });
+  }, [mention !== null]);
+
+  // статьи для списка «@»: по словам после «@», без слов – самые свежие
+  useEffect(() => {
+    if (!mention) { setFound([]); return undefined; }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      fetchNews({ q: mention.query, limit: MENTION_RESULTS })
+        .then((page) => { if (!cancelled) { setFound(page.events); setFoundIndex(0); } })
+        .catch(() => !cancelled && setFound([]));
+    }, MENTION_PAUSE);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [mention?.query, mention !== null]);
+
+  function onTextChange(event) {
+    const value = event.target.value;
+    setText(value);
+    const before = value.slice(0, event.target.selectionStart);
+    const match = before.match(MENTION);
+    setMention(match && marked.length < MAX_MARKED
+      ? { start: before.length - match[1].length - 1, end: before.length, query: match[1].trim() } : null);
+  }
+
+  // скрепка: ставит «@» у курсора и открывает список, как если бы его набрали
+  function openMention() {
+    const element = field.current;
+    const caret = element ? element.selectionStart : text.length;
+    const prefix = caret > 0 && !/\s$/.test(text.slice(0, caret)) ? ' @' : '@';
+    const value = text.slice(0, caret) + prefix + text.slice(caret);
+    const start = caret + prefix.length - 1;
+    setText(value);
+    setMention({ start, end: start + 1, query: '' });
+    requestAnimationFrame(() => {
+      element?.focus();
+      element?.setSelectionRange(start + 1, start + 1);
+    });
+  }
+
+  // выбранная статья уходит из текста в плашки над полем
+  function markArticle(event) {
+    if (!mention) return;
+    setText(text.slice(0, mention.start) + text.slice(mention.end));
+    setMarked((current) => (current.some((item) => item.id === event.id) || current.length >= MAX_MARKED
+      ? current : [...current, { id: event.id, title: event.title }]));
+    setMention(null);
+    field.current?.focus();
+  }
+
+  // articles – отмеченные статьи: по умолчанию плашки над полем, у подсказки – ее статья
+  async function ask(question, articles = marked) {
     if (busy || !question.trim()) return;
     const chatId = active.id;
     const history = messages
@@ -132,7 +248,10 @@ export default function Assistant() {
       updatedAt: Date.now(),
       messages: [
         ...current.messages,
-        { role: 'user', content: question, time: currentTime(), articleTitle: article?.title },
+        {
+          role: 'user', content: question, time: currentTime(), articleTitle: articles.length ? null : article?.title,
+          articles,
+        },
         { role: 'assistant', content: '', sources: [], status: 'streaming', time: currentTime() },
       ],
     }));
@@ -140,6 +259,10 @@ export default function Assistant() {
       await streamChat({
         messages: [...history, { role: 'user', content: question }],
         articleId: active.articleId,
+        // отмеченные статьи и статья разговора, без повторов
+        articleIds: articles.length
+          ? [...new Set([...(active.articleId ? [active.articleId] : []), ...articles.map((item) => item.id)])].slice(0, MAX_MARKED)
+          : [],
         onStatus: (note) => updateLast(() => ({ note })),
         onSources: (sources) => updateLast(() => ({ sources })),
         onText: (chunk) => updateLast((entry) => ({ content: entry.content + chunk })),
@@ -158,11 +281,31 @@ export default function Assistant() {
     // пока ассистент отвечает, поле не блокируется (иначе пропадает фокус), а набранный вопрос ждет
     if (!question || busy) return;
     setText('');
+    setMention(null);
     ask(question);
+    setMarked([]);
   }
 
   // Enter отправляет вопрос, Shift+Enter переносит строку, как в мессенджерах
+  // в открытом списке статей стрелки выбирают, Enter отмечает статью, Escape закрывает список
   function onKeyDown(e) {
+    if (mention && found.length) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const step = e.key === 'ArrowDown' ? 1 : -1;
+        setFoundIndex((index) => (index + step + found.length) % found.length);
+        return;
+      }
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        markArticle(found[foundIndex]);
+        return;
+      }
+    }
+    if (mention && e.key === 'Escape') {
+      setMention(null);
+      return;
+    }
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) submit(e);
   }
 
@@ -201,12 +344,29 @@ export default function Assistant() {
           <ChatList onSelect={openChat} onNew={newChat} onClose={() => setListOpen(false)} />
         </aside>
 
-        <section className="assistant-main">
+        <section className={messages.length ? 'assistant-main' : 'assistant-main empty'}>
+          {messages.length === 0 && (
+            <div className="assistant-hero">
+              <div className="icon-round"><Icon name="spark" /></div>
+              <h2>Что хотите узнать?</h2>
+              <p className="muted">
+                Спросите о событиях, ценах, решениях властей или о конкретной статье: наберите «@», чтобы ее отметить.
+              </p>
+            </div>
+          )}
           <div className="chat" aria-live="polite">
             {messages.map((entry, index) => (entry.role === 'user' ? (
               <div className="msg-line user" key={index}>
                 <div className="msg">
                   {entry.articleTitle && <div className="msg-about">О статье «{entry.articleTitle}»</div>}
+                  {entry.articles?.length > 0 && (
+                    <div className="msg-about">
+                      {entry.articles.length === 1 ? 'О статье ' : 'О статьях '}
+                      {entry.articles.map((item, i) => (
+                        <Fragment key={item.id}>{i > 0 && ', '}<Link to={`/event/${item.id}`}>«{item.title}»</Link></Fragment>
+                      ))}
+                    </div>
+                  )}
                   {entry.content}
                   <span className="msg-time">{entry.time}</span>
                 </div>
@@ -252,17 +412,6 @@ export default function Assistant() {
             <div ref={bottom} />
           </div>
 
-          {messages.length === 0 && (
-            <>
-              <div className="suggest-title">Можно спросить:</div>
-              <div className="suggest">
-                {QUESTIONS.map((question) => (
-                  <button className="chip" onClick={() => ask(question)} key={question} disabled={busy}>{question}</button>
-                ))}
-              </div>
-            </>
-          )}
-
           {article && (
             <div className="chat-focus">
               <Icon name="doc" />
@@ -274,21 +423,73 @@ export default function Assistant() {
             </div>
           )}
 
-          <form className="ask-form" onSubmit={submit}>
+          {marked.length > 0 && (
+            <div className="tags marked-articles">
+              <span className="small muted">Статьи в вопросе:</span>
+              {marked.map((item) => (
+                <button type="button" className="chip" key={item.id} aria-label={`Убрать статью: ${item.title}`}
+                        onClick={() => setMarked((current) => current.filter((other) => other.id !== item.id))}>
+                  <span className="chip-text">{item.title}</span> <Icon name="close" />
+                </button>
+              ))}
+            </div>
+          )}
+
+          <form className="ask-form" onSubmit={submit} ref={form}>
+            {mention && (
+              <div className={mentionPlace.below ? 'mention-list below' : 'mention-list'} style={{ maxHeight: mentionPlace.height }}
+                   role="listbox" aria-label="Отметить статью">
+                <div className="small muted mention-head">
+                  {mention.query ? `Статьи со словами «${mention.query}»` : 'Свежие статьи: наберите слова после «@»'}
+                </div>
+                {found.length === 0 && <div className="small muted mention-empty">Ничего не найдено.</div>}
+                {found.map((event, index) => (
+                  <button type="button" role="option" aria-selected={index === foundIndex} key={event.id}
+                          className={index === foundIndex ? 'mention-item active' : 'mention-item'}
+                          onMouseDown={(e) => { e.preventDefault(); markArticle(event); }}
+                          onMouseEnter={() => setFoundIndex(index)}>
+                    <span>{event.title}</span>
+                    <span className="small muted">{event.source}, {event.shortDate}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            <button type="button" className="icon-btn attach-btn" aria-label="Отметить статью в вопросе"
+                    title="Отметить статью в вопросе (или наберите @)" disabled={marked.length >= MAX_MARKED}
+                    onClick={openMention}>
+              @
+            </button>
             <textarea
               ref={field}
               rows={1}
               aria-label="Ваш вопрос"
-              placeholder={busy ? 'Ассистент отвечает...' : article ? 'Спросите об этой статье...' : 'Напишите ваш вопрос...'}
+              aria-expanded={Boolean(mention)}
+              placeholder={busy ? 'Ассистент отвечает...' : article ? 'Спросите об этой статье...' : 'Напишите ваш вопрос, @ – отметить статью...'}
               autoComplete="off"
               value={text}
-              onChange={(e) => setText(e.target.value)}
+              onChange={onTextChange}
               onKeyDown={onKeyDown}
+              onBlur={() => setMention(null)}
             />
             <button className="send-btn" aria-label="Отправить вопрос" title="Отправить вопрос" disabled={busy}>
               <Icon name="send" />
             </button>
           </form>
+          {messages.length === 0 && suggestions.length > 0 && (
+            <div className="suggest-cards" aria-label="Что можно спросить">
+              {suggestions.map((item) => (
+                <button type="button" className="suggest-card" key={item.key} disabled={busy}
+                        onClick={() => ask(item.text, item.articles || [])}>
+                  <Icon name={item.icon} />
+                  <span>
+                    <span className="suggest-text">{item.text}</span>
+                    <span className="small muted">{item.hint}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+
           <p className="small muted chat-note">
             Ассистент отвечает по собранным статьям, а если в них нет ответа, ищет в интернете. Ссылки в ответе ведут
             на статьи и найденные страницы. Проверяйте первоисточник перед тем, как использовать ответ в работе.

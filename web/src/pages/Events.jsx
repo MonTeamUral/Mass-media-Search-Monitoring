@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { fetchNews, fetchTopics, useLive } from '../live.jsx';
 import EventList from '../components/EventList.jsx';
+import FilterDropdown, { Choice } from '../components/FilterDropdown.jsx';
 import Icon from '../components/Icon.jsx';
 import RegionPicker from '../components/RegionPicker.jsx';
 
@@ -10,27 +11,38 @@ const PAGE_SIZE = 50;
 const TYPING_PAUSE = 400;
 const TOPICS_LIMIT = 40;
 
+// Фильтры – строка кнопок над списком: у каждой маленькое окошко с простыми вариантами. Выбранное видно
+// прямо на кнопке. Подписи – обычными словами: пользователь не обязан знать, что такое «балл 7».
+
 // периоды: сколько дней назад начинается (null – за все время)
 const PERIODS = [
-  { id: '', label: 'Все время', days: null },
+  { id: '', label: 'За все время', days: null },
   { id: 'today', label: 'Сегодня', days: 0 },
-  { id: 'week', label: '7 дней', days: 6 },
-  { id: 'month', label: '30 дней', days: 29 },
+  { id: 'week', label: 'За неделю', days: 6 },
+  { id: 'month', label: 'За месяц', days: 29 },
 ];
-const SCORES = [
-  { id: '', label: 'Любой' },
-  { id: '4', label: 'от 4' },
-  { id: '7', label: 'от 7' },
+const IMPORTANCE = [
+  { id: '', label: 'Любые новости' },
+  { id: '4', label: 'Средние и важные', hint: 'приоритет от 4 из 10' },
+  { id: '7', label: 'Только важные', hint: 'приоритет от 7 из 10' },
+];
+const IMPORTANCE_FOR = [
+  { id: '', label: 'Для меня', hint: 'новости моего региона важнее' },
+  { id: 'general', label: 'Для всей страны', hint: 'без учета региона' },
 ];
 const ABROAD = [
-  { id: '', label: 'Все статьи' },
-  { id: 'exclude', label: 'Без зарубежья' },
-  { id: 'only', label: 'Только зарубежье' },
+  { id: '', label: 'Все новости' },
+  { id: 'exclude', label: 'Без новостей о загранице' },
+  { id: 'only', label: 'Только о загранице' },
 ];
 const SOURCE_SCOPES = [
   { id: '', label: 'Все источники' },
-  { id: 'federal', label: 'Всероссийские' },
-  { id: 'regional', label: 'Региональные' },
+  { id: 'federal', label: 'Всероссийские СМИ и ведомства' },
+  { id: 'regional', label: 'Региональные СМИ' },
+];
+const SORTS = [
+  { id: '', label: 'Сначала новые' },
+  { id: 'important', label: 'Сначала важные' },
 ];
 
 function daysAgo(n) {
@@ -53,6 +65,7 @@ function readFilter(params) {
     industries: params.getAll('industry'),
     sources: params.getAll('source').map(Number).filter(Boolean),
     scope: params.get('scope') || '',
+    sort: params.get('sort') || '',
   };
 }
 
@@ -68,6 +81,7 @@ function writeFilter(filter) {
   filter.industries.forEach((code) => params.append('industry', code));
   filter.sources.forEach((id) => params.append('source', String(id)));
   if (filter.scope) params.set('scope', filter.scope);
+  if (filter.sort) params.set('sort', filter.sort);
   return params;
 }
 
@@ -86,7 +100,29 @@ function toQuery(filter, words) {
     industries: filter.industries,
     sourceIds: filter.sources,
     sourceScope: filter.scope || undefined,
+    sort: filter.sort || undefined,
   };
+}
+
+// «Челябинская область и еще 2»
+const summary = (names) => (names.length > 1 ? `${names[0]} и еще ${names.length - 1}` : names[0] || '');
+const labelOf = (options, id) => options.find((option) => option.id === id)?.label;
+
+// флажки для выбора нескольких значений
+function Checks({ items, value, onToggle }) {
+  return (
+    <div className="choice">
+      {items.map((item) => (
+        <label className={value.includes(item.id) ? 'choice-item checked' : 'choice-item'} key={item.id}>
+          <input type="checkbox" checked={value.includes(item.id)} onChange={() => onToggle(item.id)} />
+          <span>
+            {item.label}
+            {item.hint && <span className="small muted choice-hint">{item.hint}</span>}
+          </span>
+        </label>
+      ))}
+    </div>
+  );
 }
 
 export default function Events() {
@@ -95,8 +131,6 @@ export default function Events() {
   const live = useLive();
   const [query, setQuery] = useState(filter.q);
   const [words, setWords] = useState(filter.q);
-  // на телефоне фильтры открываются поверх страницы
-  const [panelOpen, setPanelOpen] = useState(false);
   const [topicSearch, setTopicSearch] = useState('');
   // Отбирает сервер, сюда приходят страницы по PAGE_SIZE статей. total – сколько всего подходит под отбор
   const [feed, setFeed] = useState({ events: [], total: 0, loading: true, error: null });
@@ -144,7 +178,7 @@ export default function Events() {
     if (!live.version) return undefined;
     let cancelled = false;
     // темы считаются без отбора по самим темам: иначе в списке остались бы только выбранные
-    fetchTopics({ ...backendFilter, topicIds: [], limit: TOPICS_LIMIT })
+    fetchTopics({ ...backendFilter, topicIds: [], sort: undefined, limit: TOPICS_LIMIT })
       .then((items) => !cancelled && setTopics(items))
       .catch(() => !cancelled && setTopics([]));
     return () => { cancelled = true; };
@@ -155,36 +189,35 @@ export default function Events() {
     ? 'Загружаем новости...'
     : feed.error && `Не удалось загрузить новости: ${feed.error}`;
 
-  const activeFilters = [filter.period, filter.min, filter.abroad, filter.scope].filter(Boolean).length
-    + filter.regions.length + filter.topics.length + filter.industries.length + filter.sources.length;
-
-  function reset() {
-    setQuery('');
-    setWords('');
-    setParams(new URLSearchParams(), { replace: true });
-  }
-
   const toggle = (key, value) => update({
     [key]: filter[key].includes(value) ? filter[key].filter((item) => item !== value) : [...filter[key], value],
   });
 
-  // названия выбранного для строки «Выбрано»: темы могут не попасть в частые, тогда показывается номер
+  // названия выбранного: темы могут не попасть в частые, тогда показывается номер
   const topicNames = Object.fromEntries(topics.map((topic) => [topic.id, topic.name]));
   const sourceNames = Object.fromEntries(live.sources.map((source) => [source.id, source.name]));
-  const chosen = [
-    ...filter.regions.map((code) => ({ key: 'regions', value: code, label: live.regionNames[code] || code })),
-    ...filter.topics.map((id) => ({ key: 'topics', value: id, label: topicNames[id] || `тема ${id}` })),
-    ...filter.industries.map((code) => ({ key: 'industries', value: code, label: live.industries[code] || code })),
-    ...filter.sources.map((id) => ({ key: 'sources', value: id, label: sourceNames[id] || `источник ${id}` })),
-  ];
   const shownTopics = topics.filter((topic) => topic.name.includes(topicSearch.trim().toLowerCase()));
+
+  const importanceValue = filter.min
+    ? `${labelOf(IMPORTANCE, filter.min).toLowerCase()}${filter.general ? ' для страны' : ''}`
+    : '';
+  const sourceValue = filter.sources.length
+    ? summary(filter.sources.map((id) => sourceNames[id] || `источник ${id}`))
+    : filter.scope ? labelOf(SOURCE_SCOPES, filter.scope) : '';
+  const moreCount = filter.industries.length + (filter.abroad ? 1 : 0);
+  const anyFilter = Boolean(filter.period || filter.min || filter.general || filter.regions.length || filter.abroad
+    || filter.topics.length || filter.industries.length || filter.sources.length || filter.scope);
+
+  function resetFilters() {
+    update({ period: '', min: '', general: false, regions: [], abroad: '', topics: [], industries: [], sources: [], scope: '' });
+  }
 
   return (
     <>
       <div className="page-head">
         <div>
           <h1>События</h1>
-          <p>Все найденные сообщения. Выберите условия справа, и список сразу изменится.</p>
+          <p>Все найденные новости. Сузить список можно кнопками под строкой поиска.</p>
         </div>
       </div>
 
@@ -194,150 +227,96 @@ export default function Events() {
           <input
             type="search"
             aria-label="Поиск по словам"
-            placeholder="Поиск по словам, например: субсидии"
+            placeholder="Поиск по словам, например: цены на бензин"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
         </div>
-        <button className="btn filters-open" onClick={() => setPanelOpen(true)}>
-          <Icon name="filter" /> Фильтры{activeFilters > 0 && ` (${activeFilters})`}
-        </button>
       </div>
 
-      {chosen.length > 0 && (
-        <div className="tags chosen">
-          <span className="muted">Выбрано:</span>
-          {chosen.map((item) => (
-            <button className="chip" aria-label={`Убрать: ${item.label}`} onClick={() => toggle(item.key, item.value)} key={`${item.key}-${item.value}`}>
-              {item.label} <Icon name="close" />
-            </button>
-          ))}
-        </div>
-      )}
-
-      <p className="muted found">
-        Найдено сообщений: {feed.total.toLocaleString('ru-RU')}
-        {events.length < feed.total && `, показаны первые ${events.length}`}
-      </p>
-
-      <div className="events-layout">
-        <div>
-          <EventList events={events} emptyText={emptyText || undefined} />
-          {events.length > 0 && events.length < feed.total && (
-            <button className="btn more-btn" disabled={feed.loading} onClick={() => load(events.length)}>
-              {feed.loading ? 'Загружаем...' : `Показать еще ${Math.min(PAGE_SIZE, feed.total - events.length)}`}
-            </button>
+      <div className="filter-bar" role="group" aria-label="Фильтры">
+        <FilterDropdown label="Период" value={filter.period ? labelOf(PERIODS, filter.period) : ''}
+                        active={Boolean(filter.period)} onClear={() => update({ period: '' })}>
+          {(close) => (
+            <Choice name="Период" options={PERIODS} value={filter.period}
+                    onChange={(period) => { update({ period }); close(); }} />
           )}
-        </div>
+        </FilterDropdown>
 
-        <aside className={panelOpen ? 'filter-panel open' : 'filter-panel'} aria-label="Фильтры">
-          <div className="filter-head">
-            <h2 className="h-small">Фильтры</h2>
-            <button className="icon-btn filter-close" aria-label="Закрыть фильтры" onClick={() => setPanelOpen(false)}>
-              <Icon name="close" />
-            </button>
+        <FilterDropdown label="Важность" value={importanceValue} active={Boolean(filter.min || filter.general)}
+                        onClear={() => update({ min: '', general: false })}>
+          <Choice name="Важность" options={IMPORTANCE} value={filter.min} onChange={(min) => update({ min })} />
+          <div className="choice-title">Важность считать</div>
+          <Choice name="Важность считать" options={IMPORTANCE_FOR} value={filter.general ? 'general' : ''}
+                  onChange={(id) => update({ general: id === 'general' })} />
+        </FilterDropdown>
+
+        <FilterDropdown label="Регион" value={summary(filter.regions.map((code) => live.regionNames[code] || code))}
+                        active={filter.regions.length > 0} onClear={() => update({ regions: [] })} wide>
+          <RegionPicker regions={live.regions} value={filter.regions} onChange={(regions) => update({ regions })}
+                        myRegion={live.myRegion} />
+        </FilterDropdown>
+
+        <FilterDropdown label="Источник" value={sourceValue} active={Boolean(sourceValue)}
+                        onClear={() => update({ sources: [], scope: '' })}>
+          <Choice name="Вид источников" options={SOURCE_SCOPES} value={filter.scope} onChange={(scope) => update({ scope })} />
+          <div className="choice-title">Или отдельные источники</div>
+          <Checks
+            items={live.sources.map((source) => ({ id: source.id, label: source.name, hint: source.region ? source.region.name : 'всероссийский' }))}
+            value={filter.sources}
+            onToggle={(id) => toggle('sources', id)}
+          />
+        </FilterDropdown>
+
+        <FilterDropdown label="Тема" value={summary(filter.topics.map((id) => topicNames[id] || `тема ${id}`))}
+                        active={filter.topics.length > 0} onClear={() => update({ topics: [] })} wide>
+          <p className="small muted choice-note">Темы выделяет система по текстам статей, сначала самые частые.</p>
+          <div className="search">
+            <Icon name="search" />
+            <input type="search" aria-label="Поиск по темам" placeholder="Найти тему..." value={topicSearch}
+                   onChange={(e) => setTopicSearch(e.target.value)} />
           </div>
+          {shownTopics.length === 0 && <p className="muted">Тем не найдено.</p>}
+          <Checks
+            items={shownTopics.map((topic) => ({ id: topic.id, label: topic.name, hint: `статей: ${topic.count}` }))}
+            value={filter.topics}
+            onToggle={(id) => toggle('topics', id)}
+          />
+        </FilterDropdown>
 
-          <div className="filter-body">
-            <div className="field">
-              <span className="filter-title">Период</span>
-              <div className="segmented wrap" role="group" aria-label="Период">
-                {PERIODS.map((item) => (
-                  <button aria-pressed={filter.period === item.id} onClick={() => update({ period: item.id })} key={item.id || 'all'}>
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-            </div>
+        <FilterDropdown label="Ещё" value={moreCount ? `выбрано ${moreCount}` : ''} active={moreCount > 0}
+                        onClear={() => update({ industries: [], abroad: '' })}>
+          <div className="choice-title">Новости о загранице</div>
+          <Choice name="Новости о загранице" options={ABROAD} value={filter.abroad} onChange={(abroad) => update({ abroad })} />
+          <div className="choice-title">Отрасли</div>
+          <Checks
+            items={Object.entries(live.industries).map(([code, name]) => ({ id: code, label: name }))}
+            value={filter.industries}
+            onToggle={(code) => toggle('industries', code)}
+          />
+        </FilterDropdown>
 
-            <div className="field">
-              <span className="filter-title">Приоритет</span>
-              <div className="segmented" role="group" aria-label="Приоритет">
-                {SCORES.map((item) => (
-                  <button aria-pressed={filter.min === item.id} onClick={() => update({ min: item.id })} key={item.id || 'any'}>
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-              <label className="check">
-                <input type="checkbox" checked={filter.general} onChange={() => update({ general: !filter.general })} />
-                По общему приоритету, без учета моего региона
-              </label>
-            </div>
-
-            <div className="field">
-              <span className="filter-title">Регион</span>
-              <RegionPicker
-                regions={live.regions}
-                value={filter.regions}
-                onChange={(regions) => update({ regions })}
-                myRegion={live.myRegion}
-              />
-            </div>
-
-            <div className="field">
-              <label htmlFor="f-abroad">Зарубежье</label>
-              <select id="f-abroad" value={filter.abroad} onChange={(e) => update({ abroad: e.target.value })}>
-                {ABROAD.map((item) => <option value={item.id} key={item.id || 'all'}>{item.label}</option>)}
-              </select>
-            </div>
-
-            <div className="field">
-              <label htmlFor="f-scope">Источники</label>
-              <select id="f-scope" value={filter.scope} onChange={(e) => update({ scope: e.target.value })}>
-                {SOURCE_SCOPES.map((item) => <option value={item.id} key={item.id || 'all'}>{item.label}</option>)}
-              </select>
-              {live.sources.map((source) => (
-                <label className={filter.sources.includes(source.id) ? 'check checked' : 'check'} key={source.id}>
-                  <input type="checkbox" checked={filter.sources.includes(source.id)} onChange={() => toggle('sources', source.id)} />
-                  {source.name}
-                  <span className="small muted">{source.region ? source.region.name : 'всероссийский'}</span>
-                </label>
-              ))}
-            </div>
-
-            <div className="field">
-              <span className="filter-title">Темы</span>
-              <span className="field-hint">Темы выделяет система по текстам статей, первыми самые частые.</span>
-              <div className="search">
-                <Icon name="search" />
-                <input
-                  type="search"
-                  aria-label="Поиск по темам"
-                  placeholder="Поиск по темам..."
-                  value={topicSearch}
-                  onChange={(e) => setTopicSearch(e.target.value)}
-                />
-              </div>
-              {shownTopics.length === 0 && <p className="muted">Тем пока нет.</p>}
-              {shownTopics.map((topic) => (
-                <label className={filter.topics.includes(topic.id) ? 'check checked' : 'check'} key={topic.id}>
-                  <input type="checkbox" checked={filter.topics.includes(topic.id)} onChange={() => toggle('topics', topic.id)} />
-                  {topic.name}
-                  <span className="small muted">{topic.count}</span>
-                </label>
-              ))}
-            </div>
-
-            <div className="field">
-              <span className="filter-title">Отрасли</span>
-              {Object.entries(live.industries).map(([code, name]) => (
-                <label className={filter.industries.includes(code) ? 'check checked' : 'check'} key={code}>
-                  <input type="checkbox" checked={filter.industries.includes(code)} onChange={() => toggle('industries', code)} />
-                  {name}
-                </label>
-              ))}
-            </div>
-          </div>
-
-          <div className="filter-foot">
-            <button className="btn" onClick={reset}>Сбросить всё</button>
-            <button className="btn btn-primary filter-apply" onClick={() => setPanelOpen(false)}>
-              Показать: {feed.total}
-            </button>
-          </div>
-        </aside>
+        {anyFilter && <button type="button" className="link-btn filter-reset" onClick={resetFilters}>Сбросить все</button>}
       </div>
+
+      <div className="list-head">
+        <p className="muted found">
+          Найдено новостей: {feed.total.toLocaleString('ru-RU')}
+          {events.length < feed.total && `, показаны первые ${events.length}`}
+        </p>
+        <FilterDropdown label="Порядок" value={labelOf(SORTS, filter.sort)} align="right">
+          {(close) => (
+            <Choice name="Порядок" options={SORTS} value={filter.sort} onChange={(sort) => { update({ sort }); close(); }} />
+          )}
+        </FilterDropdown>
+      </div>
+
+      <EventList events={events} emptyText={emptyText || 'Ничего не найдено. Измените условия или нажмите «Сбросить все».'} />
+      {events.length > 0 && events.length < feed.total && (
+        <button className="btn more-btn" disabled={feed.loading} onClick={() => load(events.length)}>
+          {feed.loading ? 'Загружаем...' : `Показать еще ${Math.min(PAGE_SIZE, feed.total - events.length)}`}
+        </button>
+      )}
     </>
   );
 }

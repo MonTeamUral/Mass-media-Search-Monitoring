@@ -2,12 +2,14 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useApp } from '../AppContext.jsx';
 import { PERIODS } from '../data.js';
-import { fetchOverview, fetchTopics, formatDate, formatTime, isoDate, useLive } from '../live.jsx';
+import { fetchDigest, fetchNews, fetchOverview, fetchTopics, formatDate, formatTime, isoDate, useLive } from '../live.jsx';
 import { downloadReport } from '../report/download.js';
+import DigestCard from '../components/DigestCard.jsx';
 import EventList from '../components/EventList.jsx';
 import Icon from '../components/Icon.jsx';
 import InstallCard from '../components/InstallCard.jsx';
 import NewsMap from '../components/NewsMap.jsx';
+import ResidentQueries from '../components/ResidentQueries.jsx';
 
 const KEY_EVENTS = 5;
 // в сводку за прошлый день идут самые важные статьи дня, а не все сотни
@@ -33,6 +35,26 @@ const EMPTY_OVERVIEW = {
 // категории – самые частые темы периода, их выделяет система
 const CATEGORIES_LIMIT = 8;
 const formatNumber = (value) => value.toLocaleString('ru-RU');
+// когда пользователь последний раз открывал главную: по нему считается «новое с прошлого визита»
+const LAST_VISIT_KEY = 'msmm.lastVisit';
+
+function readLastVisit() {
+  try {
+    const value = localStorage.getItem(LAST_VISIT_KEY);
+    return value ? new Date(value) : null;
+  } catch {
+    return null;
+  }
+}
+
+// приветствие по времени суток: имени пользователя кабинет не знает
+function greeting() {
+  const hour = new Date().getHours();
+  if (hour >= 5 && hour < 12) return 'Доброе утро!';
+  if (hour >= 12 && hour < 18) return 'Добрый день!';
+  if (hour >= 18 && hour < 23) return 'Добрый вечер!';
+  return 'Доброй ночи!';
+}
 
 export default function Home() {
   const { notify } = useApp();
@@ -46,6 +68,11 @@ export default function Home() {
     () => ({ ...periodRange(periodId), topicIds: category ? [category.id] : [] }),
     [periodId, category],
   );
+  // выводы ИИ за период: тот же отбор, что у карты
+  const [digest, setDigest] = useState({ data: null, loading: true, error: null });
+  // прошлый визит читается один раз, а запоминается новый: перезагрузка страницы не обнуляет «новое»
+  const [lastVisit] = useState(readLastVisit);
+  const [sinceVisit, setSinceVisit] = useState(null);
   // какая сводка сейчас готовится к скачиванию: id периода или дата из архива
   const [preparing, setPreparing] = useState(null);
   const trendsRef = useRef(null);
@@ -63,6 +90,32 @@ export default function Home() {
       .catch((error) => !cancelled && setOverview((current) => ({ ...current, loading: false, error: error.message })));
     return () => { cancelled = true; };
   }, [periodId, category, live.version, live.industries]);
+
+  useEffect(() => {
+    if (!live.version) return undefined;
+    let cancelled = false;
+    setDigest((current) => ({ ...current, loading: true }));
+    fetchDigest(mapFilter)
+      .then((data) => !cancelled && setDigest({ data, loading: false, error: null }))
+      .catch((error) => !cancelled && setDigest({ data: null, loading: false, error: error.message }));
+    return () => { cancelled = true; };
+  }, [mapFilter, live.version]);
+
+  useEffect(() => {
+    try { localStorage.setItem(LAST_VISIT_KEY, new Date().toISOString()); } catch { /* без памяти визитов */ }
+  }, []);
+
+  useEffect(() => {
+    if (!live.version || !lastVisit) return undefined;
+    let cancelled = false;
+    Promise.all([
+      fetchNews({ since: lastVisit, limit: 1 }, live.industries),
+      fetchNews({ since: lastVisit, minScore: 7, limit: 1 }, live.industries),
+    ])
+      .then(([all, high]) => !cancelled && setSinceVisit({ total: all.total, high: high.total }))
+      .catch(() => !cancelled && setSinceVisit(null));
+    return () => { cancelled = true; };
+  }, [lastVisit, live.version, live.industries]);
 
   useEffect(() => {
     if (!live.version) return undefined;
@@ -115,6 +168,8 @@ export default function Home() {
       category: category ? `Тема: ${category.name}` : 'Все темы',
       fileName: `Сводка за ${days}${category ? `, ${category.name}` : ''}.pdf`,
       stats,
+      // выводы ИИ: те же, что на экране (backend держит их в кэше), иначе составляются заново
+      digest: digest.data || await fetchDigest(mapFilter).catch(() => null),
       events: keyEvents,
       emptyText: 'В этой категории за выбранный период событий нет.',
       trends,
@@ -122,7 +177,10 @@ export default function Home() {
   });
 
   const downloadArchive = (item) => download(item.date, async () => {
-    const data = await fetchOverview({ from: item.day, to: item.day, key_events: ARCHIVE_EVENTS }, live.industries);
+    const [data, dayDigest] = await Promise.all([
+      fetchOverview({ from: item.day, to: item.day, key_events: ARCHIVE_EVENTS }, live.industries),
+      fetchDigest({ from: item.day, to: item.day }).catch(() => null),
+    ]);
     return {
       title: 'Сводка за день',
       days: item.date,
@@ -132,6 +190,7 @@ export default function Home() {
         { icon: 'doc', color: '', label: 'Статей за день', value: item.events, hint: 'собрано системой' },
         { icon: 'user', color: 'red', label: 'Важных событий', value: item.important, hint: 'требовали внимания' },
       ],
+      digest: dayDigest,
       events: data.keyEvents,
       emptyText: 'Статей за этот день нет.',
     };
@@ -141,7 +200,7 @@ export default function Home() {
     <>
       <div className="page-head">
         <div>
-          <h1>Добрый день, Иван Сергеевич!</h1>
+          <h1>{greeting()}</h1>
           <p>Ниже ключевые события и тенденции, отобранные системой мониторинга.</p>
         </div>
         <div className="page-head-side">
@@ -186,6 +245,16 @@ export default function Home() {
           </button>
         ))}
       </div>
+
+      {sinceVisit && sinceVisit.total > 0 && (
+        <div className="notice since-visit" role="status">
+          С вашего прошлого визита ({formatDate(lastVisit)}, {formatTime(lastVisit)}) собрано новых статей:
+          {' '}{formatNumber(sinceVisit.total)}, из них важных для вас: {formatNumber(sinceVisit.high)}.
+          {sinceVisit.high > 0 && <> <Link to="/events?min=7">Смотреть важные</Link></>}
+        </div>
+      )}
+
+      <DigestCard digest={digest.data} loading={digest.loading} error={digest.error} />
 
       <div className="stats">
         {stats.map((stat) => {
@@ -236,6 +305,8 @@ export default function Home() {
           />
         </div>
       </div>
+
+      <ResidentQueries region={live.myRegion} regionName={regionName} version={live.version} />
 
       <div className="section-head" ref={trendsRef}>
         <h2>Тенденции недели</h2>
