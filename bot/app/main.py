@@ -20,10 +20,14 @@ from app.store import Store
 logger = logging.getLogger("bot")
 
 COMMANDS = [
-    BotCommand(command="digest", description="Сводка за сегодня"),
+    BotCommand(command="home", description="Главное за сегодня"),
+    BotCommand(command="news", description="Новости с фильтрами"),
+    BotCommand(command="search", description="Поиск по словам"),
+    BotCommand(command="digest", description="Сводка ИИ за сегодня"),
     BotCommand(command="important", description="Важное сегодня"),
     BotCommand(command="queries", description="Что ищут жители"),
-    BotCommand(command="settings", description="Настройки"),
+    BotCommand(command="sources", description="Источники"),
+    BotCommand(command="settings", description="Мой регион и рассылки"),
     BotCommand(command="help", description="Что умеет бот"),
 ]
 DIGEST_CHECK_SEC = 60
@@ -31,9 +35,9 @@ CLEANUP_SEC = 24 * 3600
 
 
 def make_sender(bot: Bot) -> jobs.Send:
-    async def send(chat_id: int, text: str) -> None:
+    async def send(chat_id: int, text: str, markup=None) -> None:
         try:
-            await bot.send_message(chat_id, text, reply_markup=menu())
+            await bot.send_message(chat_id, text, reply_markup=markup or menu())
         except TelegramForbiddenError as exc:
             raise jobs.ChatGone() from exc
     return send

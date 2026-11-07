@@ -1,5 +1,6 @@
 """Своя таблица бота в общей базе (db/migrations/20261108000002_telegram_bot.sql): чаты и отправленные новости."""
 
+import json
 from dataclasses import dataclass
 from datetime import date, datetime
 
@@ -111,6 +112,14 @@ class Store:
     async def forget(self, chat_id: int) -> None:
         """Пользователь заблокировал бота: больше ничего ему не присылаем."""
         await self._pool.execute("DELETE FROM telegram_chats WHERE chat_id = $1", chat_id)
+
+    async def get_feed(self, chat_id: int) -> dict:
+        value = await self._pool.fetchval("SELECT feed FROM telegram_chats WHERE chat_id = $1", chat_id)
+        return json.loads(value) if isinstance(value, str) else (value or {})
+
+    async def set_feed(self, chat_id: int, feed: dict) -> None:
+        await self._pool.execute("UPDATE telegram_chats SET feed = $2::jsonb WHERE chat_id = $1", chat_id,
+                                 json.dumps(feed, ensure_ascii=False))
 
     async def cleanup_sent(self, days: int) -> None:
         await self._pool.execute("DELETE FROM telegram_sent WHERE sent_at < now() - make_interval(days => $1)", days)

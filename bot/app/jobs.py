@@ -4,15 +4,17 @@ import logging
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
 
-from app import texts
+from aiogram.types import InlineKeyboardMarkup
+
+from app import texts, views
 from app.api import ApiError
 from app.service import Service
 from app.store import Chat
 
 logger = logging.getLogger(__name__)
 
-# отправить текст в чат; ChatGone – пользователь заблокировал бота или удалил чат
-Send = Callable[[int, str], Awaitable[None]]
+# отправить текст в чат с кнопками под ним (None – меню); ChatGone – пользователь заблокировал бота
+Send = Callable[[int, str, InlineKeyboardMarkup | None], Awaitable[None]]
 ALERTS_CANDIDATES = 30
 
 
@@ -49,7 +51,7 @@ async def alerts_for(service: Service, chat: Chat, send: Send) -> int:
     items = page["items"]
     ids = [item["id"] for item in items]
     if notice:
-        await send(chat.chat_id, notice)
+        await send(chat.chat_id, notice, None)
     if chat.alerts_checked_at is None:
         # новый подписчик или новый регион: уже вышедшие новости не присылаем
         await service.store.mark_sent(chat.chat_id, ids)
@@ -60,11 +62,12 @@ async def alerts_for(service: Service, chat: Chat, send: Send) -> int:
     shown = fresh[:settings.alerts_per_check]
     regions = await service.regions()
     for item in shown:
-        await send(chat.chat_id, texts.alert(item, regions, service.tz, today, settings.cabinet_url))
+        await send(chat.chat_id, texts.alert(item, regions, service.tz, today, settings.cabinet_url),
+                   views.alert_keyboard(item))
         await service.store.mark_sent(chat.chat_id, [item["id"]])
     rest = fresh[settings.alerts_per_check:]
     if rest:
-        await send(chat.chat_id, texts.more_alerts(len(rest)))
+        await send(chat.chat_id, texts.more_alerts(len(rest)), None)
         await service.store.mark_sent(chat.chat_id, [item["id"] for item in rest])
     await service.store.mark_checked(chat.chat_id)
     return len(shown)
@@ -77,7 +80,7 @@ async def send_digests(service: Service, send: Send) -> int:
     for chat in await service.store.digest_due(now.hour, now.date()):
         try:
             for text in await service.digest(chat, morning=True):
-                await send(chat.chat_id, text)
+                await send(chat.chat_id, text, None)
         except ChatGone:
             await service.store.forget(chat.chat_id)
             continue

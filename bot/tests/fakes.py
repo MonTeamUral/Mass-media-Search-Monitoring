@@ -9,7 +9,12 @@ from app.service import Service
 from app.store import Chat
 
 TZ = ZoneInfo("Asia/Yekaterinburg")
-REGIONS = {"66": "Свердловская область", "74": "Челябинская область"}
+REGION_LIST = [
+    {"code": "66", "name": "Свердловская область", "federal_district": "Уральский"},
+    {"code": "74", "name": "Челябинская область", "federal_district": "Уральский"},
+    {"code": "77", "name": "Москва", "federal_district": "Центральный"},
+]
+REGIONS = {region["code"]: region["name"] for region in REGION_LIST}
 GOOD_KEY = "msmm_" + "a" * 32
 
 
@@ -29,9 +34,17 @@ class FakeApi:
     def __init__(self) -> None:
         self.news_pages: list[dict] = []
         self.digests: list[dict] = []
+        self.overviews: list[dict] = []
         self.calls: list[tuple] = []
         self.revoked = False
         self.focus_region = "74"
+        self.hidden: set[int] = set()
+        self.topic_list = [{"id": 3, "name": "цены на топливо", "count": 12}]
+        self.source_list = [
+            {"id": 1, "name": "РБК", "region": None, "state": "ok", "news_24h": 10, "hidden": False},
+            {"id": 2, "name": "E1.RU", "region": {"code": "66", "name": "Свердловская область"}, "state": "late",
+             "news_24h": 4, "hidden": False},
+        ]
         self.chat_answer = Answer(text="**Ответ** по статьям [1]", sources=[
             {"n": 1, "kind": "article", "id": 5, "title": "Статья", "source": "E1.RU"}])
 
@@ -40,7 +53,7 @@ class FakeApi:
             raise Unauthorized(401, "Сеанс истёк")
 
     async def regions(self):
-        return REGIONS
+        return REGION_LIST
 
     async def me(self, token):
         self._auth(token)
@@ -48,24 +61,68 @@ class FakeApi:
 
     async def focus(self, token):
         self._auth(token)
-        return {"region_code": self.focus_region}
+        return {"region_code": self.focus_region, "industry_code": None, "task_text": ""}
+
+    async def set_region(self, token, region):
+        self._auth(token)
+        self.calls.append(("set_region", token, region))
+        self.focus_region = region
+
+    # открытые разделы, как настоящий API: с отозванным ключом отвечают как без входа, без 401
 
     async def news(self, token, **params):
-        # как настоящий API: открытый раздел с отозванным ключом отвечает как без входа, без 401
         self.calls.append(("news", token, params))
         return self.news_pages.pop(0) if self.news_pages else {"items": [], "total": 0}
+
+    async def overview(self, token, **params):
+        self.calls.append(("overview", token, params))
+        return self.overviews.pop(0) if self.overviews else {
+            "total": 0, "high": 0, "region": None, "region_events": [], "country_events": [], "trends": [], "days": []}
 
     async def digest(self, token, **params):
         self.calls.append(("digest", token, params))
         return self.digests.pop(0) if self.digests else {"available": False, "articles": []}
 
+    async def article(self, token, news_id):
+        self.calls.append(("article", token, news_id))
+        return news(news_id, f"Статья {news_id}", content="Первый абзац.\n\nВторой абзац.",
+                    topics=[{"id": 3, "name": "цены на топливо"}], summary_issues=[],
+                    similar=[{"id": 9, "title": "Похожая", "source": "РБК", "published_at": "2026-11-06T10:00:00+00:00",
+                              "similarity": 0.8}])
+
+    async def topics(self, token, **params):
+        self.calls.append(("topics", token, params))
+        return self.topic_list
+
+    async def sources(self, token):
+        self.calls.append(("sources", token, None))
+        return [source | {"hidden": source["id"] in self.hidden} for source in self.source_list]
+
+    async def hide_source(self, token, source_id, hidden):
+        self._auth(token)
+        self.calls.append(("hide_source", token, (source_id, hidden)))
+        (self.hidden.add if hidden else self.hidden.discard)(source_id)
+
+    async def moods(self, token, **params):
+        self.calls.append(("moods", token, params))
+        return {"region": {"code": params["region"], "name": REGIONS[params["region"]]} if params.get("region") else None,
+                "available": True, "spheres": [{"id": 1, "name": "Цены", "queries": 1, "worried": 1, "prev_queries": 0}]}
+
     async def queries(self, token, **params):
         self.calls.append(("queries", token, params))
-        return {"items": [], "total": 0}
+        return {"items": [{"id": 4, "text": "бензин", "summary": "Цены растут", "sphere": {"id": 1, "name": "Цены"},
+                           "traffic": 200, "concern": 1}], "total": 1}
 
-    async def chat(self, token, messages, on_status=None):
+    async def query(self, token, query_id, **params):
+        self.calls.append(("query", token, (query_id, params)))
+        return {"id": query_id, "text": "бензин", "sphere": {"id": 1, "name": "Цены"}, "traffic": 300, "concern": 1,
+                "first_day": "2026-11-06", "last_day": "2026-11-07", "summary": "Цены растут",
+                "news": [{"title": "Бензин подорожал", "url": "https://n.test/1", "source": "n.test"}],
+                "related": [{"id": 7, "title": "АЗС подняли цены", "source": "E1.RU"}]}
+
+    async def chat(self, token, messages, on_status=None, article_ids=None):
         self._auth(token)
-        self.calls.append(("chat", token, messages))
+        self.calls.append(("chat", token, messages, article_ids or []))
         return self.chat_answer
 
 
@@ -75,6 +132,7 @@ class FakeStore:
         self.sent: dict[int, set[int]] = {}
         self.forgotten: list[int] = []
         self.digests: dict[int, date] = {}
+        self.feeds: dict[int, dict] = {}
 
     async def get(self, chat_id):
         return self.chats.get(chat_id)
@@ -85,6 +143,10 @@ class FakeStore:
     async def unlink(self, chat_id):
         chat = self.chats[chat_id]
         chat.api_token, chat.user_id, chat.alerts_checked_at = None, None, None
+
+    async def set_alerts(self, chat_id, on):
+        chat = self.chats[chat_id]
+        chat.alerts, chat.alerts_checked_at = on, None
 
     async def alert_chats(self):
         return [chat for chat in self.chats.values() if chat.alerts]
@@ -109,6 +171,12 @@ class FakeStore:
         self.forgotten.append(chat_id)
         self.chats.pop(chat_id, None)
 
+    async def get_feed(self, chat_id):
+        return dict(self.feeds.get(chat_id, {}))
+
+    async def set_feed(self, chat_id, feed):
+        self.feeds[chat_id] = dict(feed)
+
 
 class FixedService(Service):
     """Сервис с подставленным временем."""
@@ -124,11 +192,13 @@ class FixedService(Service):
 class Outbox:
     def __init__(self, gone: set[int] | None = None) -> None:
         self.messages: list[tuple[int, str]] = []
+        self.markups: list = []
         self.gone = gone or set()
 
-    async def __call__(self, chat_id, text):
+    async def __call__(self, chat_id, text, markup=None):
         from app.jobs import ChatGone
 
         if chat_id in self.gone:
             raise ChatGone()
         self.messages.append((chat_id, text))
+        self.markups.append(markup)

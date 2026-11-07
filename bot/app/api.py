@@ -74,14 +74,52 @@ class Api:
         self._check(response)
         return response.json()
 
+    async def send(self, method: str, path: str, token: str | None, body: dict | None = None):
+        """PUT, POST или DELETE; 204 – None."""
+        try:
+            response = await self._http.request(method, path, json=body, headers=self._headers(token))
+        except httpx.HTTPError as exc:
+            raise ApiError(0, NETWORK_ERROR) from exc
+        self._check(response)
+        return None if response.status_code == 204 else response.json()
+
     async def me(self, token: str) -> dict:
         return await self.get("me", token)
 
     async def focus(self, token: str) -> dict:
         return await self.get("focus", token)
 
-    async def regions(self) -> dict[str, str]:
-        return {region["code"]: region["name"] for region in await self.get("regions")}
+    async def regions(self) -> list[dict]:
+        """Субъекты РФ: code, name, federal_district."""
+        return await self.get("regions")
+
+    async def set_region(self, token: str, region: str | None) -> dict:
+        """Мой регион. Фокус меняется целиком, поэтому отрасль и задача берутся текущие."""
+        focus = await self.focus(token)
+        return await self.send("PUT", "focus", token, {"industry_code": focus.get("industry_code"),
+                                                        "task_text": focus.get("task_text") or "",
+                                                        "region_code": region})
+
+    async def overview(self, token: str | None, **params) -> dict:
+        return await self.get("news/overview", token, **params)
+
+    async def article(self, token: str | None, news_id: int) -> dict:
+        return await self.get(f"news/{news_id}", token)
+
+    async def topics(self, token: str | None, **params) -> list[dict]:
+        return await self.get("topics", token, **params)
+
+    async def sources(self, token: str | None) -> list[dict]:
+        return await self.get("sources", token)
+
+    async def hide_source(self, token: str, source_id: int, hidden: bool) -> None:
+        await self.send("PUT" if hidden else "DELETE", f"sources/{source_id}/hidden", token)
+
+    async def moods(self, token: str | None, **params) -> dict:
+        return await self.get("queries/moods", token, **params)
+
+    async def query(self, token: str | None, query_id: int, **params) -> dict:
+        return await self.get(f"queries/{query_id}", token, **params)
 
     async def news(self, token: str | None, **params) -> dict:
         return await self.get("news", token, **params)
@@ -93,11 +131,14 @@ class Api:
         return await self.get("queries", token, **params)
 
     async def chat(self, token: str | None, messages: list[dict],
-                   on_status: Callable[[str], Awaitable[None]] | None = None) -> Answer:
-        """Вопрос ассистенту. Ответ приходит потоком событий (text/event-stream), бот собирает его целиком."""
+                   on_status: Callable[[str], Awaitable[None]] | None = None,
+                   article_ids: list[int] | None = None) -> Answer:
+        """Вопрос ассистенту, при article_ids – об отмеченных статьях (до 3). Ответ приходит потоком событий
+        (text/event-stream), бот собирает его целиком."""
         answer = Answer(text="")
+        body = {"messages": messages, "article_ids": article_ids or []}
         try:
-            async with self._http.stream("POST", "assistant/chat", json={"messages": messages},
+            async with self._http.stream("POST", "assistant/chat", json=body,
                                          headers=self._headers(token) | {"Accept": "text/event-stream"}) as response:
                 if response.status_code >= 400:
                     await response.aread()

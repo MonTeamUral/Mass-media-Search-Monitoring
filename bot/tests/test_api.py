@@ -66,7 +66,8 @@ async def test_chat_collects_stream():
                ("delta", {"text": "Цены "}), ("delta", {"text": "растут [1]"}), ("done", {}))
 
     def handler(request):
-        assert json.loads(request.content) == {"messages": [{"role": "user", "content": "Что с бензином?"}]}
+        assert json.loads(request.content) == {"messages": [{"role": "user", "content": "Что с бензином?"}],
+                                               "article_ids": []}
         return httpx.Response(200, text=body, headers={"Content-Type": "text/event-stream"})
 
     async def on_status(text):
