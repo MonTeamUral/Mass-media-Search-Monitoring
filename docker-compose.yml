@@ -152,6 +152,8 @@ services:
       S3_BUCKET: ${S3_BUCKET}
       S3_ACCESS_KEY_ID: ${S3_BACKEND_ACCESS_KEY_ID:-}
       S3_SECRET_ACCESS_KEY: ${S3_BACKEND_SECRET_ACCESS_KEY:-}
+      # адрес Telegram-бота для кнопки «Подключить» в кабинете; пусто – кнопки нет
+      TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
     depends_on:
       migrations:
         condition: service_completed_successfully
@@ -209,6 +211,27 @@ services:
       garage:
         condition: service_healthy
     mem_limit: 1g
+
+  # Telegram-бот (#31): данные берет через REST API, как внешний клиент, свое состояние – в таблицах telegram_*.
+  # Без TELEGRAM_BOT_TOKEN не падает, а ждет: пишет в лог, что бот не запущен
+  bot:
+    logging: *logging
+    build: ./bot
+    profiles: ["app"]
+    restart: unless-stopped
+    environment:
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_PROXY: ${TELEGRAM_PROXY:-}
+      API_URL: http://backend:8000/api
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      CABINET_URL: ${CABINET_URL:-}
+      BOT_TIMEZONE: ${BOT_TIMEZONE:-Asia/Yekaterinburg}
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+      backend:
+        condition: service_started
+    mem_limit: 128m
 
   web:
     logging: *logging
