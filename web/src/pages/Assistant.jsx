@@ -3,18 +3,48 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useApp } from '../AppContext.jsx';
 import { api } from '../api/client.js';
 import { streamChat } from '../api/chat.js';
-import { fetchNews, formatDate, formatTime } from '../live.jsx';
+import { fetchNews, fetchTopics, formatDate, formatTime, useLive } from '../live.jsx';
 import ChatList from '../components/ChatList.jsx';
 import Icon from '../components/Icon.jsx';
 
 // Ассистент находит статьи по смыслу и отвечает по ним, а если
 // в статьях нет ответа, ищет в интернете; про одну статью можно расспросить отдельно, тогда модель видит её целиком.
 // Разговоров может быть много, как вкладок в ChatGPT: к любому можно вернуться.
-const QUESTIONS = [
-  'Что меняется для пенсионеров?',
-  'Почему дорожают продукты?',
-  'Какие проблемы у аграриев?',
-];
+// Подсказки для начала разговора берутся из данных за последние дни: самые важные статьи (подсказка сразу
+// отмечает статью), растущие темы и мой регион
+const SUGGEST_DAYS = 3;
+const SUGGESTIONS = 4;
+const SHORT_TITLE = 70;
+
+const shorten = (title) => (title.length > SHORT_TITLE ? `${title.slice(0, SHORT_TITLE).trimEnd()}…` : title);
+
+function daysAgo(n) {
+  const day = new Date();
+  day.setDate(day.getDate() - n);
+  return day;
+}
+
+async function loadSuggestions(regionName) {
+  const range = { from: daysAgo(SUGGEST_DAYS - 1), to: daysAgo(0) };
+  const [important, topics] = await Promise.all([
+    fetchNews({ ...range, minScore: 7, limit: 2 }).then((page) => page.events).catch(() => []),
+    fetchTopics({ ...range, limit: 1 }).catch(() => []),
+  ]);
+  const items = important.map((event) => ({
+    key: `article-${event.id}`,
+    icon: 'doc',
+    text: `Чем важна новость «${shorten(event.title)}»?`,
+    hint: `${event.source}, ${event.shortDate}`,
+    articles: [{ id: event.id, title: event.title }],
+  }));
+  topics.forEach((topic) => items.push({
+    key: `topic-${topic.id}`, icon: 'trend', text: `Что нового по теме «${topic.name}»?`, hint: `статей за ${SUGGEST_DAYS} дня: ${topic.count}`,
+  }));
+  if (regionName) {
+    items.push({ key: 'region', icon: 'home', text: `Что важного произошло в регионе: ${regionName}?`, hint: 'по статьям последних дней' });
+  }
+  return items.slice(0, SUGGESTIONS);
+}
 
 const currentTime = () => formatTime(new Date());
 
@@ -22,6 +52,9 @@ const currentTime = () => formatTime(new Date());
 const MAX_MARKED = 3;
 const MENTION_RESULTS = 6;
 const MENTION_PAUSE = 250;
+// наибольшая высота списка статей и отступ от края экрана
+const MENTION_HEIGHT = 320;
+const MENTION_GAP = 16;
 // «@» в начале строки или после пробела и слова за ним до курсора
 const MENTION = /(?:^|\s)@([^@\n]{0,40})$/;
 
@@ -81,6 +114,12 @@ function Answer({ text, sources }) {
 
 export default function Assistant() {
   const { chat } = useApp();
+  const live = useLive();
+  // подсказки, что спросить, для пустого разговора
+  const [suggestions, setSuggestions] = useState([]);
+  const form = useRef(null);
+  // список статей по «@» открывается туда, где больше места, и не выше этого места
+  const [mentionPlace, setMentionPlace] = useState({ below: false, height: MENTION_HEIGHT });
   const { active, chats, busyId, setBusyId, selectChat, startChat, updateChat } = chat;
   const [params, setParams] = useSearchParams();
   const [article, setArticle] = useState(null);
@@ -128,6 +167,23 @@ export default function Assistant() {
     element.style.height = `${element.scrollHeight}px`;
   }, [text]);
 
+  const regionName = live.regionNames[live.myRegion];
+  useEffect(() => {
+    if (!live.version) return undefined;
+    let cancelled = false;
+    loadSuggestions(regionName).then((items) => !cancelled && setSuggestions(items));
+    return () => { cancelled = true; };
+  }, [live.version, regionName]);
+
+  // сторона и высота списка «@» по месту над полем и под ним: иначе он уходит за край экрана
+  useLayoutEffect(() => {
+    if (!mention || !form.current) return;
+    const rect = form.current.getBoundingClientRect();
+    const above = rect.top - MENTION_GAP;
+    const below = window.innerHeight - rect.bottom - MENTION_GAP;
+    setMentionPlace({ below: below > above, height: Math.min(MENTION_HEIGHT, Math.max(above, below)) });
+  }, [mention !== null]);
+
   // статьи для списка «@»: по словам после «@», без слов – самые свежие
   useEffect(() => {
     if (!mention) { setFound([]); return undefined; }
@@ -174,7 +230,8 @@ export default function Assistant() {
     field.current?.focus();
   }
 
-  async function ask(question) {
+  // articles – отмеченные статьи: по умолчанию плашки над полем, у подсказки – ее статья
+  async function ask(question, articles = marked) {
     if (busy || !question.trim()) return;
     const chatId = active.id;
     const history = messages
@@ -192,8 +249,8 @@ export default function Assistant() {
       messages: [
         ...current.messages,
         {
-          role: 'user', content: question, time: currentTime(), articleTitle: marked.length ? null : article?.title,
-          articles: marked,
+          role: 'user', content: question, time: currentTime(), articleTitle: articles.length ? null : article?.title,
+          articles,
         },
         { role: 'assistant', content: '', sources: [], status: 'streaming', time: currentTime() },
       ],
@@ -203,8 +260,8 @@ export default function Assistant() {
         messages: [...history, { role: 'user', content: question }],
         articleId: active.articleId,
         // отмеченные статьи и статья разговора, без повторов
-        articleIds: marked.length
-          ? [...new Set([...(active.articleId ? [active.articleId] : []), ...marked.map((item) => item.id)])].slice(0, MAX_MARKED)
+        articleIds: articles.length
+          ? [...new Set([...(active.articleId ? [active.articleId] : []), ...articles.map((item) => item.id)])].slice(0, MAX_MARKED)
           : [],
         onStatus: (note) => updateLast(() => ({ note })),
         onSources: (sources) => updateLast(() => ({ sources })),
@@ -287,7 +344,16 @@ export default function Assistant() {
           <ChatList onSelect={openChat} onNew={newChat} onClose={() => setListOpen(false)} />
         </aside>
 
-        <section className="assistant-main">
+        <section className={messages.length ? 'assistant-main' : 'assistant-main empty'}>
+          {messages.length === 0 && (
+            <div className="assistant-hero">
+              <div className="icon-round"><Icon name="spark" /></div>
+              <h2>Что хотите узнать?</h2>
+              <p className="muted">
+                Спросите о событиях, ценах, решениях властей или о конкретной статье: наберите «@», чтобы ее отметить.
+              </p>
+            </div>
+          )}
           <div className="chat" aria-live="polite">
             {messages.map((entry, index) => (entry.role === 'user' ? (
               <div className="msg-line user" key={index}>
@@ -346,17 +412,6 @@ export default function Assistant() {
             <div ref={bottom} />
           </div>
 
-          {messages.length === 0 && (
-            <>
-              <div className="suggest-title">Можно спросить:</div>
-              <div className="suggest">
-                {QUESTIONS.map((question) => (
-                  <button className="chip" onClick={() => ask(question)} key={question} disabled={busy}>{question}</button>
-                ))}
-              </div>
-            </>
-          )}
-
           {article && (
             <div className="chat-focus">
               <Icon name="doc" />
@@ -380,9 +435,10 @@ export default function Assistant() {
             </div>
           )}
 
-          <form className="ask-form" onSubmit={submit}>
+          <form className="ask-form" onSubmit={submit} ref={form}>
             {mention && (
-              <div className="mention-list" role="listbox" aria-label="Отметить статью">
+              <div className={mentionPlace.below ? 'mention-list below' : 'mention-list'} style={{ maxHeight: mentionPlace.height }}
+                   role="listbox" aria-label="Отметить статью">
                 <div className="small muted mention-head">
                   {mention.query ? `Статьи со словами «${mention.query}»` : 'Свежие статьи: наберите слова после «@»'}
                 </div>
@@ -419,6 +475,21 @@ export default function Assistant() {
               <Icon name="send" />
             </button>
           </form>
+          {messages.length === 0 && suggestions.length > 0 && (
+            <div className="suggest-cards" aria-label="Что можно спросить">
+              {suggestions.map((item) => (
+                <button type="button" className="suggest-card" key={item.key} disabled={busy}
+                        onClick={() => ask(item.text, item.articles || [])}>
+                  <Icon name={item.icon} />
+                  <span>
+                    <span className="suggest-text">{item.text}</span>
+                    <span className="small muted">{item.hint}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+
           <p className="small muted chat-note">
             Ассистент отвечает по собранным статьям, а если в них нет ответа, ищет в интернете. Ссылки в ответе ведут
             на статьи и найденные страницы. Проверяйте первоисточник перед тем, как использовать ответ в работе.
