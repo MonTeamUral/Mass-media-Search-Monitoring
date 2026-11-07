@@ -116,6 +116,13 @@ class Health(BaseModel):
     status: Literal["ok"] = "ok"
 
 
+class TelegramBot(BaseModel):
+    username: str | None = Field(
+        description="Адрес бота без @ для ссылки t.me/<адрес>?start=<ключ доступа>; null – бот не настроен",
+        examples=["msmm_economy_bot"],
+    )
+
+
 class NewsByStatus(BaseModel):
     model_config = ConfigDict(json_schema_serialization_defaults_required=True)
 

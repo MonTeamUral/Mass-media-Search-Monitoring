@@ -10,6 +10,8 @@ info:
     - Все пути начинаются с `/api`. Тела запросов и ответов — JSON, поля в snake_case, даты — ISO 8601 с часовым поясом.
     - Вход в кабинет — JWT в заголовке `Authorization: Bearer <access_token>`. Токен выдают `/api/auth/register`
       и `/api/auth/login`. Если токена нет, он истёк или неверный — ответ `401`, кабинет отправляет на страницу входа.
+    - Внешние клиенты API (например, Telegram-бот) вместо JWT присылают ключ доступа из `/api/tokens`
+      (`msmm_...`) и работают от имени пользователя. Ключами нельзя управлять ключами: `/api/tokens` — только по JWT.
     - Ошибки всегда в одном формате `Error`: машинный `code` и `message` для человека, на русском, его фронт
       показывает как есть. Сообщение говорит, что случилось и что делать.
     - MCP-сервер (`/mcp`) в этот контракт не входит: он работает по протоколу MCP и принимает не JWT кабинета,
@@ -49,6 +51,22 @@ paths:
                 required: [status]
                 properties:
                   status: { type: string, const: ok }
+
+  /api/telegram:
+    get:
+      operationId: getTelegramBot
+      tags: [system]
+      summary: Telegram-бот
+      description: |
+        Адрес бота для кнопки «Подключить Telegram» в кабинете. Бот подключается ключом доступа из /api/tokens:
+        кабинет открывает t.me/<адрес>?start=<ключ>.
+      security: []
+      responses:
+        "200":
+          description: Адрес бота
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TelegramBot" }
 
   /api/auth/register:
     post:
@@ -170,7 +188,9 @@ paths:
       operationId: listTokens
       tags: [tokens]
       summary: Ключи доступа пользователя
-      description: Только действующие ключи, новые сверху. Сам ключ не возвращается — он показывается один раз при создании.
+      description: |
+        Только действующие ключи, новые сверху. Сам ключ не возвращается — он показывается один раз при создании.
+        Ключами управляют только после входа в кабинет (JWT), не ключом доступа.
       responses:
         "200":
           description: Список ключей
@@ -1553,3 +1573,12 @@ components:
           minLength: 2
           maxLength: 60
           description: Слово или фраза – запросы с ними скрываются
+
+    TelegramBot:
+      type: object
+      required: [username]
+      properties:
+        username:
+          type: [string, "null"]
+          description: Адрес бота без @ для ссылки t.me/<адрес>?start=<ключ доступа>; null – бот не настроен
+          examples: [msmm_economy_bot]

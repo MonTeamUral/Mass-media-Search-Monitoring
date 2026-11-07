@@ -13,7 +13,7 @@
 import contextvars
 import logging
 import time
-from datetime import date, timedelta
+from datetime import date
 from typing import Annotated, Any
 
 from mcp.server import MCPServer
@@ -21,15 +21,13 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 from pydantic import Field
-from sqlalchemy import func, or_, select, update
 from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.config import settings
 from app.db import SessionLocal
 from app.errors import error_response
-from app.models import ApiToken
-from app.security import hash_api_token
+from app.deps import user_id_by_api_token
 from app.services.embeddings import EmbeddingsClient, EmbeddingsError
 from app.services.news_search import SearchInputError, get_article, important_news, load_focus, search_news
 
@@ -238,27 +236,7 @@ def bearer_token(scope: Scope) -> str | None:
 async def authenticate_api_token(token: str) -> int | None:
     """id пользователя по ключу или None, если ключа нет в базе или он отозван."""
     async with SessionLocal() as db:
-        row = (
-            await db.execute(
-                select(ApiToken.id, ApiToken.user_id).where(
-                    ApiToken.token_hash == hash_api_token(token),
-                    ApiToken.revoked_at.is_(None),
-                )
-            )
-        ).first()
-        if row is None:
-            return None
-        # Когда ключом пользовались — видно в кабинете. Пишем не чаще раза в минуту, чтобы не нагружать базу.
-        await db.execute(
-            update(ApiToken)
-            .where(
-                ApiToken.id == row.id,
-                or_(ApiToken.last_used_at.is_(None), ApiToken.last_used_at < func.now() - timedelta(minutes=1)),
-            )
-            .values(last_used_at=func.now())
-        )
-        await db.commit()
-        return row.user_id
+        return await user_id_by_api_token(db, token)
 
 
 class McpAuth:
