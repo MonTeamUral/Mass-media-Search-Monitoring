@@ -31,6 +31,14 @@ collector:
   # обход источников: первый через 30 секунд после старта, дальше раз в 15 минут
   initial-delay-ms: 30000
   interval-ms: 900000
+# Поисковые запросы из Google Trends (#33): вся Россия, регионы пользователей и регионы из SEARCH_TRENDS_REGIONS
+# (коды субъектов через запятую). Первый сбор через минуту после старта, дальше раз в час
+search:
+  trends:
+    enabled: ${SEARCH_TRENDS_ENABLED:true}
+    regions: ${SEARCH_TRENDS_REGIONS:66}
+    initial-delay-ms: 60000
+    interval-ms: ${SEARCH_TRENDS_INTERVAL_MS:3600000}
 springdoc:
   api-docs:
     enabled: true
