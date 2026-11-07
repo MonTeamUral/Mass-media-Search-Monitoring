@@ -3,6 +3,7 @@
 export const NAV = [
   { to: '/', icon: 'home', label: 'Главная' },
   { to: '/events', icon: 'events', label: 'События' },
+  { to: '/queries', icon: 'search', label: 'Запросы жителей', short: 'Запросы' },
   { to: '/sources', icon: 'sources', label: 'Источники' },
   { to: '/assistant', icon: 'assistant', label: 'ИИ-ассистент', short: 'Ассистент' },
   { to: '/cabinet', icon: 'user', label: 'Кабинет' },

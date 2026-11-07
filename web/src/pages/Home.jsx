@@ -9,6 +9,7 @@ import EventList from '../components/EventList.jsx';
 import Icon from '../components/Icon.jsx';
 import InstallCard from '../components/InstallCard.jsx';
 import NewsMap from '../components/NewsMap.jsx';
+import ResidentQueries from '../components/ResidentQueries.jsx';
 
 const KEY_EVENTS = 5;
 // в сводку за прошлый день идут самые важные статьи дня, а не все сотни
@@ -304,6 +305,8 @@ export default function Home() {
           />
         </div>
       </div>
+
+      <ResidentQueries region={live.myRegion} regionName={regionName} version={live.version} />
 
       <div className="section-head" ref={trendsRef}>
         <h2>Тенденции недели</h2>
