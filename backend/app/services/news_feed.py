@@ -230,12 +230,21 @@ def feed_select(viewer: Viewer, *extra):
     return select(*list_columns(viewer), *extra).join(Source, Source.id == News.source_id)
 
 
-async def news_page(db: AsyncSession, feed: FeedFilter, viewer: Viewer, limit: int, offset: int) -> dict[str, Any]:
-    """Страница ленты, новые сверху, и сколько всего статей подходит под отбор."""
+async def news_page(db: AsyncSession, feed: FeedFilter, viewer: Viewer, limit: int, offset: int,
+                    sort: str = "new") -> dict[str, Any]:
+    """Страница ленты и сколько всего статей подходит под отбор.
+
+    sort: new – новые сверху; important – сначала больший приоритет (для меня или общий, как feed.score),
+    при равенстве новые.
+    """
     total = await db.scalar(apply_filter(select(func.count(News.id)), feed, viewer))
+    order = (News.published_at.desc(), News.id.desc())
+    if sort == "important":
+        score = my_score(viewer.region) if feed.score == "mine" else News.priority_score
+        order = (score.desc().nulls_last(), *order)
     stmt = (
         apply_filter(feed_select(viewer), feed, viewer)
-        .order_by(News.published_at.desc(), News.id.desc())
+        .order_by(*order)
         .limit(limit)
         .offset(offset)
     )

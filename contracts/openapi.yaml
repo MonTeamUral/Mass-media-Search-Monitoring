@@ -239,7 +239,8 @@ paths:
       tags: [news]
       summary: Лента новостей
       description: |
-        Новости по отбору, новые сверху, по страницам. `total` – сколько всего подходит под отбор.
+        Новости по отбору по страницам: новые сверху или сначала важные (`sort`). `total` – сколько всего подходит
+        под отбор.
         Токен необязателен: с ним приоритет для меня считается по региону пользователя, а скрытые им источники
         не попадают в ответ.
       security: []
@@ -263,6 +264,10 @@ paths:
         - name: limit
           in: query
           schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: sort
+          in: query
+          description: new – новые сверху; important – сначала больший приоритет (мой или общий, параметр score)
+          schema: { type: string, enum: [new, important], default: new }
         - name: offset
           in: query
           schema: { type: integer, minimum: 0, default: 0 }

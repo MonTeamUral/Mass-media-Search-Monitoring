@@ -477,3 +477,15 @@ async def test_words_match_in_any_order(client, db):
     found = (await client.get("/api/news", params={**params, "q": "бензин в Екатер"})).json()
     assert [item["id"] for item in found["items"]] == [news_id]
     assert (await client.get("/api/news", params={**params, "q": "бензин Москва"})).json()["total"] == 0
+
+
+async def test_important_first_sorting(client, db):
+    source_id = await add_source(db)
+    newer = await add_news(db, source_id, "Свежая мелочь", ["other"], days_ago=0.01, score=2)
+    older = await add_news(db, source_id, "Важное решение", ["macro"], days_ago=0.2, score=9)
+    params = {**UTC, "date_from": utc_day(), "date_to": utc_day()}
+
+    by_date = (await client.get("/api/news", params=params)).json()["items"]
+    by_score = (await client.get("/api/news", params={**params, "sort": "important"})).json()["items"]
+    assert [item["id"] for item in by_date] == [newer, older]
+    assert [item["id"] for item in by_score] == [older, newer]

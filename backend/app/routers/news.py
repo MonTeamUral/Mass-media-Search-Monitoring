@@ -110,7 +110,8 @@ Feed = Annotated[FeedFilter, Depends(feed_filter)]
     "/news",
     response_model=NewsPage,
     summary="Лента новостей",
-    description="Новости по отбору, новые сверху, по страницам. total – сколько всего подходит под отбор.",
+    description="Новости по отбору по страницам: новые сверху или сначала важные (sort). total – сколько всего "
+    "подходит под отбор.",
     responses=responses(422),
 )
 async def list_news(
@@ -119,8 +120,12 @@ async def list_news(
     me: CurrentViewer,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
+    sort: Annotated[
+        Literal["new", "important"],
+        Query(description="new – новые сверху; important – сначала больший приоритет (мой или общий, параметр score)"),
+    ] = "new",
 ):
-    return await news_feed.news_page(db, feed, me, limit, offset)
+    return await news_feed.news_page(db, feed, me, limit, offset, sort)
 
 
 @router.get(
