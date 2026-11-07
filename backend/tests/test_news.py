@@ -467,3 +467,13 @@ async def test_news_since_moment(client, db):
 
     assert (await client.get("/api/news", params={**params, "since": "2000-01-01T00:00:00Z"})).json()["total"] == 1
     assert (await client.get("/api/news", params={**params, "since": "2100-01-01T00:00:00Z"})).json()["total"] == 0
+
+
+async def test_words_match_in_any_order(client, db):
+    source_id = await add_source(db)
+    news_id = await add_news(db, source_id, "В Екатеринбурге взлетели цены на бензин", ["oil_gas"], days_ago=0)
+    params = {**UTC, "date_from": utc_day(), "date_to": utc_day()}
+
+    found = (await client.get("/api/news", params={**params, "q": "бензин в Екатер"})).json()
+    assert [item["id"] for item in found["items"]] == [news_id]
+    assert (await client.get("/api/news", params={**params, "q": "бензин Москва"})).json()["total"] == 0

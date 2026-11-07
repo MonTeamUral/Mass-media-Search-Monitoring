@@ -66,7 +66,9 @@ def feed_filter(
     ] = 180,
     source_id: Annotated[int | None, Query(description="Только этот источник")] = None,
     priority: Annotated[Priority | None, Query(description="Только эта полоса общего приоритета")] = None,
-    q: Annotated[str, Query(max_length=200, description="Слова в заголовке, выжимке или отраслях статьи")] = "",
+    q: Annotated[
+        str, Query(max_length=200, description="Слова в заголовке, выжимке или отраслях статьи: все, в любом порядке")
+    ] = "",
     topics: Annotated[
         list[str], Query(description="Слова тем: подходит статья, где встречается хотя бы одно")
     ] = [],

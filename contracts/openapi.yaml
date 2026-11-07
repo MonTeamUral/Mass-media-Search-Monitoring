@@ -654,7 +654,7 @@ components:
     Words:
       name: q
       in: query
-      description: Слова в заголовке, выжимке или отраслях статьи
+      description: Слова в заголовке, выжимке или отраслях статьи – все, в любом порядке
       schema: { type: string, maxLength: 200, default: "" }
     Topics:
       name: topics

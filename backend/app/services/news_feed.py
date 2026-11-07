@@ -193,10 +193,11 @@ def apply_filter(stmt, feed: FeedFilter, viewer: Viewer):
         stmt = stmt.where(
             exists().where(NewsTopic.news_id == News.id, NewsTopic.topic_id.in_(feed.topic_ids))
         )
-    words = feed.q.strip().lower()
+    # подходит статья, где есть все слова, в любом порядке: «бензин Екатеринбург» находит
+    # «В Екатеринбурге взлетели цены на бензин»
     text = searchable_text()
-    if words:
-        stmt = stmt.where(text.contains(words, autoescape=True))
+    for word in feed.q.lower().split():
+        stmt = stmt.where(text.contains(word, autoescape=True))
     topics = [topic.strip().lower() for topic in feed.topics if topic.strip()]
     if topics:
         stmt = stmt.where(or_(*(text.contains(topic, autoescape=True) for topic in topics)))
