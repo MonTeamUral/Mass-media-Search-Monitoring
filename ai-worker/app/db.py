@@ -6,6 +6,7 @@ import asyncpg
 
 if TYPE_CHECKING:
     from app.processor import Assessment
+    from app.search import QueryLabel, QueryRow, Sphere
 
 TRUST_LABELS = {"official": "официальный источник", "media": "СМИ", "other": "прочий источник"}
 
@@ -251,4 +252,63 @@ class Repository:
             WHERE id = $1
             """,
             rows,
+        )
+
+    # --- поисковые запросы жителей (app/search.py) ---
+
+    async def search_spheres(self) -> list["Sphere"]:
+        from app.search import Sphere
+
+        rows = await self._pool.fetch("SELECT id, name, hint FROM search_spheres ORDER BY position, id")
+        return [Sphere(row["id"], row["name"], row["hint"]) for row in rows]
+
+    async def search_queries_to_annotate(self, version: int, max_attempts: int, limit: int) -> list["QueryRow"]:
+        """Неразмеченные или размеченные старой версией запросы, сначала свежие.
+
+        Запросы со словами-фильтрами не берутся: кабинет скрывает их при чтении. Слово или фраза фильтра
+        совпадает с целыми словами запроса, текст и фильтры хранятся в одном виде (строчные, ё как е).
+        """
+        from app.search import QueryRow
+
+        rows = await self._pool.fetch(
+            r"""
+            SELECT q.id, q.text, q.context FROM search_queries q
+            WHERE q.annotation_version < $1 AND q.attempts < $2
+              AND NOT EXISTS (
+                  SELECT 1 FROM search_stoplist s
+                  WHERE ' ' || q.text || ' ' LIKE
+                        '% ' || replace(replace(replace(s.phrase, '\', '\\'), '%', '\%'), '_', '\_') || ' %'
+              )
+            ORDER BY q.last_seen_at DESC
+            LIMIT $3
+            """,
+            version,
+            max_attempts,
+            limit,
+        )
+        return [QueryRow(row["id"], row["text"], json.loads(row["context"]) if row["context"] else []) for row in rows]
+
+    async def save_search_label(self, query_id: int, label: "QueryLabel", embedding: list[float] | None,
+                                version: int) -> None:
+        await self._pool.execute(
+            """
+            UPDATE search_queries
+            SET kind = $2, sphere_id = $3, concern = $4, summary = $5, embedding = $6::text::vector,
+                annotation_version = $7, annotated_at = now(), last_error = NULL
+            WHERE id = $1
+            """,
+            query_id,
+            label.kind,
+            label.sphere_id,
+            label.concern,
+            label.summary,
+            vector_text(embedding) if embedding else None,
+            version,
+        )
+
+    async def search_failed(self, query_ids: list[int], error: str) -> None:
+        await self._pool.execute(
+            "UPDATE search_queries SET attempts = attempts + 1, last_error = $2 WHERE id = ANY($1::bigint[])",
+            query_ids,
+            error,
         )

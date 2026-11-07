@@ -52,6 +52,14 @@ class Settings(BaseSettings):
 
     stats_interval_sec: int = 60
 
+    # Поисковые запросы жителей (#33, app/search.py): раз в столько секунд берутся неразмеченные запросы,
+    # не больше search_batch за проход; модели они уходят пачками по search_batch_size
+    search_interval_sec: int = 300
+    search_batch: int = 40
+    search_batch_size: int = 8
+    # сколько раз пробовать запрос, на который модель не ответила
+    search_max_attempts: int = 3
+
     @property
     def llm_enabled(self) -> bool:
         if self.llm_provider == "openai":
