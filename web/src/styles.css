@@ -987,3 +987,45 @@ button.news-map-open { margin-top: 8px; padding: 6px 12px; }
   background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow);
 }
 .news-map-zoom .icon-btn:disabled { opacity: 0.45; cursor: default; }
+
+/* Выводы ИИ за период на главной */
+
+.digest { margin-bottom: 20px; }
+.digest-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-bottom: 8px; }
+.digest-head .icon { color: var(--accent); }
+.digest-head h2 { margin: 0; }
+.digest-section + .digest-section { margin-top: 12px; }
+.digest-title { font-weight: 600; font-size: 0.9375rem; margin-bottom: 4px; }
+.digest-points { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
+.digest-points.digest-main { font-size: 1.0625rem; }
+.digest-ref {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 20px; height: 20px; margin-left: 4px; padding: 0 5px;
+  font-size: 0.75rem; font-weight: 700; vertical-align: 2px;
+  color: var(--accent); background: var(--tag-bg); border-radius: 10px;
+}
+.digest-ref:hover { background: var(--accent-bg); }
+.digest-note { margin: 12px 0 0; }
+.since-visit { color: var(--text); background: var(--accent-bg); }
+
+/* Отметка статей в вопросе ассистенту: список по «@», кнопка и плашки */
+
+.ask-form { position: relative; }
+.attach-btn { width: 32px; height: 32px; font-weight: 700; font-size: 1.05rem; color: var(--accent); flex-shrink: 0; }
+.attach-btn:disabled { opacity: 0.4; cursor: default; }
+.mention-list {
+  position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); z-index: 10;
+  display: flex; flex-direction: column;
+  max-height: 320px; overflow-y: auto; padding: 6px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow);
+}
+.mention-head, .mention-empty { padding: 4px 8px 6px; }
+.mention-item {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+  padding: 8px; text-align: left; background: none; border: 0; border-radius: var(--radius-small);
+  color: var(--text); cursor: pointer;
+}
+.mention-item.active { background: var(--accent-bg); }
+.marked-articles { margin-bottom: 8px; align-items: center; }
+.marked-articles .chip { max-width: 100%; }
+.marked-articles .chip-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 320px; }

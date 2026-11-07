@@ -78,6 +78,11 @@ function createStyles(colors) {
     bullet: { width: 10, color: colors.accent },
     source: { fontSize: 9, color: colors.muted, marginTop: 8 },
     link: { color: colors.accent, textDecoration: 'none' },
+    digestSection: { marginBottom: 8 },
+    digestRefs: { color: colors.accent, fontWeight: 600 },
+    digestNote: { marginTop: 2, marginBottom: 4 },
+    digestArticle: { flexDirection: 'row', gap: 8, marginBottom: 6 },
+    digestNumber: { width: 18, fontWeight: 700, color: colors.accent },
     empty: { padding: 14, borderWidth: 1, borderColor: colors.border, borderRadius: 8, color: colors.muted },
 
     trend: { flexDirection: 'row', alignItems: 'center' },
@@ -149,6 +154,56 @@ function EventCard({ event, colors, styles }) {
   );
 }
 
+// Выводы ИИ за период и статьи, на которых они основаны: номера в выводах – номера статей в списке ниже
+function DigestBlock({ digest, styles }) {
+  if (!digest) return null;
+  if (!digest.available) {
+    return (
+      <>
+        <Text style={styles.section}>Выводы</Text>
+        <Text style={styles.empty}>
+          {digest.articles.length ? 'ИИ не смог составить выводы за этот период: ниже ключевые события.' : 'За этот период статей нет.'}
+        </Text>
+      </>
+    );
+  }
+  return (
+    <>
+      <Text style={styles.section} minPresenceAhead={80}>Выводы</Text>
+      {digest.sections.map((section) => (
+        <View style={styles.digestSection} key={section.id} wrap={false}>
+          <Text style={styles.whyTitle}>{section.title}</Text>
+          {section.points.map((point) => (
+            <View style={styles.whyItem} key={point.text}>
+              <Text style={styles.bullet}>•</Text>
+              <Text style={styles.grow}>
+                {point.text}
+                {point.refs.length > 0 && <Text style={styles.digestRefs}> [{point.refs.map((article) => article.n).join(', ')}]</Text>}
+              </Text>
+            </View>
+          ))}
+        </View>
+      ))}
+      <Text style={[styles.small, styles.muted, styles.digestNote]}>
+        Выводы составил ИИ по выжимкам статей. Цифра у вывода – статья из списка ниже: проверьте первоисточник.
+      </Text>
+      <Text style={styles.section} minPresenceAhead={60}>Статьи, на которых основаны выводы</Text>
+      {digest.articles.map((article) => (
+        <View style={styles.digestArticle} key={article.n} wrap={false}>
+          <Text style={styles.digestNumber}>{article.n}</Text>
+          <View style={styles.grow}>
+            <Link style={styles.link} src={article.url}>{article.title}</Link>
+            <Text style={[styles.small, styles.muted]}>
+              {article.source}, {new Date(article.published_at).toLocaleDateString('ru-RU')}
+              {article.my_priority_score ? `, приоритет для вас ${article.my_priority_score} из 10` : ''}
+            </Text>
+          </View>
+        </View>
+      ))}
+    </>
+  );
+}
+
 function ReportDocument({ report }) {
   const colors = readColors();
   const styles = createStyles(colors);
@@ -158,7 +213,7 @@ function ReportDocument({ report }) {
     <>
       <View style={styles.content}>{children}</View>
       <View style={styles.footer}>
-        <Text>{report.title}, {report.days}. Макет, данные демонстрационные</Text>
+        <Text>{report.title}, {report.days}. Мониторинг СМИ и запросов</Text>
         <Text>Страница {pageNumber} из {totalPages}</Text>
       </View>
     </>
@@ -195,6 +250,8 @@ function ReportDocument({ report }) {
             </View>
           ))}
         </View>
+
+        <DigestBlock digest={report.digest} styles={styles} />
 
         <Text style={styles.section} minPresenceAhead={120}>Ключевые события</Text>
         {report.events.length === 0 && <Text style={styles.empty}>{report.emptyText}</Text>}

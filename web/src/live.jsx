@@ -119,7 +119,7 @@ export function fromIsoDate(value) {
 // поэтому «сегодня» в кабинете и на сервере одно и то же.
 function feedQuery({
   from, to, sourceId, priority, q, topics = [], regions = [], minScore, scoreKind, abroad, topicIds = [],
-  industries = [], sourceIds = [], sourceScope, ...rest
+  industries = [], sourceIds = [], sourceScope, since, ...rest
 }) {
   const params = new URLSearchParams({ utc_offset: String(-new Date().getTimezoneOffset()) });
   if (from) params.set('date_from', isoDate(from));
@@ -136,6 +136,7 @@ function feedQuery({
   industries.forEach((code) => params.append('industry', code));
   sourceIds.forEach((id) => params.append('source', String(id)));
   if (sourceScope) params.set('source_scope', sourceScope);
+  if (since) params.set('since', since.toISOString());
   Object.entries(rest).forEach(([key, value]) => value !== undefined && params.set(key, String(value)));
   return params.toString();
 }
@@ -170,6 +171,26 @@ export async function fetchMap(filter) {
 
 // самые частые темы за период: [{id, name, count}]
 export const fetchTopics = (filter) => api(`/topics?${feedQuery(filter)}`);
+
+// аналитическая сводка за период: выводы модели со ссылками на статьи (backend держит ее в кэше до получаса)
+export async function fetchDigest(filter) {
+  const data = await api(`/news/digest?${feedQuery(filter)}`);
+  const byNumber = Object.fromEntries(data.articles.map((article) => [article.n, article]));
+  // ссылка пункта – номер статьи; рядом с ним нужны id и заголовок статьи
+  const points = (list) => list.map((point) => ({ text: point.text, refs: point.refs.map((n) => byNumber[n]).filter(Boolean) }));
+  return {
+    available: data.available,
+    generatedAt: new Date(data.generated_at),
+    region: data.region,
+    articles: data.articles,
+    sections: [
+      { id: 'main', title: 'Главное', points: points(data.main) },
+      { id: 'region', title: data.region ? `Для региона: ${data.region.name}` : 'Для региона', points: points(data.region_points) },
+      { id: 'trends', title: 'Тенденции', points: points(data.trends) },
+      { id: 'watch', title: 'На что обратить внимание', points: points(data.watch) },
+    ].filter((section) => section.points.length),
+  };
+}
 
 const LiveContext = createContext(null);
 export const useLive = () => useContext(LiveContext);
