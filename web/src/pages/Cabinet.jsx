@@ -33,6 +33,7 @@ export default function Cabinet() {
 
       <FocusCard />
       <ConnectCard />
+      <TelegramCard />
       <SystemCard />
     </>
   );
@@ -169,6 +170,76 @@ function ConnectCard() {
           Подключить ассистента
           <Icon name="arrowRight" />
         </Link>
+      </div>
+    </section>
+  );
+}
+
+// ключ доступа бота: по этому имени кабинет узнает, что бот уже подключали
+const TELEGRAM_KEY = 'Telegram-бот';
+
+// Telegram-бот (#31): кнопка создает ключ доступа и открывает бота по ссылке t.me/<бот>?start=<ключ>.
+// Бот не настроен на сервере (нет адреса) – блока нет
+function TelegramCard() {
+  const { notify } = useApp();
+  const [bot, setBot] = useState(null);
+  const [keys, setKeys] = useState([]);
+  const [link, setLink] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    api('/telegram').then((data) => setBot(data.username)).catch(() => setBot(null));
+    api('/tokens').then((tokens) => setKeys(tokens.filter((token) => token.name === TELEGRAM_KEY))).catch(() => {});
+  }, []);
+
+  async function connect() {
+    // вкладка открывается сразу по нажатию, иначе браузер ее заблокирует; адрес подставляется, когда ключ готов
+    const tab = window.open('', '_blank');
+    setBusy(true);
+    try {
+      const created = await api('/tokens', { method: 'POST', body: { name: TELEGRAM_KEY } });
+      const url = `https://t.me/${bot}?start=${created.token}`;
+      setLink(url);
+      setKeys((current) => [created, ...current]);
+      if (tab) {
+        tab.opener = null;
+        tab.location.href = url;
+      }
+    } catch (failure) {
+      tab?.close();
+      notify(failure.message);
+    }
+    setBusy(false);
+  }
+
+  if (!bot) return null;
+  return (
+    <section className="card" aria-labelledby="telegram-title">
+      <h2 id="telegram-title">Telegram-бот</h2>
+      <div className="connect-row">
+        <div className="icon-box"><Icon name="send" /></div>
+        <div>
+          <p>
+            Бот @{bot} присылает в Telegram важные новости вашего региона и утреннюю сводку, отвечает на вопросы
+            по собранным статьям. После подключения он знает ваш регион.
+          </p>
+          {link
+            ? (
+              <p className="small">
+                Telegram откроется в новой вкладке: нажмите в нем «Запустить». Не открылся –{' '}
+                <a href={link} target="_blank" rel="noreferrer">откройте ссылку</a>.
+              </p>
+            )
+            : keys.length > 0 && (
+              <p className="small muted">
+                Бот подключен. Отключить его – отозвать ключ «{TELEGRAM_KEY}» в разделе «Подключение ассистента».
+              </p>
+            )}
+        </div>
+        <button className="btn" type="button" onClick={connect} disabled={busy}>
+          {busy ? 'Готовим ссылку…' : keys.length ? 'Подключить заново' : 'Подключить Telegram'}
+          <Icon name="arrowRight" />
+        </button>
       </div>
     </section>
   );
