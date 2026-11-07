@@ -15,6 +15,7 @@ from app.embedder import EmbeddingsClient
 from app.errors import AuthError
 from app.llm import ANNOTATION_VERSION, GigaChatAnnotator, OpenAICompatibleAnnotator
 from app.processor import Outcome, Processor
+from app.search import SearchAnnotator
 
 logger = logging.getLogger("ai_worker")
 
@@ -49,6 +50,7 @@ class Worker:
                            "Когда ключ появится, воркер сам допишет выжимки к уже обработанным новостям")
         self._repo = repo
         self._processor = Processor(repo, embedder, annotator, settings, region_names=await repo.regions())
+        self._search = SearchAnnotator(repo, embedder, annotator, settings)
 
         connection = await aio_pika.connect_robust(settings.amqp_url)
         channel = await connection.channel()
@@ -59,7 +61,8 @@ class Worker:
         self._consumer_tag = await self._queue.consume(self._on_message)
         logger.info("Слушаю очередь %s", settings.queue)
 
-        tasks = [asyncio.create_task(self._catchup_loop()), asyncio.create_task(self._stats_loop())]
+        tasks = [asyncio.create_task(self._catchup_loop()), asyncio.create_task(self._stats_loop()),
+                 asyncio.create_task(self._search_loop())]
         try:
             await self._stopped.wait()
         finally:
@@ -155,6 +158,25 @@ class Worker:
             )
         if ids:
             logger.info("Догонялка: заново поставлено в очередь %s новостей", len(ids))
+
+    async def _search_loop(self) -> None:
+        """Разметка поисковых запросов жителей: каждые search_interval_sec, пока есть неразмеченные."""
+        while True:
+            try:
+                if not self._auth_failed:
+                    stats = await self._search.run_once()
+                    if any(stats.values()):
+                        logger.info("Поисковые запросы: адреса сайтов %s, размечено моделью %s, не удалось %s, "
+                                    "токенов %s", stats["site"], stats["labeled"], stats["failed"], stats["tokens"])
+                        self._stats["tokens"] += stats["tokens"]
+                        # пачка была полной: остальные не ждут следующего прохода
+                        if stats["site"] + stats["labeled"] + stats["failed"] >= self._settings.search_batch:
+                            continue
+            except AuthError:
+                await self._stop_consuming_on_auth()
+            except Exception:
+                logger.exception("Поисковые запросы: ошибка, попробую в следующий раз")
+            await asyncio.sleep(self._settings.search_interval_sec)
 
     async def _stats_loop(self) -> None:
         last = Counter()

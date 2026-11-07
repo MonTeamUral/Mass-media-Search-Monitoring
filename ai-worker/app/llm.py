@@ -280,6 +280,10 @@ class BaseAnnotator:
                                            "summary_check", VERIFY_SCHEMA)
         return parse_check(raw), tokens
 
+    async def complete_json(self, system: str, user: str, name: str, schema: dict) -> tuple[str | None, int]:
+        """Свой запрос к той же модели со строгой JSON-схемой: ответ текстом и число токенов (app/search.py)."""
+        return await self._complete(system, user, name, schema)
+
     async def _complete(self, system: str, user: str, name: str, schema: dict) -> tuple[str | None, int]:
         raise NotImplementedError
 
