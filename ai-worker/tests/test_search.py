@@ -175,3 +175,35 @@ async def test_run_once_reports_missing_queries():
     stats = await SearchAnnotator(repo, FakeEmbedder(), annotator, settings()).run_once()
     assert stats["labeled"] == 1 and stats["failed"] == 2
     assert repo.failed[11] == "модель не ответила про этот запрос"
+
+
+UA_NEWS = [{"title": "ТЦК изменили тактику на блокпостах", "url": "https://fakty.ua/ru/481780-tck", "source": "ФАКТЫ"},
+           {"title": "Ответственность за вмешательство в работу ТЦК", "url": "https://kiev.politeka.net.ua/ru/1"}]
+
+
+def test_request_shows_news_sites():
+    text = request_text([QueryRow(1, "блокпост", UA_NEWS)])
+    assert "ТЦК изменили тактику на блокпостах (fakty.ua)" in text
+    assert "(kiev.politeka.net.ua)" in text
+
+
+def test_foreign_news_only_when_all_sites_are_foreign():
+    from app.search import foreign_news
+
+    assert foreign_news(QueryRow(1, "блокпост", UA_NEWS), ("ua",))
+    mixed = UA_NEWS + [{"title": "Новость", "url": "https://www.e1.ru/text/1"}]
+    assert not foreign_news(QueryRow(2, "блокпост", mixed), ("ua",))
+    assert not foreign_news(QueryRow(3, "ипотека"), ("ua",))
+    assert not foreign_news(QueryRow(1, "блокпост", UA_NEWS), ())
+
+
+async def test_query_about_other_country_is_not_residents_concern():
+    repo = FakeRepo([QueryRow(20, "блокпост", UA_NEWS), QueryRow(21, "ипотека", ROWS[0].context)])
+    annotator = FakeAnnotator([answer(item(1, "mood", "Цены", "worry", "штрафы ТЦК"),
+                                      item(2, "mood", "Жилье и ЖКХ", "worry", "ипотека дорожает"))])
+    await SearchAnnotator(repo, FakeEmbedder(), annotator, settings()).run_once()
+    blockpost = repo.saved[20][0]
+    assert (blockpost.kind, blockpost.sphere_id, blockpost.concern) == ("event", None, None)
+    # пояснение модели остается: его видно в разделе «Скрыто»
+    assert blockpost.summary == "штрафы ТЦК"
+    assert repo.saved[21][0].kind == "mood"

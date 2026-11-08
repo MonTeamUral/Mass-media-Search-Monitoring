@@ -74,6 +74,9 @@ class Settings(BaseSettings):
     search_batch_size: int = 8
     # сколько раз пробовать запрос, на который модель не ответила
     search_max_attempts: int = 3
+    # Домены верхнего уровня других стран: если все новости-пояснения запроса с таких сайтов, запрос – интерес
+    # к событию за рубежом, а не забота жителей России, что бы ни ответила модель
+    search_foreign_tlds: str = "ua"
 
     @property
     def llm_enabled(self) -> bool:

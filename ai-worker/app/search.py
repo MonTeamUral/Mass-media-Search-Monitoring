@@ -11,13 +11,14 @@ import json
 import logging
 import re
 from dataclasses import dataclass, field
+from urllib.parse import urlparse
 
 from app.errors import AuthError, BadResponseError, ModelPaused, PermanentError, TransientError
 
 logger = logging.getLogger(__name__)
 
 # версия вопросов разметки запросов: при смене вопросов запросы размечаются заново
-SEARCH_VERSION = 2
+SEARCH_VERSION = 3
 KINDS = ("mood", "event", "entertainment", "navigation", "other")
 CONCERN = {"calm": 0, "worry": 1, "alarm": 2}
 NO_SPHERE = "нет"
@@ -39,6 +40,9 @@ entertainment – спорт и матчи, кино, сериалы, игры, 
 navigation – переход на сайт, в приложение или сервис: название сайта, «вход», «личный кабинет»;
 other – все остальное: природа и животные, наука, история, бытовые вопросы без связи с новостями.
 Смотри прежде всего на новости: запрос из одного слова («газ», «деньги») относится к тому, о чем новости.
+Если новости о другой стране или с сайтов другой страны (в скобках сайт: .ua – Украина, .by – Беларусь,
+.kz – Казахстан) – это event, даже если в них штрафы, цены, налоги, призыв или угроза людям: это не заботы
+жителей России.
 sphere – для mood сфера жизни строго из списка ниже, по названию; для остальных видов – «нет».
 concern – для mood: calm – спокойный интерес; worry – беспокойство (рост цен, долги, увольнения, штрафы,
 задержки выплат); alarm – сильная тревога у многих людей (отключения, невыплаты, дефицит, угроза жизни).
@@ -51,6 +55,8 @@ summary – что именно ищут люди и почему, одной к
 «опасное вождение», новость «В Госдуме предложили отказаться от штрафов за опасное вождение» – mood, Налоги и штрафы, calm.
 «германия», новость о поставках оружия Украине – event.
 «газ», новость «В Турции посчитали российский газ слишком дорогим» – event.
+«блокпост», новости «ТЦК изменили тактику на блокпостах: кому будут вручать повестки» (fakty.ua) – event:
+это события на Украине.
 «медвежьи», новость «Почему медведи не впали в спячку» – other.
 «енисей динамо» – entertainment. «лидия шукшина», новость о смерти актрисы – entertainment.
 «7 ноября праздник» – entertainment. «госуслуги» – navigation.
@@ -111,12 +117,30 @@ def system_prompt(spheres: list[Sphere]) -> str:
     return SYSTEM_PROMPT.format(spheres="\n".join(f"{sphere.name}: {sphere.hint}" for sphere in spheres))
 
 
+def news_host(item: dict) -> str:
+    """Сайт новости: news.example.ru для https://news.example.ru/... ; пусто, если адреса нет."""
+    return urlparse(str(item.get("url") or "")).hostname or ""
+
+
+def foreign_news(row: QueryRow, tlds: tuple[str, ...]) -> bool:
+    """Все новости-пояснения – с сайтов другой страны (домены tlds, например .ua): запрос об этой стране,
+    а не о заботах жителей России."""
+    hosts = [news_host(item) for item in row.context[:MAX_NEWS]]
+    hosts = [host for host in hosts if host]
+    return bool(hosts and tlds) and all(host.rsplit(".", 1)[-1] in tlds for host in hosts)
+
+
 def request_text(rows: list[QueryRow]) -> str:
     lines = []
     for n, row in enumerate(rows, start=1):
         lines.append(f"{n}. «{row.text}»")
-        news = [item.get("title", "").strip() for item in row.context[:MAX_NEWS]]
-        news = [title for title in news if title]
+        news = []
+        for item in row.context[:MAX_NEWS]:
+            title = str(item.get("title") or "").strip()
+            if title:
+                # сайт новости подсказывает модели страну: украинский .ua, белорусский .by и т.п.
+                host = news_host(item)
+                news.append(f"{title} ({host})" if host else title)
         lines.append("   Новости: " + "; ".join(news) + "." if news else "   Новостей нет.")
     return "\n".join(lines)
 
@@ -197,6 +221,7 @@ class SearchAnnotator:
                 raw, tokens = await self._annotator.complete_json(system, request_text(batch), "search_queries", schema)
                 stats["tokens"] += tokens
                 labels = parse_labels(raw, batch, spheres)
+                self._not_abroad(batch, labels)
                 await self._save(batch, labels)
             except AuthError:
                 raise
@@ -215,6 +240,16 @@ class SearchAnnotator:
                 await self._repo.search_failed(missing, "модель не ответила про этот запрос")
                 stats["failed"] += len(missing)
         return stats
+
+    def _not_abroad(self, batch: list[QueryRow], labels: dict[int, QueryLabel]) -> None:
+        """Страховка поверх модели: запрос, все новости которого с сайтов другой страны, – не забота жителей
+        России, а интерес к событию за рубежом (модель иногда не замечает страну)."""
+        tlds = tuple(tld.strip().lower().lstrip(".") for tld in self._settings.search_foreign_tlds.split(",") if tld.strip())
+        for row in batch:
+            label = labels.get(row.id)
+            if label and label.kind == "mood" and foreign_news(row, tlds):
+                logger.info("Поисковый запрос %s «%s»: новости с сайтов другой страны – не забота жителей", row.id, row.text)
+                label.kind, label.sphere_id, label.concern = "event", None, None
 
     async def _save(self, batch: list[QueryRow], labels: dict[int, QueryLabel]) -> None:
         # вектор нужен для похожих статей, у переходов на сайты он не нужен
