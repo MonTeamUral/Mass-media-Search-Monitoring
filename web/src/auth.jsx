@@ -26,10 +26,11 @@ export function AuthProvider({ children }) {
     api('/me').then(setUser).catch(() => setUser(null));
   }, [user]);
 
-  const enter = useCallback(async (mode, email, password) => {
+  // inviteCode – код приглашения, если регистрация по приглашению (GET /api/auth/registration)
+  const enter = useCallback(async (mode, email, password, inviteCode = '') => {
     const data = await api(mode === 'register' ? '/auth/register' : '/auth/login', {
       method: 'POST',
-      body: { email, password },
+      body: mode === 'register' ? { email, password, invite_code: inviteCode.trim() || null } : { email, password },
     });
     tokenStore.set(data.access_token);
     setUser(data.user);

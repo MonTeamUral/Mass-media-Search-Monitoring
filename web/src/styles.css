@@ -1197,3 +1197,8 @@ button.news-map-open { margin-top: 8px; padding: 6px 12px; }
   .query-main > .badge { justify-self: start; }
   .query-details { padding: 0 14px 14px; }
 }
+
+/* Ассистент без входа */
+.assistant-locked { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; padding: 40px 24px; }
+.assistant-locked h2 { margin: 4px 0 0; }
+.assistant-locked .form-actions { justify-content: center; }

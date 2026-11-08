@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useApp } from '../AppContext.jsx';
+import { useAuth } from '../auth.jsx';
 import { PERIODS } from '../data.js';
 import { fetchDigest, fetchNews, fetchOverview, fetchTopics, formatDate, formatTime, isoDate, useLive } from '../live.jsx';
 import { downloadReport } from '../report/download.js';
@@ -58,6 +59,7 @@ function greeting() {
 
 export default function Home() {
   const { notify } = useApp();
+  const { user } = useAuth();
   const live = useLive();
   const [periodId, setPeriodId] = useState(PERIODS[0].id);
   // выбранная категория – тема {id, name}; null значит «Все»
@@ -92,14 +94,19 @@ export default function Home() {
   }, [periodId, category, live.version, live.industries]);
 
   useEffect(() => {
-    if (!live.version) return undefined;
+    if (!live.version || user === undefined) return undefined;
+    // выводы ИИ – только после входа: модель дорогая, а кабинет может быть открыт в интернет
+    if (!user) {
+      setDigest({ data: null, loading: false, error: null, locked: true });
+      return undefined;
+    }
     let cancelled = false;
-    setDigest((current) => ({ ...current, loading: true }));
+    setDigest((current) => ({ ...current, loading: true, locked: false }));
     fetchDigest(mapFilter)
       .then((data) => !cancelled && setDigest({ data, loading: false, error: null }))
       .catch((error) => !cancelled && setDigest({ data: null, loading: false, error: error.message }));
     return () => { cancelled = true; };
-  }, [mapFilter, live.version]);
+  }, [mapFilter, live.version, user]);
 
   useEffect(() => {
     try { localStorage.setItem(LAST_VISIT_KEY, new Date().toISOString()); } catch { /* без памяти визитов */ }
@@ -169,7 +176,8 @@ export default function Home() {
       fileName: `Сводка за ${days}${category ? `, ${category.name}` : ''}.pdf`,
       stats,
       // выводы ИИ: те же, что на экране (backend держит их в кэше), иначе составляются заново
-      digest: digest.data || await fetchDigest(mapFilter).catch(() => null),
+      // выводы ИИ – только после входа; без входа сводка собирается без них
+      digest: digest.data || (user ? await fetchDigest(mapFilter).catch(() => null) : null),
       events: keyEvents,
       emptyText: 'В этой категории за выбранный период событий нет.',
       trends,
@@ -179,7 +187,7 @@ export default function Home() {
   const downloadArchive = (item) => download(item.date, async () => {
     const [data, dayDigest] = await Promise.all([
       fetchOverview({ from: item.day, to: item.day, key_events: ARCHIVE_EVENTS }, live.industries),
-      fetchDigest({ from: item.day, to: item.day }).catch(() => null),
+      user ? fetchDigest({ from: item.day, to: item.day }).catch(() => null) : Promise.resolve(null),
     ]);
     return {
       title: 'Сводка за день',
@@ -254,7 +262,7 @@ export default function Home() {
         </div>
       )}
 
-      <DigestCard digest={digest.data} loading={digest.loading} error={digest.error} />
+      <DigestCard digest={digest.data} loading={digest.loading} error={digest.error} locked={digest.locked} />
 
       <div className="stats">
         {stats.map((stat) => {

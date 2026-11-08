@@ -1,16 +1,25 @@
 // Разговор с ассистентом. Ответ приходит потоком событий (text/event-stream),
 // поэтому здесь не api() из client.js, а чтение ответа по кускам.
 
+import { tokenStore } from './client.js';
+
 export async function streamChat({ messages, articleId, articleIds = [], onStatus, onSources, onText, onReset }) {
+  // вопросы ИИ – только после входа: модель дорогая, а кабинет может быть открыт в интернет
+  const token = tokenStore.get();
   const response = await fetch('/api/assistant/chat', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
     // article_ids – статьи, отмеченные в вопросе через «@»: если они есть, модель отвечает по ним
     body: JSON.stringify({ messages, article_id: articleId ?? null, article_ids: articleIds }),
   });
 
   if (!response.ok) {
     const data = await response.json().catch(() => null);
+    if (response.status === 401) throw new Error('Войдите в кабинет, чтобы задавать вопросы ИИ.');
     throw new Error(data?.error?.message ?? 'Ассистент не ответил. Попробуйте ещё раз.');
   }
 
