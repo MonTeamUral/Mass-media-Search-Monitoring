@@ -1,0 +1,42 @@
+# Домашний сервер (infra/HOME_SERVER.md): кабинет из интернета по HTTPS.
+# SITE_ADDRESS – домен (например, msmm.duckdns.org) или белый IP-адрес. Сертификат Let's Encrypt Caddy получает
+# и продлевает сам, для этого из интернета должны быть открыты порты 80 и 443. HTTP Caddy сам переводит на HTTPS.
+# На IP-адрес Let's Encrypt выдает только короткие сертификаты (около 6 дней): тогда ACME_PROFILE=shortlived,
+# Caddy продлевает их сам раз в пару дней. Для домена – classic, обычный сертификат на 90 дней.
+{
+	cert_issuer acme {
+		profile {$ACME_PROFILE:classic}
+	}
+	# кто заходит по IP-адресу, не присылает имя сайта (SNI): без этого Caddy не знает, какой сертификат отдать
+	default_sni {$SITE_ADDRESS}
+}
+
+{$SITE_ADDRESS} {
+	header {
+		# браузер сам переходит на HTTPS; сутки, а не год: домашний адрес может смениться
+		Strict-Transport-Security "max-age=86400"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	handle /api/* {
+		reverse_proxy backend:8000
+	}
+
+	# MCP работает поверх HTTP со стримингом (SSE): Caddy отдаёт такие ответы без буферизации
+	handle /mcp* {
+		reverse_proxy backend:8000
+	}
+
+	# Входа через OAuth у MCP нет, только ключ: MCP-клиенты проверяют эти адреса и должны получить 404.
+	# Проверку Let's Encrypt (/.well-known/acme-challenge/) Caddy обрабатывает сам, до этих правил
+	handle /.well-known/* {
+		respond 404
+	}
+
+	handle {
+		encode gzip
+		reverse_proxy web:80
+	}
+}

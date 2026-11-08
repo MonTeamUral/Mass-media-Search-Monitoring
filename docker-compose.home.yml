@@ -1,0 +1,17 @@
+# Домашний сервер: кабинет из интернета по HTTPS (infra/HOME_SERVER.md). Подключается поверх prod в .env:
+#   COMPOSE_PATH_SEPARATOR=:
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml:docker-compose.home.yml
+# Proxy слушает 80 и 443 и берет Caddyfile.home: HTTPS для SITE_ADDRESS с сертификатом Let's Encrypt.
+# Сертификаты лежат в томе caddy-data (docker-compose.prod.yml): не удаляйте его, иначе Caddy будет
+# получать их заново, а Let's Encrypt дает не больше 5 одинаковых сертификатов в неделю.
+
+services:
+  proxy:
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?впишите в .env SITE_ADDRESS – домен или белый IP-адрес}
+      ACME_PROFILE: ${ACME_PROFILE:-classic}
+    volumes:
+      - ./infra/caddy/Caddyfile.home:/etc/caddy/Caddyfile:ro

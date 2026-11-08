@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Проверка инфраструктуры. Запуск из корня репозитория:
 #   ./infra/check.sh         на сервере (docker-compose.yml + docker-compose.prod.yml)
+#                            и на домашнем сервере (COMPOSE_FILE с docker-compose.home.yml, infra/HOME_SERVER.md)
 #   ./infra/check.sh local   локально (docker-compose.yml + override)
 # Код выхода 0 — все проверки прошли.
 set -uo pipefail
@@ -17,6 +18,17 @@ if [ "$mode" = "local" ] || [ -n "${COMPOSE_FILE:-}" ]; then
 else
     dc=(docker compose -f docker-compose.yml -f docker-compose.prod.yml)
 fi
+
+# адреса, на которых что-то слушает TCP: 0.0.0.0:80, [::]:443, 127.0.0.1:5432. ss – на Linux,
+# netstat – на Windows (Docker Desktop, домашний сервер, запуск из Git Bash)
+listening() {
+    if command -v ss >/dev/null 2>&1; then
+        ss -ltnH | awk '{print $4}'
+    else
+        netstat -an | awk '$1 == "TCP" && /LISTEN/ {print $2}'
+    fi
+}
+export -f listening
 
 fails=0
 ok() { printf '  OK    %s\n' "$1"; }
@@ -113,7 +125,12 @@ if [ "$mode" != "local" ]; then
         echo "  INFO  открыты в локальную сеть (docker-compose.lan.yml): 5432, 15672, 8080"
     fi
     check "закрыты для сети: ${closed//|/, }" bash -c \
-        "! ss -ltnH | awk '{print \$4}' | grep -vE '^(127\.0\.0\.1|\[::1\]):' | grep -qE ':($closed)\$'"
+        "! listening | grep -vE '^(127\.0\.0\.1|\[::1\]):' | grep -qE ':($closed)\$'"
+    # домашний сервер (docker-compose.home.yml): HTTPS с сертификатом Let's Encrypt для SITE_ADDRESS
+    if [[ "${COMPOSE_FILE:-}" == *docker-compose.home.yml* ]]; then
+        check "сертификат HTTPS для ${SITE_ADDRESS:-?} получен (если нет – docker compose logs proxy)" bash -c \
+            "${dc[*]} exec -T proxy sh -c 'ls /data/caddy/certificates/*/' 2>/dev/null | grep -qxF '${SITE_ADDRESS:-}'"
+    fi
 fi
 
 echo
