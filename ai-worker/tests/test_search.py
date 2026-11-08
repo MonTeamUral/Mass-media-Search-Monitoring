@@ -146,9 +146,18 @@ async def test_run_once_labels_queries_and_marks_sites_without_model():
     label, vector, version = repo.saved[10]
     assert (label.kind, label.sphere_id, version) == ("mood", 4, SEARCH_VERSION)
     assert vector is not None
-    # вектор – по запросу с пояснением; переходу на сайт вектор не нужен
-    assert embedder.texts == ["ипотека. ипотека дорожает", "енисей динамо. пояснение"]
-    assert repo.saved[12][1] is None
+    # вектор – по запросу с пояснением; переходу на сайт (vk.com) вектор не нужен
+    assert embedder.texts == ["ипотека. ипотека дорожает", "енисей динамо. пояснение", "германия. пояснение"]
+    # переход на сайт решают правила: если модель все же его назвала, это «прочее»
+    assert repo.saved[12][0].kind == "other"
+
+
+def test_model_does_not_choose_navigation():
+    from app.search import MODEL_KINDS
+
+    kind = response_schema(["Цены"])["properties"]["items"]["items"]["properties"]["kind"]
+    assert kind["enum"] == list(MODEL_KINDS) and "navigation" not in kind["enum"]
+    assert "navigation" not in system_prompt(SPHERES)
 
 
 async def test_run_once_counts_failures_and_missing_answers():
@@ -175,3 +184,41 @@ async def test_run_once_reports_missing_queries():
     stats = await SearchAnnotator(repo, FakeEmbedder(), annotator, settings()).run_once()
     assert stats["labeled"] == 1 and stats["failed"] == 2
     assert repo.failed[11] == "модель не ответила про этот запрос"
+
+
+UA_NEWS = [{"title": "ТЦК изменили тактику на блокпостах", "url": "https://fakty.ua/ru/481780-tck", "source": "ФАКТЫ"},
+           {"title": "Ответственность за вмешательство в работу ТЦК", "url": "https://kiev.politeka.net.ua/ru/1"}]
+
+
+def test_request_shows_news_sites():
+    text = request_text([QueryRow(1, "блокпост", UA_NEWS)])
+    assert "ТЦК изменили тактику на блокпостах (fakty.ua)" in text
+    assert "(kiev.politeka.net.ua)" in text
+
+
+def test_foreign_news_only_when_all_sites_are_foreign():
+    from app.search import foreign_news
+
+    assert foreign_news(QueryRow(1, "блокпост", UA_NEWS), ("ua",))
+    mixed = UA_NEWS + [{"title": "Новость", "url": "https://www.e1.ru/text/1"}]
+    assert not foreign_news(QueryRow(2, "блокпост", mixed), ("ua",))
+    assert not foreign_news(QueryRow(3, "ипотека"), ("ua",))
+    assert not foreign_news(QueryRow(1, "блокпост", UA_NEWS), ())
+
+
+async def test_query_about_other_country_is_not_residents_concern():
+    repo = FakeRepo([QueryRow(20, "блокпост", UA_NEWS), QueryRow(21, "ипотека", ROWS[0].context)])
+    annotator = FakeAnnotator([answer(item(1, "mood", "Цены", "worry", "штрафы ТЦК"),
+                                      item(2, "mood", "Жилье и ЖКХ", "worry", "ипотека дорожает"))])
+    await SearchAnnotator(repo, FakeEmbedder(), annotator, settings()).run_once()
+    blockpost = repo.saved[20][0]
+    assert (blockpost.kind, blockpost.sphere_id, blockpost.concern) == ("event", None, None)
+    # пояснение модели остается: его видно в разделе «Скрыто»
+    assert blockpost.summary == "штрафы ТЦК"
+    assert repo.saved[21][0].kind == "mood"
+
+
+def test_summary_comes_before_kind():
+    # модель пишет пояснение раньше, чем решает, что это за запрос
+    properties = list(response_schema(["Цены"])["properties"]["items"]["items"]["properties"])
+    assert properties[:3] == ["n", "summary", "kind"]
