@@ -9,7 +9,7 @@ from typing import Protocol, TypeVar
 
 from app.config import Settings
 from app.db import NewsRow
-from app.errors import AuthError, BadResponseError, PermanentError, TransientError
+from app.errors import AuthError, BadResponseError, ModelPaused, PermanentError, TransientError
 from app.llm import ANNOTATION_VERSION, Annotation, SummaryCheck
 from app.priority import OFFICIAL, score
 from app.regions import article_regions, candidates
@@ -131,6 +131,10 @@ class Processor:
                     # и приоритета; причина пишется в last_error, и догонялка не ставит статью в очередь снова
                     note = f"выжимки нет: {exc}"
                     logger.info("Новость %s: модель не составила выжимку, сохраняю без нее: %s", row.id, exc)
+                except ModelPaused as exc:
+                    # Обращения к модели на паузе (app/gate.py): статья попадает в поиск по вектору, а выжимку
+                    # и приоритет получит позже. last_error пустой – догонялка поставит ее в очередь после паузы
+                    logger.info("Новость %s: сохраняю без выжимки, %s", row.id, exc)
             if annotation is not None:
                 answers = annotation.answers
                 regions = article_regions(found, annotation.regions, row.source_region, answers.abroad, answers.reach)
@@ -174,7 +178,7 @@ class Processor:
             logger.info("Новость %s: сверка нашла расхождения в выжимке, пишу заново: %s", row.id, check.issues)
             try:
                 annotation, spent = await self._annotate(row, places, check.issues)
-            except BadResponseError as exc:
+            except (BadResponseError, ModelPaused) as exc:
                 # новая выжимка не получилась: остается первая, с замечаниями сверки
                 logger.warning("Новость %s: новая выжимка не получилась, остается прежняя: %s", row.id, exc)
             else:
@@ -227,10 +231,13 @@ class Processor:
             return await self._with_retries(call)
 
     async def _verify(self, row: NewsRow, summary: str) -> tuple[SummaryCheck | None, int]:
-        """Сверка выжимки. Она вспомогательная: если модель не ответила, выжимка сохраняется непроверенной."""
+        """Сверка выжимки. Она вспомогательная: если модель не ответила, обращения на паузе или сверка
+        выключена (summary_check), выжимка сохраняется непроверенной."""
+        if not self._settings.summary_check:
+            return None, 0
         try:
             return await self._with_retries(lambda: self._annotator.verify(row.title, row.content, summary))
-        except (TransientError, PermanentError, BadResponseError) as exc:
+        except (TransientError, PermanentError, BadResponseError, ModelPaused) as exc:
             logger.warning("Новость %s: сверка выжимки не удалась, выжимка останется непроверенной: %s", row.id, exc)
             return None, 0
 

@@ -12,7 +12,7 @@ import logging
 import re
 from dataclasses import dataclass, field
 
-from app.errors import AuthError, BadResponseError, PermanentError, TransientError
+from app.errors import AuthError, BadResponseError, ModelPaused, PermanentError, TransientError
 
 logger = logging.getLogger(__name__)
 
@@ -200,6 +200,10 @@ class SearchAnnotator:
                 await self._save(batch, labels)
             except AuthError:
                 raise
+            except ModelPaused as exc:
+                # обращения к модели на паузе: остальные запросы подождут следующего прохода, попытки не тратятся
+                logger.info("Поисковые запросы ждут: %s", exc)
+                break
             except (TransientError, PermanentError, BadResponseError) as exc:
                 logger.warning("Поисковые запросы %s: %s", [row.id for row in batch], exc)
                 await self._repo.search_failed([row.id for row in batch], str(exc)[:500])

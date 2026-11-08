@@ -28,6 +28,7 @@ from gigachat.exceptions import (
 
 from app.config import Settings
 from app.errors import AuthError, BadResponseError, PermanentError, TransientError
+from app.gate import DENIED_STATUSES, ModelGate
 from app.priority import ABROAD, AUTHORITY, ECONOMY, REACH, Answers
 
 logger = logging.getLogger(__name__)
@@ -251,15 +252,25 @@ def check_request(title: str, content: str, summary: str) -> str:
     return f"Статья:\n{article_text(title, content)}\n\nВыжимка:\n{summary}"
 
 
+def retry_after(value: str | None) -> float:
+    """Заголовок Retry-After в секундах; дату и мусор не разбираем – тогда пауза по настройке."""
+    try:
+        return max(0.0, float(value)) if value else 0.0
+    except ValueError:
+        return 0.0
+
+
 class BaseAnnotator:
     """Разметка и сверка поверх одного вызова модели _complete, который у GigaChat и OpenAI свой."""
 
-    def __init__(self, settings: Settings, industries: dict[str, str]) -> None:
+    def __init__(self, settings: Settings, industries: dict[str, str], gate: ModelGate | None = None) -> None:
         self._industries = industries
         self._system = SYSTEM_PROMPT.format(
             industries="\n".join(f"{code}: {name}" for code, name in industries.items()),
         )
         self._semaphore = asyncio.Semaphore(settings.gigachat_max_concurrency)
+        # общий ограничитель обращений к модели (app/gate.py); None – без ограничений
+        self._gate = gate
 
     async def annotate(self, title: str, content: str, source: str, feedback: list[str] | None = None,
                        places: dict[str, str] | None = None) -> tuple[Annotation, int]:
@@ -269,28 +280,50 @@ class BaseAnnotator:
         places – места статьи по справочнику (app/regions.py): код региона → название.
         """
         schema = response_schema(list(self._industries), list(places.values()) if places else None)
-        raw, tokens = await self._complete(
+        raw, tokens = await self._call(
             self._system, annotation_request(title, content, source, feedback, places), "annotation", schema
         )
         return parse_annotation(raw, self._industries, places), tokens
 
     async def verify(self, title: str, content: str, summary: str) -> tuple[SummaryCheck, int]:
         """Сверка выжимки со статьей и число потраченных токенов."""
-        raw, tokens = await self._complete(VERIFY_PROMPT, check_request(title, content, summary),
-                                           "summary_check", VERIFY_SCHEMA)
+        raw, tokens = await self._call(VERIFY_PROMPT, check_request(title, content, summary),
+                                       "summary_check", VERIFY_SCHEMA)
         return parse_check(raw), tokens
 
     async def complete_json(self, system: str, user: str, name: str, schema: dict) -> tuple[str | None, int]:
         """Свой запрос к той же модели со строгой JSON-схемой: ответ текстом и число токенов (app/search.py)."""
-        return await self._complete(system, user, name, schema)
+        return await self._call(system, user, name, schema)
+
+    async def _call(self, system: str, user: str, name: str, schema: dict) -> tuple[str | None, int]:
+        """Вызов модели через ограничитель: дождаться очереди, а по ответу продолжать или взять паузу."""
+        gate = self._gate
+        if gate is not None:
+            await gate.acquire()
+        try:
+            result = await self._complete(system, user, name, schema)
+        except TransientError as exc:
+            if gate is not None:
+                if exc.status == 429:
+                    gate.rate_limited(exc.retry_after)
+                else:
+                    gate.failed(exc.status)
+            raise
+        except PermanentError as exc:
+            if gate is not None and exc.status in DENIED_STATUSES:
+                gate.denied(exc.status)
+            raise
+        if gate is not None:
+            gate.success()
+        return result
 
     async def _complete(self, system: str, user: str, name: str, schema: dict) -> tuple[str | None, int]:
         raise NotImplementedError
 
 
 class GigaChatAnnotator(BaseAnnotator):
-    def __init__(self, settings: Settings, industries: dict[str, str]) -> None:
-        super().__init__(settings, industries)
+    def __init__(self, settings: Settings, industries: dict[str, str], gate: ModelGate | None = None) -> None:
+        super().__init__(settings, industries, gate)
         self._client = GigaChat(
             credentials=settings.gigachat_credentials,
             scope=settings.gigachat_scope,
@@ -313,13 +346,13 @@ class GigaChatAnnotator(BaseAnnotator):
             except AuthenticationError as exc:
                 raise AuthError("GigaChat отклонил ключ (401)") from exc
             except RateLimitError as exc:
-                raise TransientError("GigaChat: слишком много запросов (429)", exc.retry_after) from exc
+                raise TransientError("GigaChat: слишком много запросов (429)", exc.retry_after or 0.0, 429) from exc
             except ServerError as exc:
-                raise TransientError(f"GigaChat: ошибка сервера ({exc.status_code})") from exc
+                raise TransientError(f"GigaChat: ошибка сервера ({exc.status_code})", status=exc.status_code) from exc
             except LengthFinishReasonError as exc:
                 raise BadResponseError("ответ GigaChat обрезан по лимиту токенов") from exc
             except ResponseError as exc:
-                raise PermanentError(f"GigaChat отклонил запрос ({exc.status_code})") from exc
+                raise PermanentError(f"GigaChat отклонил запрос ({exc.status_code})", exc.status_code) from exc
             except (httpx.TimeoutException, httpx.TransportError) as exc:
                 raise TransientError(f"GigaChat недоступен: {exc!r}") from exc
             except GigaChatException as exc:
@@ -342,8 +375,8 @@ class OpenAICompatibleAnnotator(BaseAnnotator):
     """
 
     def __init__(self, settings: Settings, industries: dict[str, str],
-                 transport: httpx.AsyncBaseTransport | None = None) -> None:
-        super().__init__(settings, industries)
+                 transport: httpx.AsyncBaseTransport | None = None, gate: ModelGate | None = None) -> None:
+        super().__init__(settings, industries, gate)
         self._model = settings.llm_model
         self._http = httpx.AsyncClient(
             base_url=settings.llm_base_url.rstrip("/") + "/",
@@ -369,10 +402,14 @@ class OpenAICompatibleAnnotator(BaseAnnotator):
 
         if response.status_code == 401:
             raise AuthError("модель отклонила ключ (401)")
-        if response.status_code == 429 or response.status_code >= 500:
-            raise TransientError(f"модель ответила {response.status_code}")
+        if response.status_code == 429:
+            raise TransientError("модель ответила 429: слишком много запросов",
+                                 retry_after(response.headers.get("Retry-After")), 429)
+        if response.status_code >= 500:
+            raise TransientError(f"модель ответила {response.status_code}", status=response.status_code)
         if response.status_code >= 400:
-            raise PermanentError(f"модель отклонила запрос ({response.status_code}): {response.text[:200]}")
+            raise PermanentError(f"модель отклонила запрос ({response.status_code}): {response.text[:200]}",
+                                 response.status_code)
 
         data = response.json()
         choices = data.get("choices") or []

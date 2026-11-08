@@ -25,6 +25,21 @@ class Settings(BaseSettings):
     llm_api_key: str = "ollama"
     llm_timeout: float = 120.0
 
+    # Ограничитель обращений к модели на весь воркер (app/gate.py): шлюз GigaChat банит по IP за частые
+    # запросы. Не чаще llm_rpm запросов в минуту (0 – без ограничения); после 429 – пауза не меньше
+    # llm_pause_rate_sec; после отказа доступа (403) llm_denied_to_pause раз подряд – пауза llm_pause_denied_sec;
+    # после llm_failures_to_pause сбоев подряд (5xx, таймауты) – пауза llm_pause_rate_sec.
+    # llm_daily_limit – запросов в сутки (UTC), 0 – без лимита. Во время паузы статьи сохраняются с вектором,
+    # без выжимки, и размечаются догонялкой позже
+    llm_rpm: int = 6
+    llm_daily_limit: int = 0
+    llm_pause_rate_sec: int = 300
+    llm_pause_denied_sec: int = 1800
+    llm_denied_to_pause: int = 2
+    llm_failures_to_pause: int = 5
+    # Сверка выжимки со статьей – отдельный запрос к модели. Выключить – запросов почти вдвое меньше
+    summary_check: bool = True
+
     embeddings_url: str = "http://localhost:8080/v1/embeddings"
     embeddings_model: str = "deepvk/USER-bge-m3"
     embeddings_dim: int = 1024
