@@ -80,6 +80,10 @@ class FakeApi:
             "total": 0, "high": 0, "region": None, "region_events": [], "country_events": [], "trends": [], "days": []}
 
     async def digest(self, token, **params):
+        # сводка ИИ, как и вопросы, – только после входа
+        if token is None:
+            raise Unauthorized(401, "Сеанс истёк. Войдите снова.")
+        self._auth(token)
         self.calls.append(("digest", token, params))
         return self.digests.pop(0) if self.digests else {"available": False, "articles": []}
 
@@ -121,6 +125,8 @@ class FakeApi:
                 "related": [{"id": 7, "title": "АЗС подняли цены", "source": "E1.RU"}]}
 
     async def chat(self, token, messages, on_status=None, article_ids=None):
+        if token is None:
+            raise Unauthorized(401, "Сеанс истёк. Войдите снова.")
         self._auth(token)
         self.calls.append(("chat", token, messages, article_ids or []))
         return self.chat_answer

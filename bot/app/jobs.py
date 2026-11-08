@@ -79,8 +79,13 @@ async def send_digests(service: Service, send: Send) -> int:
     done = 0
     for chat in await service.store.digest_due(now.hour, now.date()):
         try:
-            for text in await service.digest(chat, morning=True):
-                await send(chat.chat_id, text, None)
+            if await service.key_valid(chat):
+                for text in await service.digest(chat, morning=True):
+                    await send(chat.chat_id, text, None)
+            else:
+                # сводка ИИ – только после подключения к кабинету; без него утром приходит «Главное»
+                screen = await service.home(chat)
+                await send(chat.chat_id, screen.text, screen.markup)
         except ChatGone:
             await service.store.forget(chat.chat_id)
             continue

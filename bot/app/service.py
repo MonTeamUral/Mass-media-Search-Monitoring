@@ -186,7 +186,10 @@ class Service:
         return Screen(*views.days(data.get("days") or []))
 
     async def digest(self, chat: Chat, morning: bool = False, day: date | None = None) -> list[str]:
-        """Сводка за сегодня, за выбранный день или утренняя – за вчера и сегодня. Сегодня статей нет – за вчера."""
+        """Сводка за сегодня, за выбранный день или утренняя – за вчера и сегодня. Сегодня статей нет – за вчера.
+        Только после подключения к кабинету: API отдает сводку ИИ только после входа."""
+        if not await self.key_valid(chat):
+            return [texts.NEED_CABINET_AI]
         end = day or self.today()
         start = end - timedelta(days=1) if morning else end
         data, notice = await self.with_token(chat, lambda token: self.api.digest(token, **self.period(start, end)))
@@ -364,6 +367,9 @@ class Service:
                      on_status: Callable[[str], Awaitable[None]] | None = None) -> list[str]:
         """Ответ ассистента, об отмеченных статьях – если они есть. Последние сообщения разговора помнятся,
         после долгой паузы – забываются."""
+        # API отвечает на вопросы только после входа: без подключения к кабинету – подсказка
+        if not await self.key_valid(chat):
+            return [texts.NEED_CABINET_AI]
         history = self._history.get(chat.chat_id)
         if history is None or time.monotonic() - history.updated > self.settings.chat_forget_min * 60:
             history = self._history[chat.chat_id] = History()
