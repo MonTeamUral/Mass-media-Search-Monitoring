@@ -68,23 +68,45 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/TelegramBot" }
 
+  /api/auth/registration:
+    get:
+      operationId: getRegistrationInfo
+      tags: [auth]
+      summary: Как устроена регистрация
+      description: Нужен ли код приглашения – кабинет показывает поле для него на странице регистрации.
+      security: []
+      responses:
+        "200":
+          description: Правила регистрации
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RegistrationInfo" }
+
   /api/auth/register:
     post:
       operationId: register
       tags: [auth]
       summary: Регистрация
+      description: |
+        Если на сервере задан код приглашения (`REGISTRATION_CODE`), без него или с неверным кодом – 403
+        `invite_required`. Код выдает администратор; на сервере, открытом в интернет, он обязателен.
       security: []
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/Credentials" }
+            schema: { $ref: "#/components/schemas/Registration" }
       responses:
         "201":
           description: Пользователь создан, сразу выдан токен входа
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AuthResponse" }
+        "403":
+          description: Регистрация по приглашению, кода нет или он неверный (`code` = `invite_required`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "409":
           description: Почта уже зарегистрирована (`code` = `email_taken`)
           content:
@@ -385,7 +407,7 @@ paths:
         Выводы модели по самым важным статьям периода со ссылками на статьи: главное, мой регион, тенденции и на что
         обратить внимание. Модель – та же, что у ассистента (настройки LLM_*). Составляется десятки секунд и хранится
         в кэше до получаса. Если модель не ответила, `available` = false и есть только статьи. Отбор тот же, что у ленты.
-      security: []
+        Только после входа: модель дорогая, а кабинет может быть открыт в интернет.
       parameters:
         - $ref: "#/components/parameters/DateFrom"
         - $ref: "#/components/parameters/DateTo"
@@ -409,6 +431,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/NewsDigest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "422": { $ref: "#/components/responses/ValidationError" }
 
   /api/topics:
@@ -803,7 +826,9 @@ paths:
         - `reset` – начатый ответ стереть, следом придет новый;
         - `error` – `{"message": "..."}`;
         - `done` – ответ закончен.
-      security: []
+
+        Только после входа: JWT кабинета или ключ доступа. Не больше `ASSISTANT_PER_HOUR` вопросов в час на
+        пользователя (по умолчанию 30), больше – 429 `too_many_requests` с заголовком `Retry-After`.
       requestBody:
         required: true
         content:
@@ -815,12 +840,18 @@ paths:
           content:
             text/event-stream:
               schema: { type: string }
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "404":
           description: Статьи из `article_id` нет (`code` = `not_found`)
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "422": { $ref: "#/components/responses/ValidationError" }
+        "429":
+          description: Слишком много вопросов за час (`code` = `too_many_requests`), ждать – `Retry-After` секунд
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "503":
           description: Embedder не отвечает, искать статьи нечем (`code` = `embedder_unavailable`)
           content:
@@ -959,7 +990,8 @@ components:
             code:
               type: string
               enum: [validation_error, email_taken, invalid_credentials, unauthorized, not_found, unknown_industry,
-                     unknown_region, embedder_unavailable, storage_unavailable]
+                     unknown_region, embedder_unavailable, storage_unavailable, invite_required,
+                     too_many_requests]
             message:
               type: string
               description: Текст для человека, на русском
@@ -974,6 +1006,22 @@ components:
       properties:
         email: { type: string, format: email, maxLength: 254 }
         password: { type: string, minLength: 8, maxLength: 128 }
+
+    Registration:
+      allOf:
+        - $ref: "#/components/schemas/Credentials"
+        - type: object
+          properties:
+            invite_code:
+              type: [string, "null"]
+              maxLength: 100
+              description: Код приглашения – нужен, если регистрация по приглашению
+
+    RegistrationInfo:
+      type: object
+      required: [invite_required]
+      properties:
+        invite_required: { type: boolean, description: Регистрация только по коду приглашения от администратора }
 
     AuthResponse:
       type: object

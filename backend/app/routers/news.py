@@ -162,10 +162,11 @@ async def news_map(db: DbSession, feed: Feed, me: CurrentViewer, limit: Annotate
     summary="Аналитическая сводка за период",
     description="Выводы модели по самым важным статьям периода со ссылками на статьи: главное, мой регион, "
     "тенденции и на что обратить внимание. Составляется десятки секунд и хранится в кэше до получаса. "
-    "Если модель не ответила, available = false и есть только статьи. Отбор тот же, что у ленты.",
-    responses=responses(422),
+    "Если модель не ответила, available = false и есть только статьи. Отбор тот же, что у ленты. "
+    "Только после входа: модель дорогая, а кабинет может быть открыт в интернет.",
+    responses=responses(401, 422),
 )
-async def news_digest(db: DbSession, feed: Feed, me: CurrentViewer):
+async def news_digest(db: DbSession, feed: Feed, me: CurrentViewer, user: CurrentUser):
     return await digest.digest(db, feed, me)
 
 

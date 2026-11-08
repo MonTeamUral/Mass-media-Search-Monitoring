@@ -1,3 +1,5 @@
+import hmac
+
 from fastapi import APIRouter, status
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -5,9 +7,9 @@ from sqlalchemy.exc import IntegrityError
 from app.config import settings
 from app.db import DbSession
 from app.deps import CurrentUser
-from app.errors import EmailTakenError, InvalidCredentialsError, responses
+from app.errors import EmailTakenError, InvalidCredentialsError, InviteRequiredError, responses
 from app.models import User
-from app.schemas import AuthResponse, Credentials
+from app.schemas import AuthResponse, Credentials, Registration, RegistrationInfo
 from app import schemas
 from app.security import create_access_token, hash_password, is_legacy_hash, verify_password
 
@@ -22,14 +24,29 @@ def build_auth_response(user: User) -> AuthResponse:
     )
 
 
+@router.get(
+    "/auth/registration",
+    response_model=RegistrationInfo,
+    summary="Как устроена регистрация",
+    description="Нужен ли код приглашения: кабинет показывает поле для него на странице регистрации.",
+)
+async def registration_info():
+    return RegistrationInfo(invite_required=bool(settings.registration_code.strip()))
+
+
 @router.post(
     "/auth/register",
     response_model=AuthResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Регистрация",
-    responses=responses(409, 422),
+    description="Если задан код приглашения (REGISTRATION_CODE), без него или с неверным кодом – 403 invite_required.",
+    responses=responses(403, 409, 422),
 )
-async def register(data: Credentials, db: DbSession):
+async def register(data: Registration, db: DbSession):
+    code = settings.registration_code.strip()
+    # сравнение за одинаковое время: по скорости ответа код не подобрать
+    if code and not hmac.compare_digest((data.invite_code or "").strip().encode(), code.encode()):
+        raise InviteRequiredError()
     exists = await db.scalar(select(User.id).where(func.lower(User.email) == data.email))
     if exists is not None:
         raise EmailTakenError()

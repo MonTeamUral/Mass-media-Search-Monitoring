@@ -1,13 +1,40 @@
+import time
+from collections import deque
+
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
 
+from app.config import settings
 from app.db import DbSession
-from app.errors import responses
+from app.deps import CurrentUser
+from app.errors import TooManyRequestsError, responses
 from app.schemas import ChatRequest
 from app.services.assistant import find_articles, stream_answer
 from app.services.embeddings import Embeddings
 
 router = APIRouter(prefix="/api/assistant", tags=["assistant"])
+
+HOUR = 3600.0
+# когда пользователь задавал вопросы за последний час: user_id → моменты time.monotonic().
+# Один процесс backend – счетчик в памяти; после перезапуска он начинается заново, это не страшно
+_questions: dict[int, deque[float]] = {}
+
+
+def check_limit(user_id: int, now: float | None = None) -> None:
+    """Не больше assistant_per_hour вопросов в час на пользователя; больше – 429 с временем ожидания."""
+    limit = settings.assistant_per_hour
+    if limit <= 0:
+        return
+    now = time.monotonic() if now is None else now
+    asked = _questions.setdefault(user_id, deque())
+    while asked and now - asked[0] >= HOUR:
+        asked.popleft()
+    if len(asked) >= limit:
+        wait = int(HOUR - (now - asked[0])) + 1
+        raise TooManyRequestsError(
+            f"Не больше {limit} вопросов в час. Следующий можно задать через {max(1, wait // 60)} мин.", wait
+        )
+    asked.append(now)
 
 
 @router.post(
@@ -16,11 +43,14 @@ router = APIRouter(prefix="/api/assistant", tags=["assistant"])
     summary="Вопрос ассистенту",
     description=(
         "Ответ по собранным статьям, при необходимости с поиском в интернете. Приходит потоком событий "
-        "(text/event-stream): status, sources, delta, reset, error, done – формат в app/services/assistant.py."
+        "(text/event-stream): status, sources, delta, reset, error, done – формат в app/services/assistant.py. "
+        "Только после входа (JWT или ключ доступа), не больше ASSISTANT_PER_HOUR вопросов в час на пользователя."
     ),
-    responses=responses(404, 422, 503),
+    responses=responses(401, 404, 422, 429, 503),
 )
-async def chat(data: ChatRequest, db: DbSession, embeddings: Embeddings):
+async def chat(data: ChatRequest, db: DbSession, embeddings: Embeddings, user: CurrentUser):
+    # только после входа и не больше assistant_per_hour вопросов в час: модель дорогая
+    check_limit(user.id)
     # статьи ищутся до начала потока, чтобы ошибку поиска можно было вернуть обычным ответом
     articles = await find_articles(db, embeddings, data)
     return StreamingResponse(
