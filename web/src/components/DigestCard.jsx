@@ -3,7 +3,17 @@ import Icon from './Icon.jsx';
 
 // Выводы за период от модели (#30, п.13): главное, мой регион, тенденции, на что обратить внимание.
 // У каждого вывода – номера статей, на которых он основан, ссылками на статьи
-export default function DigestCard({ digest, loading, error }) {
+export default function DigestCard({ digest, loading, error, locked }) {
+  if (locked) {
+    return (
+      <div className="card digest">
+        <div className="digest-head"><Icon name="assistant" /> <h2 className="h-small">Главное за период</h2></div>
+        <p className="muted">
+          Выводы ИИ о главном за период видны после входа. <Link to="/login" state={{ from: '/' }}>Войти</Link>
+        </p>
+      </div>
+    );
+  }
   if (loading) {
     return (
       <div className="card digest">

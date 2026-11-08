@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useApp } from '../AppContext.jsx';
+import { useAuth } from '../auth.jsx';
 import { api } from '../api/client.js';
 import { streamChat } from '../api/chat.js';
 import { fetchNews, fetchTopics, formatDate, formatTime, useLive } from '../live.jsx';
@@ -114,6 +115,8 @@ function Answer({ text, sources }) {
 
 export default function Assistant() {
   const { chat } = useApp();
+  // вопросы ИИ – только после входа; undefined – вход еще проверяется
+  const { user } = useAuth();
   const live = useLive();
   // подсказки, что спросить, для пустого разговора
   const [suggestions, setSuggestions] = useState([]);
@@ -321,6 +324,28 @@ export default function Assistant() {
   function newChat() {
     startChat();
     setListOpen(false);
+  }
+
+  if (user === null) {
+    return (
+      <>
+        <div className="page-head">
+          <div>
+            <h1>ИИ-ассистент</h1>
+            <p>Задайте вопрос по собранным статьям. Можно уточнять и расспрашивать о конкретной статье</p>
+          </div>
+        </div>
+        <div className="card assistant-locked">
+          <div className="icon-round"><Icon name="spark" /></div>
+          <h2>Вопросы ИИ – после входа</h2>
+          <p className="muted">Войдите в кабинет или зарегистрируйтесь, чтобы спрашивать ассистента о событиях и статьях.</p>
+          <div className="form-actions">
+            <Link className="btn btn-primary" to="/login" state={{ from: '/assistant' }}>Войти</Link>
+            <Link className="btn" to="/register" state={{ from: '/assistant' }}>Зарегистрироваться</Link>
+          </div>
+        </div>
+      </>
+    );
   }
 
   return (

@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth.jsx';
+import { api } from '../api/client.js';
 import { DEMO_USER } from '../mocks/db.js';
 
 const MOCK = import.meta.env.DEV && import.meta.env.VITE_API_MOCK !== 'false';
@@ -28,10 +29,18 @@ export default function Login({ mode }) {
   const location = useLocation();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [inviteCode, setInviteCode] = useState('');
+  // регистрация по приглашению: тогда нужно поле для кода
+  const [inviteRequired, setInviteRequired] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const text = TEXT[mode];
   const back = location.state?.from || '/cabinet';
+
+  useEffect(() => {
+    if (mode !== 'register') return;
+    api('/auth/registration').then((info) => setInviteRequired(info.invite_required)).catch(() => {});
+  }, [mode]);
 
   if (user) return <Navigate to={back} replace />;
 
@@ -40,7 +49,7 @@ export default function Login({ mode }) {
     setError(null);
     setBusy(true);
     try {
-      await enter(mode, email, password);
+      await enter(mode, email, password, inviteCode);
       navigate(back, { replace: true });
     } catch (failure) {
       setError(failure);
@@ -87,6 +96,23 @@ export default function Login({ mode }) {
           />
           {mode === 'register' && <span className="field-hint" id="password-hint">Не короче 8 символов.</span>}
         </div>
+
+        {mode === 'register' && inviteRequired && (
+          <div className="field">
+            <label htmlFor="invite">Код приглашения</label>
+            <input
+              id="invite"
+              type="text"
+              autoComplete="off"
+              value={inviteCode}
+              onChange={(event) => setInviteCode(event.target.value)}
+              aria-invalid={error?.field === 'invite_code' || undefined}
+              aria-describedby="invite-hint"
+              required
+            />
+            <span className="field-hint" id="invite-hint">Регистрация по приглашению: код выдает администратор системы.</span>
+          </div>
+        )}
 
         <div className="form-actions">
           <button className="btn btn-primary" type="submit" disabled={busy}>{busy ? text.busy : text.submit}</button>
