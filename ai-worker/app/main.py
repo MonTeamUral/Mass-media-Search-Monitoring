@@ -13,6 +13,7 @@ from app.config import Settings
 from app.db import Repository
 from app.embedder import EmbeddingsClient
 from app.errors import AuthError
+from app.gate import ModelGate
 from app.llm import ANNOTATION_VERSION, GigaChatAnnotator, OpenAICompatibleAnnotator
 from app.processor import Outcome, Processor
 from app.search import SearchAnnotator
@@ -34,15 +35,20 @@ class Worker:
         repo = await Repository.connect(settings.database_url)
         embedder = EmbeddingsClient(settings.embeddings_url, settings.embeddings_model, settings.embeddings_dim)
 
+        # общий ограничитель обращений к модели: шлюз GigaChat банит по IP за частые запросы
+        self._gate = ModelGate(
+            settings.llm_rpm, settings.llm_daily_limit, settings.llm_pause_rate_sec, settings.llm_pause_denied_sec,
+            settings.llm_denied_to_pause, settings.llm_failures_to_pause,
+        )
         annotator = None
         if settings.llm_provider == "openai":
             industries = await repo.industries()
-            annotator = OpenAICompatibleAnnotator(settings, industries)
+            annotator = OpenAICompatibleAnnotator(settings, industries, gate=self._gate)
             logger.info("Модель %s через API в формате OpenAI (%s), отраслей в справочнике: %s",
                         settings.llm_model, settings.llm_base_url, len(industries))
         elif settings.llm_enabled:
             industries = await repo.industries()
-            annotator = GigaChatAnnotator(settings, industries)
+            annotator = GigaChatAnnotator(settings, industries, gate=self._gate)
             logger.info("GigaChat включён: модель %s, отраслей в справочнике: %s",
                         settings.gigachat_model, len(industries))
         else:
@@ -140,7 +146,8 @@ class Worker:
         ids = await self._repo.stale_ids(
             self._settings.catchup_new_after_min,
             self._settings.catchup_processing_after_min,
-            include_unsummarized=self._settings.llm_enabled,
+            # пока обращения к модели на паузе, статьи без выжимки не ставятся в очередь: модель их не разметит
+            include_unsummarized=self._settings.llm_enabled and not self._gate.paused,
             limit=self._settings.catchup_batch,
             failed_attempts=self._settings.catchup_failed_attempts,
             version=ANNOTATION_VERSION,
@@ -163,7 +170,7 @@ class Worker:
         """Разметка поисковых запросов жителей: каждые search_interval_sec, пока есть неразмеченные."""
         while True:
             try:
-                if not self._auth_failed:
+                if not self._auth_failed and not self._gate.paused:
                     stats = await self._search.run_once()
                     if any(stats.values()):
                         logger.info("Поисковые запросы: адреса сайтов %s, размечено моделью %s, не удалось %s, "
@@ -189,8 +196,9 @@ class Worker:
     def _log_stats(self) -> None:
         stats = self._stats
         logger.info(
-            "Итого: обработано %s, пропущено %s, ошибок %s, уже были готовы %s, токенов модели %s",
+            "Итого: обработано %s, пропущено %s, ошибок %s, уже были готовы %s, токенов модели %s; %s",
             stats["indexed"], stats["skipped"], stats["failed"], stats["already_done"], stats["tokens"],
+            self._gate.status(),
         )
 
 
