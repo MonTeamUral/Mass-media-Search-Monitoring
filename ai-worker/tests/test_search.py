@@ -146,9 +146,18 @@ async def test_run_once_labels_queries_and_marks_sites_without_model():
     label, vector, version = repo.saved[10]
     assert (label.kind, label.sphere_id, version) == ("mood", 4, SEARCH_VERSION)
     assert vector is not None
-    # вектор – по запросу с пояснением; переходу на сайт вектор не нужен
-    assert embedder.texts == ["ипотека. ипотека дорожает", "енисей динамо. пояснение"]
-    assert repo.saved[12][1] is None
+    # вектор – по запросу с пояснением; переходу на сайт (vk.com) вектор не нужен
+    assert embedder.texts == ["ипотека. ипотека дорожает", "енисей динамо. пояснение", "германия. пояснение"]
+    # переход на сайт решают правила: если модель все же его назвала, это «прочее»
+    assert repo.saved[12][0].kind == "other"
+
+
+def test_model_does_not_choose_navigation():
+    from app.search import MODEL_KINDS
+
+    kind = response_schema(["Цены"])["properties"]["items"]["items"]["properties"]["kind"]
+    assert kind["enum"] == list(MODEL_KINDS) and "navigation" not in kind["enum"]
+    assert "navigation" not in system_prompt(SPHERES)
 
 
 async def test_run_once_counts_failures_and_missing_answers():
@@ -207,3 +216,9 @@ async def test_query_about_other_country_is_not_residents_concern():
     # пояснение модели остается: его видно в разделе «Скрыто»
     assert blockpost.summary == "штрафы ТЦК"
     assert repo.saved[21][0].kind == "mood"
+
+
+def test_summary_comes_before_kind():
+    # модель пишет пояснение раньше, чем решает, что это за запрос
+    properties = list(response_schema(["Цены"])["properties"]["items"]["items"]["properties"])
+    assert properties[:3] == ["n", "summary", "kind"]
