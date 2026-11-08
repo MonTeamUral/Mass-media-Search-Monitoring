@@ -4,6 +4,7 @@
 так настоящая модель отказывает на страницы с чувствительными темами.
 """
 
+import itertools
 import json
 import re
 
@@ -11,9 +12,16 @@ import httpx
 import pytest
 
 from app.services import assistant
-from tests.helpers import add_news, add_source
+from tests.helpers import add_news, add_source, register
 
 CHAT_URL = "/api/assistant/chat"
+_users = itertools.count()
+
+
+async def ask(client, body: dict) -> httpx.Response:
+    """Вопрос от вошедшего пользователя: без входа ассистент не отвечает."""
+    headers = await register(client, f"assistant{next(_users)}@example.ru")
+    return await client.post(CHAT_URL, json=body, headers=headers)
 
 
 def question(text: str) -> dict:
@@ -70,7 +78,7 @@ def fake_model(monkeypatch):
 
 
 async def test_last_message_must_be_question(client):
-    response = await client.post(CHAT_URL, json={"messages": [{"role": "assistant", "content": "Здравствуйте!"}]})
+    response = await ask(client, {"messages": [{"role": "assistant", "content": "Здравствуйте!"}]})
 
     assert response.status_code == 422
     error = response.json()["error"]
@@ -80,7 +88,7 @@ async def test_last_message_must_be_question(client):
 
 
 async def test_unknown_article_is_404(client):
-    response = await client.post(CHAT_URL, json={**question("О чем статья?"), "article_id": 999999})
+    response = await ask(client, {**question("О чем статья?"), "article_id": 999999})
 
     assert response.status_code == 404
     assert response.json()["error"]["code"] == "not_found"
@@ -89,7 +97,7 @@ async def test_unknown_article_is_404(client):
 async def test_embedder_down_is_503(client, fake_embeddings):
     fake_embeddings.fail = True
 
-    response = await client.post(CHAT_URL, json=question("Что со ставкой?"))
+    response = await ask(client, question("Что со ставкой?"))
 
     assert response.status_code == 503
     assert response.json()["error"]["code"] == "embedder_unavailable"
@@ -97,7 +105,7 @@ async def test_embedder_down_is_503(client, fake_embeddings):
 
 async def test_without_articles_and_web_search_answers_without_model(client):
     # статей в базе нет, поиск в интернете не настроен (WEB_SEARCH_URL пустой): модель не вызывается
-    response = await client.post(CHAT_URL, json=question("Напиши стихотворение"))
+    response = await ask(client, question("Напиши стихотворение"))
 
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/event-stream")
@@ -112,7 +120,7 @@ async def test_answer_streams_with_article_sources(client, db, fake_model):
     source_id = await add_source(db, "Банк России", trust="official")
     news_id = await add_news(db, source_id, "Банк России сохранил ключевую ставку", ["finance"])
 
-    response = await client.post(CHAT_URL, json=question("Что решили со ставкой?"))
+    response = await ask(client, question("Что решили со ставкой?"))
 
     events = parse_events(response.text)
     # короткий ответ приходит одним куском: начало придерживается, пока не ясно, что это не шаблонный отказ
@@ -132,7 +140,7 @@ async def test_refused_material_is_dropped_and_answer_built_on_the_rest(client, 
     kept = await add_news(db, source_id, "Банк России сохранил ключевую ставку", ["finance"])
     await add_news(db, source_id, "Спорная заметка про ставку", ["finance"])
 
-    response = await client.post(CHAT_URL, json=question("Что решили со ставкой?"))
+    response = await ask(client, question("Что решили со ставкой?"))
 
     events = parse_events(response.text)
     names = [name for name, _ in events]
@@ -149,7 +157,7 @@ async def test_when_every_material_is_refused_answer_says_so(client, db, fake_mo
     source_id = await add_source(db)
     news_id = await add_news(db, source_id, "Спорная заметка про ставку", ["finance"])
 
-    response = await client.post(CHAT_URL, json=question("Что со ставкой?"))
+    response = await ask(client, question("Что со ставкой?"))
 
     events = parse_events(response.text)
     assert [name for name, _ in events] == ["sources", "status", "delta", "done"]
@@ -183,7 +191,7 @@ async def test_marked_articles_go_to_model_in_order(client, db, fake_model):
     first = await add_news(db, source_id, "Банк России сохранил ставку", ["finance"], content="Ставка 16%. " * 30)
     second = await add_news(db, source_id, "Минфин разместил ОФЗ", ["finance"], content="Выпуск ОФЗ. " * 30)
 
-    response = await client.post(CHAT_URL, json={**question("Как связаны эти новости?"), "article_ids": [second, first]})
+    response = await ask(client, {**question("Как связаны эти новости?"), "article_ids": [second, first]})
 
     events = parse_events(response.text)
     assert [source["id"] for source in events[0][1]] == [second, first]
@@ -193,6 +201,6 @@ async def test_marked_articles_go_to_model_in_order(client, db, fake_model):
 
 
 async def test_more_than_three_marked_articles_is_422(client):
-    response = await client.post(CHAT_URL, json={**question("Что общего?"), "article_ids": [1, 2, 3, 4]})
+    response = await ask(client, {**question("Что общего?"), "article_ids": [1, 2, 3, 4]})
 
     assert response.status_code == 422

@@ -30,6 +30,24 @@ class UnauthorizedError(AppError):
     headers = {"WWW-Authenticate": "Bearer"}
 
 
+class InviteRequiredError(AppError):
+    status_code = 403
+    code = "invite_required"
+    default_message = "Регистрация по приглашению: введите код, который выдал администратор."
+    default_field = "invite_code"
+
+
+class TooManyRequestsError(AppError):
+    status_code = 429
+    code = "too_many_requests"
+    default_message = "Слишком много вопросов подряд. Попробуйте немного позже."
+
+    def __init__(self, message: str | None = None, retry_after: int | None = None):
+        super().__init__(message)
+        if retry_after:
+            self.headers = {"Retry-After": str(retry_after)}
+
+
 class InvalidCredentialsError(AppError):
     status_code = 401
     code = "invalid_credentials"

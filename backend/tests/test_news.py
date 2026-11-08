@@ -429,8 +429,9 @@ async def test_digest_points_refer_to_existing_articles_and_are_cached(client, d
     await add_news(db, source_id, "Решение по ставке", ["finance"], days_ago=0, score=9, score_local=9)
     await add_news(db, source_id, "Завод в Екатеринбурге", ["metals"], days_ago=0, score=4, score_local=7, regions=["66"])
     params = {**UTC, "date_from": utc_day(), "date_to": utc_day()}
+    headers = await register(client)
 
-    data = (await client.get("/api/news/digest", params=params)).json()
+    data = (await client.get("/api/news/digest", params=params, headers=headers)).json()
 
     assert data["available"] is True
     assert [article["title"] for article in data["articles"]] == ["Решение по ставке", "Завод в Екатеринбурге"]
@@ -440,7 +441,7 @@ async def test_digest_points_refer_to_existing_articles_and_are_cached(client, d
     assert data["region"] == {"code": "66", "name": "Свердловская область"}
     assert "[2] Завод в Екатеринбурге" in digest_model[0]["messages"][1]["content"]
 
-    await client.get("/api/news/digest", params=params)
+    await client.get("/api/news/digest", params=params, headers=headers)
     assert len(digest_model) == 1
 
 
@@ -455,7 +456,8 @@ async def test_digest_without_model_has_articles_only(client, db, monkeypatch):
     source_id = await add_source(db)
     await add_news(db, source_id, "Решение по ставке", ["finance"], days_ago=0, score=9)
 
-    data = (await client.get("/api/news/digest", params={**UTC, "date_from": utc_day(), "date_to": utc_day()})).json()
+    data = (await client.get("/api/news/digest", params={**UTC, "date_from": utc_day(), "date_to": utc_day()},
+                             headers=await register(client))).json()
 
     assert data["available"] is False and data["main"] == [] and len(data["articles"]) == 1
 

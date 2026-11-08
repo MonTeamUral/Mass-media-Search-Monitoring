@@ -30,6 +30,16 @@ class Credentials(BaseModel):
         return value.lower()
 
 
+class Registration(Credentials):
+    invite_code: str | None = Field(
+        None, max_length=100, description="Код приглашения: нужен, если регистрация по приглашению"
+    )
+
+
+class RegistrationInfo(BaseModel):
+    invite_required: bool = Field(description="Регистрация только по коду приглашения от администратора")
+
+
 class User(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -465,7 +475,7 @@ class ChatRequest(BaseModel):
 
 ErrorCode = Literal[
     "validation_error", "email_taken", "invalid_credentials", "unauthorized", "not_found", "unknown_industry",
-    "embedder_unavailable", "storage_unavailable",
+    "embedder_unavailable", "storage_unavailable", "invite_required", "too_many_requests",
 ]
 
 
