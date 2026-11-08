@@ -154,6 +154,10 @@ services:
       S3_SECRET_ACCESS_KEY: ${S3_BACKEND_SECRET_ACCESS_KEY:-}
       # адрес Telegram-бота для кнопки «Подключить» в кабинете; пусто – кнопки нет
       TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
+      # модель для ассистента и сводки: шлюз в формате OpenAI (LiteLLM с GigaChat)
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
     depends_on:
       migrations:
         condition: service_completed_successfully
@@ -174,6 +178,15 @@ services:
       GIGACHAT_MODEL: ${GIGACHAT_MODEL}
       GIGACHAT_MAX_CONCURRENCY: ${GIGACHAT_MAX_CONCURRENCY}
       GIGACHAT_CA_BUNDLE_FILE: /certs/russian_trusted_root_ca.crt
+      # gigachat – напрямую по GIGACHAT_CREDENTIALS, openai – через шлюз LLM_BASE_URL
+      LLM_PROVIDER: ${LLM_PROVIDER:-gigachat}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      # ограничитель запросов к модели (ai-worker/app/gate.py): шлюз банит по IP за частые запросы
+      LLM_RPM: ${LLM_RPM:-6}
+      LLM_DAILY_LIMIT: ${LLM_DAILY_LIMIT:-0}
+      SUMMARY_CHECK: ${SUMMARY_CHECK:-true}
       EMBEDDINGS_URL: http://embedder:80/v1/embeddings
       EMBEDDINGS_MODEL: deepvk/USER-bge-m3
       EMBEDDINGS_DIM: "1024"
