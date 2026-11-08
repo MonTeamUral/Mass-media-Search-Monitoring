@@ -154,6 +154,9 @@ services:
       S3_SECRET_ACCESS_KEY: ${S3_BACKEND_SECRET_ACCESS_KEY:-}
       # адрес Telegram-бота для кнопки «Подключить» в кабинете; пусто – кнопки нет
       TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
+      # регистрация по коду приглашения (пусто – открыта) и вопросов ассистенту на пользователя в час
+      REGISTRATION_CODE: ${REGISTRATION_CODE:-}
+      ASSISTANT_PER_HOUR: ${ASSISTANT_PER_HOUR:-30}
       # модель для ассистента и сводки: шлюз в формате OpenAI (LiteLLM с GigaChat)
       LLM_BASE_URL: ${LLM_BASE_URL:-}
       LLM_API_KEY: ${LLM_API_KEY:-}
