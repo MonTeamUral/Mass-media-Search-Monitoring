@@ -53,13 +53,13 @@ async def test_revoked_key_falls_back_with_notice():
 
 
 async def test_digest_falls_back_to_yesterday_and_past_day():
-    svc, api, store = service([Chat(1)])
+    svc, api, store = service([Chat(1, api_token=GOOD_KEY, user_id=1)])
     api.digests = [{"available": False, "articles": []},
                    {"available": True, "main": [{"text": "Вывод", "refs": [1]}], "region": None,
                     "articles": [{"n": 1, "id": 1, "title": "Статья", "source": "РБК", "url": "https://r.test"}]}]
     parts = await svc.digest(store.chats[1])
     assert "Сводка за 6 ноября" in parts[0] and "Сегодня статей пока нет" in parts[0]
-    assert [call[2]["date_from"] for call in api.calls] == ["2026-11-07", "2026-11-06"]
+    assert [call[2]["date_from"] for call in api.calls if call[0] == "digest"] == ["2026-11-07", "2026-11-06"]
 
     await svc.digest(store.chats[1], day=date(2026, 11, 3))
     assert (api.calls[-1][2]["date_from"], api.calls[-1][2]["date_to"]) == ("2026-11-03", "2026-11-03")
@@ -128,7 +128,7 @@ async def test_home_falls_back_to_yesterday():
 
 
 async def test_article_screens_and_marks_for_question():
-    svc, api, store = service([Chat(1)])
+    svc, api, store = service([Chat(1, api_token=GOOD_KEY, user_id=1)])
     screen = await svc.article(store.chats[1], 5)
     assert "Статья 5" in screen.text and "Темы: цены на топливо" in screen.text
     assert {"ab:5", "as:5", "aq:5", "https://news.test/5", "https://cab.test/#/event/5"} <= set(buttons(screen))
@@ -145,7 +145,7 @@ async def test_article_screens_and_marks_for_question():
 
 
 async def test_answer_keeps_short_history():
-    svc, api, store = service([Chat(1)])
+    svc, api, store = service([Chat(1, api_token=GOOD_KEY, user_id=1)])
     parts = await svc.answer(store.chats[1], "Что с ценами?")
     assert parts[0].startswith("<b>Ответ</b> по статьям [1]")
     assert '1. <a href="https://cab.test/#/event/5">Статья</a> – E1.RU' in parts[0]
@@ -177,3 +177,11 @@ async def test_query_detail_opens_articles():
     screen = await svc.query(store.chats[1], 4, "m")
     assert api.calls[-1][2] == (4, {"region": "66"})
     assert "Бензин подорожал" in screen.text and buttons(screen) == ["a:7"]
+
+
+async def test_ai_needs_cabinet_connection():
+    svc, api, store = service([Chat(1)])
+    assert await svc.answer(store.chats[1], "Что с ценами?") == [texts.NEED_CABINET_AI]
+    assert await svc.digest(store.chats[1]) == [texts.NEED_CABINET_AI]
+    # в API не ходили: без входа он все равно не ответит
+    assert not [call for call in api.calls if call[0] in ("chat", "digest")]

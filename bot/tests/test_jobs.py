@@ -74,12 +74,22 @@ async def test_blocked_bot_forgets_chat():
 
 async def test_morning_digest_once_per_day_at_chosen_hour():
     morning = datetime(2026, 11, 7, 9, 5, tzinfo=TZ)
-    svc, api, store = service([Chat(1, digest_hour=9), Chat(2, digest_hour=10), Chat(3, digest_hour=None)], now=morning)
+    svc, api, store = service([Chat(1, api_token=GOOD_KEY, user_id=1, digest_hour=9), Chat(2, digest_hour=10),
+                               Chat(3, digest_hour=None)], now=morning)
     api.digests = [{"available": True, "region": None, "main": [{"text": "Главное", "refs": [1]}],
                     "articles": [{"n": 1, "id": 1, "title": "Статья", "source": "РБК", "url": "https://r.test"}]}]
     outbox = Outbox()
 
     assert await jobs.send_digests(svc, outbox) == 1
     assert outbox.messages[0][0] == 1 and "Сводка за 6–7 ноября" in outbox.messages[0][1]
-    assert api.calls[0][2]["date_from"] == "2026-11-06"
+    assert [call for call in api.calls if call[0] == "digest"][0][2]["date_from"] == "2026-11-06"
     assert await jobs.send_digests(svc, outbox) == 0
+
+
+async def test_morning_without_cabinet_sends_home():
+    morning = datetime(2026, 11, 7, 9, 5, tzinfo=TZ)
+    svc, api, store = service([Chat(1, digest_hour=9)], now=morning)
+    outbox = Outbox()
+    assert await jobs.send_digests(svc, outbox) == 1
+    assert "Главное за" in outbox.messages[0][1]
+    assert not [call for call in api.calls if call[0] == "digest"]
