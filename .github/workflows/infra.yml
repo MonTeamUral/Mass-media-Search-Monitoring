@@ -34,6 +34,16 @@ jobs:
           docker compose config -q
           docker compose --profile app config -q
           docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile app config -q
+          SITE_ADDRESS=example.com docker compose -f docker-compose.yml -f docker-compose.prod.yml \
+            -f docker-compose.home.yml --profile app config -q
+
+      - name: Проверить Caddyfile домашнего сервера (домен и IP-адрес)
+        run: |
+          for site in example.com 203.0.113.10; do
+            docker run --rm -e SITE_ADDRESS=$site -e ACME_PROFILE=shortlived \
+              -v "$PWD/infra/caddy/Caddyfile.home:/etc/caddy/Caddyfile:ro" caddy:2.11-alpine \
+              caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+          done
 
       - name: Поднять инфраструктуру
         run: |

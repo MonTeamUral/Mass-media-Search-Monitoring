@@ -7,12 +7,14 @@ docker-compose.yml           все сервисы; инфраструктура
 docker-compose.override.yml  локальная разработка: открывает порты на 127.0.0.1
 docker-compose.prod.yml      сервер: Caddy на порту 80 и ежедневный бэкап базы
 docker-compose.lan.yml       сервер, по желанию: база, панель RabbitMQ и Swagger эмбеддингов в локальную сеть
+docker-compose.home.yml      домашний сервер: HTTPS на портах 80 и 443 (поверх prod, HOME_SERVER.md)
 .env.example                 все переменные окружения, копируется в .env
 db/migrations/               SQL-миграции, применяются автоматически при старте
 infra/rabbitmq/init.sh       очереди и пользователи RabbitMQ, запускается автоматически
 infra/garage/                конфиг Garage и разовая инициализация
 infra/check.sh               проверка всей инфраструктуры
 infra/caddy/Caddyfile        маршруты: /api и /mcp → backend, остальное → web
+infra/caddy/Caddyfile.home   те же маршруты по HTTPS для домашнего сервера
 infra/certs/                 корневой сертификат Минцифры для GigaChat
 ```
 
@@ -108,6 +110,10 @@ GigaChat используется в ai-worker для выжимки и опре
 без @ – в `TELEGRAM_BOT_USERNAME`: по нему кабинет показывает кнопку «Подключить Telegram». Бот ходит в REST API
 backend и в Telegram (api.telegram.org); если сервер не достает до Telegram, нужен прокси в `TELEGRAM_PROXY`.
 Без токена контейнер не падает, а пишет в лог, что бот не запущен. Подробно – `bot/README.md`.
+
+## Домашний сервер
+
+Кабинет из интернета по HTTPS с домашнего компьютера (Windows и Docker Desktop): `docker-compose.home.yml` поверх `docker-compose.prod.yml`, `infra/caddy/Caddyfile.home` с сертификатом Let's Encrypt на домен или на IP-адрес. Пошагово, вместе с роутером и брандмауэром Windows, – в [HOME_SERVER.md](HOME_SERVER.md).
 
 ## Сервер
 
