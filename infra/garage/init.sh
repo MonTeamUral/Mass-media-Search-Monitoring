@@ -3,6 +3,8 @@
 # Запуск из корня репозитория: ./infra/garage/init.sh
 # Повторный запуск безопасен: уже сделанные шаги пропускаются.
 set -euo pipefail
+# Git Bash на Windows превращает пути вида /garage в пути Windows, и команды внутри контейнеров не находятся
+export MSYS_NO_PATHCONV=1
 
 cd "$(dirname "$0")/../.."
 set -a

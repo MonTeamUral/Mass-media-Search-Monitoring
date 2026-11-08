@@ -5,6 +5,8 @@
 #   ./infra/check.sh local   локально (docker-compose.yml + override)
 # Код выхода 0 — все проверки прошли.
 set -uo pipefail
+# Git Bash на Windows превращает пути вида /garage в пути Windows, и команды внутри контейнеров не находятся
+export MSYS_NO_PATHCONV=1
 
 cd "$(dirname "$0")/.."
 set -a
