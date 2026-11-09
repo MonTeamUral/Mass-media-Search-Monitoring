@@ -1,7 +1,8 @@
 """Аналитическая сводка за период (#30, п.3 и 13): выводы модели по самым важным статьям.
 
-Backend отбирает статьи – главное по приоритету для меня, главное в моем регионе и по стране – и темы, по которым
-статей стало больше, нумерует статьи и просит модель написать выводы со ссылками на номера. Ответ строго по
+Backend отбирает статьи – главное по приоритету для меня, статьи по моей текущей задаче, главное в моем регионе
+и по стране – и темы, по которым статей стало больше, нумерует статьи и просит модель написать выводы со ссылками
+на номера. По задаче из личного кабинета модель пишет отдельный раздел. Ответ строго по
 JSON-схеме, ссылки на несуществующие номера отбрасываются. Модель – та же, что у ассистента (LLM_BASE_URL,
 LLM_MODEL, LLM_API_KEY): локальная или шлюз GigaChat, смотря что задано в настройках.
 
@@ -22,30 +23,34 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.models import Region
-from app.services.news_feed import FeedFilter, Viewer, key_news, weekly_trends
+from app.services.news_feed import FeedFilter, Viewer, key_news, task_news, weekly_trends
 
 logger = logging.getLogger(__name__)
 
-# сколько статей каждого блока идет модели: всего до 14, повторы убираются
+# сколько статей каждого блока идет модели: всего до 20, повторы убираются
 KEY_ARTICLES = 8
+TASK_ARTICLES = 6
 REGION_ARTICLES = 4
 COUNTRY_ARTICLES = 4
 TREND_TOPICS = 5
 ARTICLE_CHARS = 500
 # сколько пунктов каждого раздела и ссылок у пункта оставлять
-LIMITS = {"main": 5, "region": 3, "trends": 3, "watch": 3}
+LIMITS = {"main": 5, "task": 3, "region": 3, "trends": 3, "watch": 3}
 MAX_REFS = 3
 
-PROMPT = """Ты аналитик министерства экономики. Тебе дают самые важные статьи за период с номерами в квадратных
-скобках, их приоритет (от 1 до 10) для региона пользователя и для всей страны, и темы, по которым статей за неделю
-стало больше. Напиши аналитическую сводку для руководителя строго по фактам этих статей.
+PROMPT = """Ты аналитик органа власти. Тебе дают текущую задачу пользователя, самые важные статьи за период
+с номерами в квадратных скобках, их приоритет (от 1 до 10) для региона пользователя и для всей страны, и темы,
+по которым статей за неделю стало больше. Напиши аналитическую сводку для руководителя строго по фактам этих статей.
 
-Каждый пункт – одно-два предложения: вывод, а не пересказ заголовка. Что произошло и что это значит для экономики
-страны или региона, для бизнеса или жителей. Не добавляй цифры, даты, названия и события, которых нет в статьях.
+Каждый пункт – одно-два предложения: вывод, а не пересказ заголовка. Что произошло и что это значит для страны
+или региона, для бизнеса или жителей. Не добавляй цифры, даты, названия и события, которых нет в статьях.
 Не пиши о приоритете и баллах: они нужны только, чтобы понять, что важнее.
 В refs укажи номера статей, на которых основан пункт (от 1 до 3 номеров).
 
 main – от 3 до 5 главных выводов периода, самые важные первыми.
+task – до 3 пунктов о том, что в статьях важно для текущей задачи пользователя: что происходит по ее теме и что
+из этого следует для задачи. Статьи по задаче помечены «по задаче». Если задача не задана или по ней в статьях
+ничего нет, пустой список.
 region – до 3 пунктов о регионе пользователя ({region}); если о нем в статьях ничего важного нет, пустой список.
 trends – до 3 пунктов о темах, по которым статей стало больше: что за этим стоит; если тем нет, пустой список.
 watch – от 1 до 3 пунктов: на что обратить внимание в ближайшее время (решения, которые вступят в силу, риски,
@@ -71,13 +76,15 @@ _locks: dict[tuple, asyncio.Lock] = {}
 
 def cache_key(feed: FeedFilter, viewer: Viewer) -> tuple:
     return (feed.date_from, feed.date_to, feed.utc_offset, tuple(sorted(feed.topic_ids)), viewer.region,
-            tuple(sorted(viewer.hidden_sources)))
+            tuple(sorted(viewer.hidden_sources)), viewer.task)
 
 
-async def gather(db: AsyncSession, feed: FeedFilter, viewer: Viewer) -> tuple[list[dict], list[dict]]:
-    """Статьи для сводки (главное, мой регион, страна – без повторов) и растущие темы."""
+async def gather(db: AsyncSession, feed: FeedFilter, viewer: Viewer) -> tuple[list[dict], list[dict], set[int]]:
+    """Статьи для сводки (главное, по задаче, мой регион, страна – без повторов), растущие темы и id статей по задаче."""
+    task_block = await task_news(db, feed, viewer, TASK_ARTICLES)
     blocks = [
         await key_news(db, feed, viewer, KEY_ARTICLES),
+        task_block,
         await key_news(db, feed, viewer, REGION_ARTICLES, only_region=True),
         await key_news(db, feed, viewer, COUNTRY_ARTICLES, general=True),
     ]
@@ -88,20 +95,23 @@ async def gather(db: AsyncSession, feed: FeedFilter, viewer: Viewer) -> tuple[li
                 seen.add(item["id"])
                 articles.append(item)
     trends = (await weekly_trends(db, viewer))[:TREND_TOPICS]
-    return articles, trends
+    return articles, trends, {item["id"] for item in task_block}
 
 
 def model_request(articles: list[dict], trends: list[dict], region: str, period: str,
-                  region_names: dict[str, str]) -> str:
-    parts = [f"Период: {period}. Регион пользователя: {region}.", "Статьи:"]
+                  region_names: dict[str, str], task: str = "", task_ids: set[int] | frozenset = frozenset()) -> str:
+    parts = [f"Период: {period}. Регион пользователя: {region}.",
+             f"Текущая задача пользователя: «{task}»." if task else "Текущая задача пользователя не задана.",
+             "Статьи:"]
     for n, item in enumerate(articles, 1):
         regions = ", ".join(region_names.get(code, code) for code in item["regions"]) or "без региона"
         abroad = "; за рубежом" if item.get("abroad") in ("only", "affects_russia") else ""
+        for_task = "; по задаче" if item["id"] in task_ids else ""
         text = (item.get("summary") or item.get("excerpt") or "")[:ARTICLE_CHARS]
         parts.append(
             f"[{n}] {item['title']} ({item['source']}, {item['published_at']:%d.%m.%Y}; приоритет для региона "
             f"{item.get('my_priority_score') or '–'}, для страны {item.get('priority_score') or '–'}; "
-            f"регионы: {regions}{abroad})\n{text}"
+            f"регионы: {regions}{abroad}{for_task})\n{text}"
         )
     if trends:
         parts.append("Темы, по которым статей за неделю стало больше: " + "; ".join(
@@ -155,19 +165,21 @@ def period_label(feed: FeedFilter) -> str:
 
 
 async def build(db: AsyncSession, feed: FeedFilter, viewer: Viewer) -> dict[str, Any]:
-    articles, trends = await gather(db, feed, viewer)
+    articles, trends, task_ids = await gather(db, feed, viewer)
     region = await db.get(Region, viewer.region)
     region_name = region.name if region else viewer.region
     codes = {code for item in articles for code in item["regions"]}
     names = dict((await db.execute(select(Region.code, Region.name).where(Region.code.in_(codes)))).all()) if codes else {}
     points = None
     if articles:
-        content = model_request(articles, trends, region_name, period_label(feed), names)
+        content = model_request(articles, trends, region_name, period_label(feed), names, viewer.task, task_ids)
         points = clean(await ask_model(content, region_name), len(articles))
     empty = {name: [] for name in LIMITS}
+    renamed = {"region": "region_points", "task": "task_points"}
     return {
         "generated_at": datetime.now(timezone.utc),
         "region": {"code": region.code, "name": region.name} if region else None,
+        "task": viewer.task or None,
         "available": points is not None,
         "articles": [
             {"n": n, "id": item["id"], "title": item["title"], "source": item["source"], "url": item["url"],
@@ -175,7 +187,7 @@ async def build(db: AsyncSession, feed: FeedFilter, viewer: Viewer) -> dict[str,
              "my_priority_score": item["my_priority_score"]}
             for n, item in enumerate(articles, 1)
         ],
-        **{("region_points" if name == "region" else name): value for name, value in (points or empty).items()},
+        **{renamed.get(name, name): value for name, value in (points or empty).items()},
     }
 
 

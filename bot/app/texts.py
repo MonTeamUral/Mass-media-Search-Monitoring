@@ -154,7 +154,8 @@ def more_alerts(count: int) -> str:
     return f"И еще важных новостей: {count}. Все – по кнопке «{BTN_HOME}» → «Важное сегодня»."
 
 
-DIGEST_SECTIONS = [("main", "Главное"), ("region_points", None), ("trends", "Тенденции"),
+DIGEST_SECTIONS = [("main", "Главное"), ("task_points", "Для вашей задачи"), ("region_points", None),
+                   ("trends", "Тенденции"),
                    ("watch", "На что обратить внимание")]
 
 

@@ -9,7 +9,7 @@ from app.db import DbSession
 from app.deps import CurrentUser
 from app.errors import TooManyRequestsError, responses
 from app.schemas import ChatRequest
-from app.services.assistant import find_articles, stream_answer
+from app.services.assistant import find_articles, load_profile, stream_answer
 from app.services.embeddings import Embeddings
 
 router = APIRouter(prefix="/api/assistant", tags=["assistant"])
@@ -51,10 +51,12 @@ def check_limit(user_id: int, now: float | None = None) -> None:
 async def chat(data: ChatRequest, db: DbSession, embeddings: Embeddings, user: CurrentUser):
     # только после входа и не больше assistant_per_hour вопросов в час: модель дорогая
     check_limit(user.id)
+    # задача и регион из личного кабинета: модель учитывает их, вопрос о задаче ищется по ее тексту
+    profile = await load_profile(db, user.id)
     # статьи ищутся до начала потока, чтобы ошибку поиска можно было вернуть обычным ответом
-    articles = await find_articles(db, embeddings, data)
+    articles = await find_articles(db, embeddings, data, profile)
     return StreamingResponse(
-        stream_answer(data, articles),
+        stream_answer(data, articles, profile),
         media_type="text/event-stream",
         # Caddy и nginx не должны копить ответ, иначе текст появится только в конце
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},

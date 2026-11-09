@@ -9,6 +9,10 @@
 Приоритет – баллы 1–10, их считает ai-worker (ai-worker/app/priority.py): общий (priority_score) и для
 региона статьи (priority_score_local). Приоритет для меня – балл для региона, если регион пользователя есть
 среди регионов статьи, иначе общий (#30, п.10).
+
+Текущая задача пользователя из личного кабинета хранится вместе с вектором (user_config.task_embedding).
+Статьи по задаче – статьи периода, близкие к ней по смыслу: на главной они идут отдельным блоком, в сводке ИИ
+по ним пишется свой раздел.
 """
 
 from dataclasses import dataclass, field
@@ -32,6 +36,10 @@ TRENDS_LIMIT = 10
 # сколько прошлых дней со статьями показывать в архиве сводок и как далеко назад их искать
 ARCHIVE_DAYS = 3
 ARCHIVE_LOOKBACK_DAYS = 30
+# Статья по задаче – близость к вектору задачи от этого порога. Проверено 9 ноября на задаче о топливном
+# кризисе и атаках на НПЗ: от 0,5 за неделю нашлось 25 статей, все о топливе и НПЗ; ниже идут общие сводки
+# об атаках дронов и прочее
+TASK_RELEVANCE_MIN = 0.5
 
 # Картинка, которая стоит у многих статей, – заглушка сайта для статей без фото: у URA.RU это логотип на синем
 # фоне, он был у 67 статей из 851. По адресу ее не отличить от фото, поэтому такая картинка не отдается.
@@ -74,18 +82,33 @@ LIST_COLUMNS = (
 
 @dataclass
 class Viewer:
-    """Кто смотрит: его регион (для приоритета для меня) и скрытые им источники."""
+    """Кто смотрит: его регион (для приоритета для меня), скрытые им источники и текущая задача с ее вектором."""
     region: str
     hidden_sources: list[int] = field(default_factory=list)
     user_id: int | None = None
+    task: str = ""
+    task_embedding: list[float] | None = None
 
 
 async def load_viewer(db: AsyncSession, user_id: int | None) -> Viewer:
     if user_id is None:
         return Viewer(region=settings.default_region)
-    region = await db.scalar(select(UserConfig.region_code).where(UserConfig.user_id == user_id))
+    config = (
+        await db.execute(
+            select(UserConfig.region_code, UserConfig.task_text, UserConfig.task_embedding)
+            .where(UserConfig.user_id == user_id)
+        )
+    ).first()
     hidden = (await db.scalars(select(UserHiddenSource.source_id).where(UserHiddenSource.user_id == user_id))).all()
-    return Viewer(region=region or settings.default_region, hidden_sources=list(hidden), user_id=user_id)
+    region, task, task_embedding = config if config else (None, "", None)
+    return Viewer(
+        region=region or settings.default_region,
+        hidden_sources=list(hidden),
+        user_id=user_id,
+        task=task or "",
+        # вектора нет, если при сохранении задачи embedder был недоступен: тогда статей по задаче не будет
+        task_embedding=list(task_embedding) if task_embedding is not None else None,
+    )
 
 
 def my_score(region: str):
@@ -297,6 +320,8 @@ async def overview(db: AsyncSession, feed: FeedFilter, viewer: Viewer, key_event
         "total": total,
         "high": high,
         "region": {"code": region.code, "name": region.name} if region else None,
+        "task": viewer.task or None,
+        "task_events": await task_news(db, feed, viewer, key_events),
         "key_events": await key_news(db, feed, viewer, key_events),
         "region_events": await key_news(db, feed, viewer, key_events, only_region=True),
         "country_events": await key_news(db, feed, viewer, key_events, general=True),
@@ -335,6 +360,20 @@ async def key_news(db: AsyncSession, feed: FeedFilter, viewer: Viewer, limit: in
         .limit(limit)
     )
     return await attach_topics(db, rows(result))
+
+
+async def task_news(db: AsyncSession, feed: FeedFilter, viewer: Viewer, limit: int) -> list[dict]:
+    """Статьи периода по текущей задаче пользователя: близость к ней от TASK_RELEVANCE_MIN, самые близкие первыми."""
+    if viewer.task_embedding is None:
+        return []
+    distance = News.embedding.cosine_distance(viewer.task_embedding)
+    stmt = (
+        apply_filter(feed_select(viewer), feed, viewer)
+        .where(News.embedding.is_not(None), distance <= 1 - TASK_RELEVANCE_MIN)
+        .order_by(distance, News.published_at.desc())
+        .limit(limit)
+    )
+    return await attach_topics(db, rows(await db.execute(stmt)))
 
 
 async def top_topics(db: AsyncSession, feed: FeedFilter, viewer: Viewer, limit: int) -> list[dict[str, Any]]:

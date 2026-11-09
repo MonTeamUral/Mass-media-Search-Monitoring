@@ -997,6 +997,17 @@ button.news-map-open { margin-top: 8px; padding: 6px 12px; }
 .digest-head h2 { margin: 0; }
 .digest-section + .digest-section { margin-top: 12px; }
 .digest-title { font-weight: 600; font-size: 0.9375rem; margin-bottom: 4px; }
+/* текущая задача из кабинета: на главной над статьями по ней и в шапке ассистента, длинная обрезается */
+.task-note {
+  margin: -6px 0 12px;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: pre-line;
+}
+.page-head .task-note { margin: 6px 0 0; }
+.msg-task { margin-top: 8px; }
 .digest-points { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
 .digest-points.digest-main { font-size: 1.0625rem; }
 .digest-ref {

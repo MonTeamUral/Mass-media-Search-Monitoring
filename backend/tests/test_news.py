@@ -112,6 +112,23 @@ async def test_news_list_wrong_period_is_422(client):
     assert error["message"].startswith("Начало периода позже конца")
 
 
+async def test_overview_has_news_by_task(client, db):
+    source_id = await add_source(db)
+    oil = await add_news(db, source_id, "Пожар на нефтебазе", ["oil_gas"], days_ago=0)
+    await add_news(db, source_id, "Банк сохранил ставку", ["finance"], days_ago=0)
+    headers = await register(client, "overview-task@example.ru")
+    await set_focus(client, headers, None, "Нефть и топливо")
+    params = {**UTC, "date_from": utc_day(), "date_to": utc_day()}
+
+    overview = (await client.get("/api/news/overview", params=params, headers=headers)).json()
+
+    assert overview["task"] == "Нефть и топливо"
+    # статья о ставке далека от задачи и в блок не попадает
+    assert [item["id"] for item in overview["task_events"]] == [oil]
+    anonymous = (await client.get("/api/news/overview", params=params)).json()
+    assert anonymous["task"] is None and anonymous["task_events"] == []
+
+
 async def test_overview_for_home(client, db):
     source_id = await add_source(db)
     high = await add_news(db, source_id, "Решение по ставке", ["finance"], days_ago=0, priority="high")
@@ -411,6 +428,7 @@ def digest_model(monkeypatch):
     calls = []
     answer = {"main": [{"text": "Решение по ставке сохраняет дорогие кредиты.", "refs": [1, 99]},
                        {"text": "  ", "refs": [1]}],
+              "task": [{"text": "По топливу важен пожар на нефтебазе.", "refs": [2]}],
               "region": [{"text": "Для области важен завод.", "refs": [2]}], "trends": [], "watch": []}
 
     def handler(request):
@@ -443,6 +461,25 @@ async def test_digest_points_refer_to_existing_articles_and_are_cached(client, d
 
     await client.get("/api/news/digest", params=params, headers=headers)
     assert len(digest_model) == 1
+
+
+async def test_digest_has_section_for_task(client, db, digest_model):
+    source_id = await add_source(db)
+    await add_news(db, source_id, "Решение по ставке", ["finance"], days_ago=0, score=9)
+    await add_news(db, source_id, "Пожар на нефтебазе", ["oil_gas"], days_ago=0, score=3)
+    headers = await register(client, "digest-task@example.ru")
+    await set_focus(client, headers, None, "Нефть и топливо в регионе")
+    params = {**UTC, "date_from": utc_day(), "date_to": utc_day()}
+
+    data = (await client.get("/api/news/digest", params=params, headers=headers)).json()
+
+    assert data["task"] == "Нефть и топливо в регионе"
+    assert data["task_points"] == [{"text": "По топливу важен пожар на нефтебазе.", "refs": [2]}]
+    content = digest_model[0]["messages"][1]["content"]
+    assert "Текущая задача пользователя: «Нефть и топливо в регионе»." in content
+    # статья по задаче помечена для модели
+    assert "[2] Пожар на нефтебазе" in content and "; по задаче)" in content
+    assert "[1] Решение по ставке" in content and content.count("; по задаче)") == 1
 
 
 async def test_digest_without_model_has_articles_only(client, db, monkeypatch):

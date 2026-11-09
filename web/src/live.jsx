@@ -147,7 +147,8 @@ export async function fetchNews(filter, industries) {
   return { events: page.items.map((item) => toEvent(item, industries)), total: page.total };
 }
 
-// сводка для главной: счетчики, ключевые события, главное в моем регионе и по стране, тенденции и прошлые дни
+// сводка для главной: счетчики, статьи по моей задаче, ключевые события, главное в моем регионе и по стране,
+// тенденции и прошлые дни
 export async function fetchOverview(filter, industries) {
   const data = await api(`/news/overview?${feedQuery(filter)}`);
   const events = (items) => items.map((item) => toEvent(item, industries));
@@ -155,6 +156,8 @@ export async function fetchOverview(filter, industries) {
     total: data.total,
     high: data.high,
     region: data.region,
+    task: data.task,
+    taskEvents: events(data.task_events),
     keyEvents: events(data.key_events),
     regionEvents: events(data.region_events),
     countryEvents: events(data.country_events),
@@ -182,9 +185,11 @@ export async function fetchDigest(filter) {
     available: data.available,
     generatedAt: new Date(data.generated_at),
     region: data.region,
+    task: data.task,
     articles: data.articles,
     sections: [
       { id: 'main', title: 'Главное', points: points(data.main) },
+      { id: 'task', title: 'Для вашей задачи', points: points(data.task_points) },
       { id: 'region', title: data.region ? `Для региона: ${data.region.name}` : 'Для региона', points: points(data.region_points) },
       { id: 'trends', title: 'Тенденции', points: points(data.trends) },
       { id: 'watch', title: 'На что обратить внимание', points: points(data.watch) },

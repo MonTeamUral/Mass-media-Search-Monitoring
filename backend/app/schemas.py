@@ -248,9 +248,11 @@ class DigestArticle(BaseModel):
 class NewsDigest(BaseModel):
     generated_at: datetime = Field(description="Когда составлена сводка: она хранится в кэше до получаса")
     region: RegionRef | None = Field(description="Мой регион, для которого написан раздел region")
+    task: str | None = Field(description="Моя текущая задача, для которой написан раздел task_points; null – не задана")
     available: bool = Field(description="Модель составила выводы; false – не ответила, есть только статьи")
     articles: list[DigestArticle] = Field(description="Статьи, по которым написана сводка")
     main: list[DigestPoint] = Field(description="Главные выводы периода, самые важные первыми")
+    task_points: list[DigestPoint] = Field(description="Что в статьях периода важно для моей текущей задачи")
     region_points: list[DigestPoint] = Field(description="Что важно для моего региона")
     trends: list[DigestPoint] = Field(description="Тенденции: что стоит за растущими темами")
     watch: list[DigestPoint] = Field(description="На что обратить внимание в ближайшее время")
@@ -278,6 +280,9 @@ class NewsOverview(BaseModel):
     total: int = Field(description="Статей за период")
     high: int = Field(description="Из них важных: приоритет для меня от 7")
     region: RegionRef | None = Field(description="Мой регион, для которого считается приоритет для меня")
+    task: str | None = Field(description="Моя текущая задача из личного кабинета; null – не задана или вход не выполнен")
+    task_events: list[NewsItem] = Field(description="Статьи периода по моей задаче: близкие к ней по смыслу, "
+                                        "самые близкие первыми")
     key_events: list[NewsItem] = Field(description="По приоритету для меня, при равенстве новые выше")
     region_events: list[NewsItem] = Field(description="Главное в моем регионе")
     country_events: list[NewsItem] = Field(description="Главное по стране: по общему приоритету, без зарубежья")
