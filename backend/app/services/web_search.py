@@ -51,6 +51,7 @@ OFFICIAL_DOMAINS = {
     "gov.ru",  # федеральные органы власти: minfin.gov.ru, economy.gov.ru, rosstat.gov.ru, nalog.gov.ru и другие
     "cbr.ru", "government.ru", "kremlin.ru", "fedstat.ru", "gks.ru",
     "midural.ru",  # правительство Свердловской области и его министерства
+    "khogov.ru",  # губернатор и правительство Херсонской области
     "moex.com", "spbexchange.ru",
 }
 MEDIA_DOMAINS = {
@@ -58,6 +59,16 @@ MEDIA_DOMAINS = {
     "forbes.ru", "frankmedia.ru", "banki.ru", "finmarket.ru", "expert.ru", "bfm.ru", "lenta.ru", "gazeta.ru",
     "e1.ru", "74.ru", "72.ru", "59.ru", "ufa1.ru", "ngs.ru", "ura.news", "ura.ru", "znak.com", "dk.ru",
     "fontanka.ru", "cnews.ru", "pnp.ru", "vesti.ru", "interfax-russia.ru", "uralpress.ru",
+    # региональные СМИ из источников сбора: свой источник в каждом регионе (миграция 20261109000001)
+    "ngs22.ru", "ngs24.ru", "ngs42.ru", "ngs55.ru", "ngs70.ru", "14.ru", "116.ru", "izh1.ru", "93.ru", "26.ru", "29.ru",
+    "v1.ru", "35.ru", "ircity.ru", "43.ru", "45.ru", "48.ru", "51.ru", "nn.ru", "53.ru", "56.ru", "60.ru", "161.ru",
+    "ya62.ru", "63.ru", "164.ru", "68.ru", "71.ru", "chita.ru", "76.ru", "msk1.ru", "86.ru", "89.ru",
+    "sovetskaya-adygeya.ru", "ulanmedia.ru", "riadagestan.ru", "kbpravda.ru", "riakalm.ru", "denresp.ru",
+    "ptzgovorit.ru", "komiinform.ru", "pg12.ru", "izvmor.ru", "alaniatv.ru", "tuvapravda.ru", "abakan-news.ru",
+    "grozny-inform.ru", "pg21.ru", "primamedia.ru", "todaykhv.ru", "portamur.ru", "a24.press", "belpressa.ru",
+    "bryansktoday.ru", "zebra-tv.ru", "riavrn.ru", "ivteleradio.ru", "newkaliningrad.ru", "nikatv.ru", "kamtoday.ru",
+    "k1news.ru", "46tv.ru", "47news.ru", "magadanmedia.ru", "mosregtoday.ru", "orelgrad.ru", "penzavzglyad.ru",
+    "sakhalinmedia.ru", "smolgazeta.ru", "tverlife.ru", "mosaica.ru", "eaomedia.ru", "sevastopol.su",
     # новостные разделы больших порталов: перепечатывают материалы СМИ
     "finance.rambler.ru", "news.rambler.ru", "finance.mail.ru", "news.mail.ru",
 }
