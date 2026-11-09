@@ -1232,7 +1232,7 @@ components:
 
     NewsDigest:
       type: object
-      required: [generated_at, region, available, articles, main, region_points, trends, watch]
+      required: [generated_at, region, task, available, articles, main, task_points, region_points, trends, watch]
       properties:
         generated_at: { type: string, format: date-time, description: Когда составлена сводка – она хранится в кэше до получаса }
         region:
@@ -1240,6 +1240,9 @@ components:
             - $ref: "#/components/schemas/RegionRef"
             - type: "null"
           description: Мой регион, для которого написан раздел region_points
+        task:
+          type: [string, "null"]
+          description: Моя текущая задача, для которой написан раздел task_points; null – не задана
         available: { type: boolean, description: Модель составила выводы; false – не ответила, есть только статьи }
         articles:
           type: array
@@ -1249,6 +1252,10 @@ components:
           type: array
           items: { $ref: "#/components/schemas/DigestPoint" }
           description: Главные выводы периода, самые важные первыми
+        task_points:
+          type: array
+          items: { $ref: "#/components/schemas/DigestPoint" }
+          description: Что в статьях периода важно для моей текущей задачи
         region_points:
           type: array
           items: { $ref: "#/components/schemas/DigestPoint" }
@@ -1288,7 +1295,7 @@ components:
 
     NewsOverview:
       type: object
-      required: [total, high, region, key_events, region_events, country_events, trends, days]
+      required: [total, high, region, task, task_events, key_events, region_events, country_events, trends, days]
       properties:
         total: { type: integer, description: Статей за период }
         high: { type: integer, description: Из них важных – приоритет для меня от 7 }
@@ -1297,6 +1304,13 @@ components:
             - $ref: "#/components/schemas/RegionRef"
             - type: "null"
           description: Мой регион, для которого считается приоритет для меня
+        task:
+          type: [string, "null"]
+          description: Моя текущая задача из личного кабинета; null – не задана или вход не выполнен
+        task_events:
+          type: array
+          items: { $ref: "#/components/schemas/NewsItem" }
+          description: Статьи периода по моей задаче – близкие к ней по смыслу, самые близкие первыми
         key_events:
           type: array
           items: { $ref: "#/components/schemas/NewsItem" }

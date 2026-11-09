@@ -3,7 +3,7 @@
 
 import { tokenStore } from './client.js';
 
-export async function streamChat({ messages, articleId, articleIds = [], onStatus, onSources, onText, onReset }) {
+export async function streamChat({ messages, articleId, articleIds = [], onStatus, onTask, onSources, onText, onReset }) {
   // вопросы ИИ – только после входа: модель дорогая, а кабинет может быть открыт в интернет
   const token = tokenStore.get();
   const response = await fetch('/api/assistant/chat', {
@@ -40,6 +40,8 @@ export async function streamChat({ messages, articleId, articleIds = [], onStatu
       const data = JSON.parse(block.match(/^data: (.*)$/m)?.[1] ?? '{}');
       // пока ассистент ищет в интернете: «Ищу в интернете: ...»
       if (name === 'status') onStatus(data.text);
+      // статьи подобраны по текущей задаче пользователя из кабинета
+      else if (name === 'task') onTask?.(data.text);
       else if (name === 'sources') onSources(data);
       else if (name === 'delta') onText(data.text);
       // модель сбилась на другой язык: начатый ответ стирается, следом придёт новый

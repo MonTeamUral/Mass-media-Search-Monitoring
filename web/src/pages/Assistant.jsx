@@ -12,7 +12,8 @@ import Icon from '../components/Icon.jsx';
 // в статьях нет ответа, ищет в интернете; про одну статью можно расспросить отдельно, тогда модель видит её целиком.
 // Разговоров может быть много, как вкладок в ChatGPT: к любому можно вернуться.
 // Подсказки для начала разговора берутся из данных за последние дни: самые важные статьи (подсказка сразу
-// отмечает статью), растущие темы и мой регион
+// отмечает статью), растущие темы и мой регион. Если в кабинете указана текущая задача, первая подсказка – о ней:
+// ассистент знает задачу и на вопрос о ней подбирает статьи по ее тексту
 const SUGGEST_DAYS = 3;
 const SUGGESTIONS = 4;
 const SHORT_TITLE = 70;
@@ -178,6 +179,18 @@ export default function Assistant() {
     return () => { cancelled = true; };
   }, [live.version, regionName]);
 
+  // текущая задача из кабинета: null – еще не загружена или вход не выполнен, '' – не указана
+  const [task, setTask] = useState(null);
+  useEffect(() => {
+    if (!user) return undefined;
+    let cancelled = false;
+    api('/focus').then((focus) => !cancelled && setTask(focus.task_text || '')).catch(() => {});
+    return () => { cancelled = true; };
+  }, [user, live.version]);
+  const shownSuggestions = task
+    ? [{ key: 'task', icon: 'spark', text: 'Что нового по моей задаче?', hint: shorten(task) }, ...suggestions].slice(0, SUGGESTIONS)
+    : suggestions;
+
   // сторона и высота списка «@» по месту над полем и под ним: иначе он уходит за край экрана
   useLayoutEffect(() => {
     if (!mention || !form.current) return;
@@ -267,6 +280,7 @@ export default function Assistant() {
           ? [...new Set([...(active.articleId ? [active.articleId] : []), ...articles.map((item) => item.id)])].slice(0, MAX_MARKED)
           : [],
         onStatus: (note) => updateLast(() => ({ note })),
+        onTask: (taskText) => updateLast(() => ({ task: taskText })),
         onSources: (sources) => updateLast(() => ({ sources })),
         onText: (chunk) => updateLast((entry) => ({ content: entry.content + chunk })),
         onReset: () => updateLast(() => ({ content: '' })),
@@ -357,6 +371,13 @@ export default function Assistant() {
             <span className="badge beta">beta</span>
           </div>
           <p>Задайте вопрос по собранным статьям. Можно уточнять и расспрашивать о конкретной статье</p>
+          {task !== null && (
+            <p className="small muted task-note">
+              {task
+                ? <>Учитываю вашу задачу: «{shorten(task)}». <Link to="/cabinet">Изменить</Link></>
+                : <>Укажите текущую задачу в <Link to="/cabinet">кабинете</Link>: ассистент будет подбирать новости под нее.</>}
+            </p>
+          )}
         </div>
         <div className="page-head-side chats-open">
           <button className="btn" onClick={() => setListOpen(true)}>Разговоры ({chats.length})</button>
@@ -406,6 +427,9 @@ export default function Assistant() {
                     <p className="muted">{entry.note || 'Ищу в статьях и пишу ответ...'}</p>
                   )}
                   {entry.status !== 'error' && entry.content && <Answer text={entry.content} sources={entry.sources} />}
+                  {entry.status === 'done' && entry.task && (
+                    <div className="small muted msg-task">Статьи подобраны по вашей задаче: «{shorten(entry.task)}»</div>
+                  )}
                   {entry.status === 'done' && entry.sources.length > 0 && (
                     <div className="msg-sources">
                       <div className="msg-sources-title">Источники</div>
@@ -500,9 +524,9 @@ export default function Assistant() {
               <Icon name="send" />
             </button>
           </form>
-          {messages.length === 0 && suggestions.length > 0 && (
+          {messages.length === 0 && shownSuggestions.length > 0 && (
             <div className="suggest-cards" aria-label="Что можно спросить">
-              {suggestions.map((item) => (
+              {shownSuggestions.map((item) => (
                 <button type="button" className="suggest-card" key={item.key} disabled={busy}
                         onClick={() => ask(item.text, item.articles || [])}>
                   <Icon name={item.icon} />

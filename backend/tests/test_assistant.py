@@ -11,8 +11,9 @@ import re
 import httpx
 import pytest
 
+from app.schemas import ChatRequest
 from app.services import assistant
-from tests.helpers import add_news, add_source, register
+from tests.helpers import add_news, add_source, register, set_focus
 
 CHAT_URL = "/api/assistant/chat"
 _users = itertools.count()
@@ -66,10 +67,10 @@ def fake_model(monkeypatch):
     )
 
     # проверка темы и решение о поиске – отдельные короткие запросы, здесь они не нужны
-    async def on_topic(request, articles):
+    async def on_topic(request, articles, profile=None):
         return True
 
-    async def no_search(request, articles):
+    async def no_search(request, articles, profile=None):
         return ""
 
     monkeypatch.setattr(assistant, "is_on_topic", on_topic)
@@ -171,6 +172,45 @@ def test_topic_check_is_not_limited_to_economy():
     assert "экономическ" not in assistant.SEARCH_PLAN_PROMPT
     assert "только с экономическими" not in assistant.SYSTEM_PROMPT
     assert "экономическ" not in assistant.OFF_TOPIC
+
+
+async def test_question_about_task_finds_articles_by_task(client, db, fake_model):
+    source_id = await add_source(db)
+    oil = await add_news(db, source_id, "Атака на нефтеперерабатывающий завод", ["oil_gas"])
+    await add_news(db, source_id, "Банк сохранил ставку", ["finance"])
+    headers = await register(client, "task-question@example.ru")
+    await set_focus(client, headers, None, "Нефтяной кризис и удары по НПЗ")
+
+    # в словах вопроса искать нечего: статьи ищутся по тексту задачи
+    response = await client.post(CHAT_URL, json=question("Что нового по моей задаче?"), headers=headers)
+
+    events = parse_events(response.text)
+    assert events[0] == ("task", {"text": "Нефтяной кризис и удары по НПЗ"})
+    assert [source["id"] for source in dict(events)["sources"]] == [oil]
+    system = fake_model[0]["messages"][0]
+    assert system["role"] == "system"
+    assert "указал в личном кабинете: «Нефтяной кризис и удары по НПЗ»" in system["content"]
+    assert "Регион пользователя: Свердловская область." in system["content"]
+
+
+async def test_model_knows_when_task_is_not_set(client, db, fake_model):
+    source_id = await add_source(db, "Банк России", trust="official")
+    await add_news(db, source_id, "Банк России сохранил ключевую ставку", ["finance"])
+
+    response = await ask(client, question("Что по ставке для моей задачи?"))
+
+    assert "task" not in [name for name, _ in parse_events(response.text)]
+    assert "задачу пользователь в личном кабинете не указал" in fake_model[0]["messages"][0]["content"]
+
+
+def test_task_is_shown_to_topic_check_and_search_plan():
+    request = ChatRequest(messages=[{"role": "user", "content": "Что важного по моей задаче?"}])
+    profile = assistant.Profile(task="Цены на бензин в регионе")
+
+    assert "Текущая задача пользователя: «Цены на бензин в регионе»." in assistant.topic_check_context(
+        request, [], profile)
+    assert "«Цены на бензин в регионе»" in assistant.search_plan_context(request, [], profile)
+    assert "Текущая задача пользователя не задана." in assistant.topic_check_context(request, [])
 
 
 def test_known_gigachat_refusals_are_recognized():

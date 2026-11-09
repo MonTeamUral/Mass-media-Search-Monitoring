@@ -30,7 +30,8 @@ function periodRange(id) {
 const rangeLabel = ({ from, to }) => (isoDate(from) === isoDate(to) ? formatDate(from) : `${formatDate(from)} - ${formatDate(to)}`);
 
 const EMPTY_OVERVIEW = {
-  total: 0, high: 0, region: null, keyEvents: [], regionEvents: [], countryEvents: [], trends: [], days: [],
+  total: 0, high: 0, region: null, task: null, taskEvents: [], keyEvents: [], regionEvents: [], countryEvents: [],
+  trends: [], days: [],
   loading: true, error: null,
 };
 // категории – самые частые темы периода, их выделяет система
@@ -263,6 +264,32 @@ export default function Home() {
       )}
 
       <DigestCard digest={digest.data} loading={digest.loading} error={digest.error} locked={digest.locked} />
+
+      {/* текущая задача из кабинета: статьи периода, близкие к ней по смыслу */}
+      {user && (
+        <>
+          <div className="section-head">
+            <h2>По вашей задаче</h2>
+            <Link className="more-link" to="/cabinet">
+              {overview.task ? 'Изменить задачу' : 'Указать задачу'} <Icon name="arrowRight" />
+            </Link>
+          </div>
+          {overview.task ? (
+            <>
+              <p className="small muted task-note">{overview.task}</p>
+              <EventList
+                events={overview.taskEvents}
+                emptyText={overview.loading ? 'Загружаем новости...' : 'За выбранный период статей, близких к задаче, нет.'}
+              />
+            </>
+          ) : (
+            <div className="notice">
+              Опишите в кабинете, над чем работаете. Здесь появятся новости по вашей задаче, а ассистент и сводка ИИ
+              будут ее учитывать.
+            </div>
+          )}
+        </>
+      )}
 
       <div className="stats">
         {stats.map((stat) => {
