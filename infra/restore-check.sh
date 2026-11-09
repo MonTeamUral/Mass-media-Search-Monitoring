@@ -5,6 +5,8 @@
 #   ./infra/restore-check.sh путь/к/дампу.sql.gz
 # Рабочую базу не меняет. Код выхода 0 — бэкап восстанавливается и схема совпадает.
 set -euo pipefail
+# Git Bash на Windows превращает пути вида /garage в пути Windows, и команды внутри контейнеров не находятся
+export MSYS_NO_PATHCONV=1
 
 cd "$(dirname "$0")/.."
 set -a
