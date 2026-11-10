@@ -4,6 +4,8 @@ import org.jsoup.Jsoup;
 import org.jsoup.nodes.Element;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -106,5 +108,50 @@ class ArticleHtmlTest {
 
         assertEquals("<p>" + LONG + "</p><p>Второй абзац: 2 &lt; 3 &amp; «кавычки».</p>", html);
         assertNull(ArticleHtml.fromText("Коротко"));
+    }
+
+    @Test
+    void adMarkingRelatedHeadlinesAndPromoTailGo() {
+        // так заканчиваются статьи РИА Новости Крым, посреди текста – маркировка рекламы
+        List<String> paragraphs = List.of(
+                "Первый абзац о погоде в Крыму.",
+                "Реклама. ООО \"Институт Движения\". ИНН 1101156870",
+                "Второй абзац: синоптики ждут снег.",
+                "erid: 2VfnxwuJ9Xs",
+                "Самые важные новости ищите в наших соцсетях: Telegram, Дзен, ВКонтакте и МАКС.",
+                "Читайте также на РИА Новости Крым:",
+                "Взрывы гремели ночью на Украине",
+                "Границы Украины могут измениться: что имел в виду Трамп");
+
+        assertEquals(List.of("Первый абзац о погоде в Крыму.", "Второй абзац: синоптики ждут снег."),
+                ArticleHtml.withoutClutter(paragraphs));
+    }
+
+    @Test
+    void articleTextAfterRelatedLinksAndChannelSourceStay() {
+        List<String> paragraphs = List.of(
+                "Читайте также:",
+                "Цены на бензин выросли",
+                "Губернатор пообещал разобраться с ценами.",
+                "Об этом он сообщил в своем телеграм-канале.");
+
+        assertEquals(List.of("Губернатор пообещал разобраться с ценами.", "Об этом он сообщил в своем телеграм-канале."),
+                ArticleHtml.withoutClutter(paragraphs));
+    }
+
+    @Test
+    void sameRulesForMarkupAndPhotoAtTheEndStays() {
+        String html = ArticleHtml.clean(body("<p>" + LONG + "</p><figure><img src=\"/1.jpg\"></figure>"
+                + "<p>Всё самое интересное публикуем в телеграм-канале 116.RU. Подписывайтесь!</p>"
+                + "<p><strong>Читайте также:</strong></p><p><a href=\"/2\">Другая новость</a></p>"), URL);
+
+        assertEquals("<p>" + LONG + "</p><figure><img src=\"https://news.test/1.jpg\"></figure>", html);
+    }
+
+    @Test
+    void templateTagsLeaveFeedText() {
+        String html = ArticleHtml.fromText("{short-story limit=\"5000\"} " + LONG);
+
+        assertEquals("<p>" + LONG + "</p>", html);
     }
 }

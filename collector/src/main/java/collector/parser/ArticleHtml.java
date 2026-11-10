@@ -10,6 +10,7 @@ import org.jsoup.safety.Safelist;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -32,6 +33,28 @@ public final class ArticleHtml {
     private static final Pattern AD_LABEL = Pattern.compile(
             "^(продолжение после рекламы|реклама|читать далее|читать дальше|читать полностью)[.…]*$",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+    // маркировка рекламы по закону: «Реклама. ООО "…". ИНН …», «erid: 2Vtzqx…»
+    private static final Pattern AD_MARKING = Pattern.compile(
+            "^(реклама[.:]?\\s.*(инн|огрн|erid|рекламодатель)|erid\\s*:?\\s*\\S+$)",
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+    // «Читайте также на РИА Новости Крым:» – за ним идут заголовки других статей
+    private static final Pattern RELATED_LABEL = Pattern.compile(
+            "^(читайте|читать) (также|еще|ещё)( на [^:]{1,60})?:?$", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+    // заголовок другой статьи: короткая строка без точки в конце
+    private static final int HEADLINE_MAX = 200;
+    private static final Pattern SENTENCE_END = Pattern.compile("[.!?…:;]$");
+    // призывы подписаться на каналы издания – только в конце статьи: «сообщил в телеграм-канале» в конце
+    // обычной новости сюда не подходит
+    private static final Pattern PROMO = Pattern.compile(
+            "(подписывайтесь|подпишитесь|подпишись|в нашем телеграм|в нашем канале|в наших каналах|из наших каналов"
+                    + "|в наших соцсетях|в наших социальных сетях|следите за нами|присоединяйтесь к нам)",
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+    private static final int PROMO_MAX = 400;
+    // блок с картинкой или видео без подписи: для правил абзацев он не пустой
+    private static final String MEDIA = "img, video, audio, iframe";
+    private static final String MEDIA_BLOCK = "[медиа]";
+    // теги шаблонов DLE, которые 46ТВ оставляет в тексте ленты: {short-story limit="5000"}
+    private static final Pattern TEMPLATE_TAG = Pattern.compile("\\{/?(short|full)-story[^}]*}");
     // блочные элементы: div, в котором они есть, – обертка, а div только с текстом – абзац
     private static final Set<String> BLOCKS = Set.of("p", "div", "figure", "figcaption", "ul", "ol", "li", "dl", "dt",
             "dd", "blockquote", "pre", "table", "thead", "tbody", "tfoot", "tr", "td", "th", "h1", "h2", "h3", "h4",
@@ -88,6 +111,14 @@ public final class ArticleHtml {
         clean.select("p").forEach(paragraph -> {
             if (AD_LABEL.matcher(paragraph.text().trim()).matches()) paragraph.remove();
         });
+        // те же правила, что для текста статьи: блоки верхнего уровня – как абзацы
+        // картинка или видео без подписи – тоже содержание: такой блок не считается пустым
+        List<Element> blocks = new ArrayList<>(clean.body().children());
+        List<String> texts = blocks.stream()
+                .map(block -> block.text().isBlank() && !block.select(MEDIA).isEmpty() ? MEDIA_BLOCK : block.text())
+                .toList();
+        for (int index : clutter(texts)) blocks.get(index).remove();
+        allTextNodes(clean.body()).forEach(node -> node.text(TEMPLATE_TAG.matcher(node.getWholeText()).replaceAll("")));
         String html = clean.body().html().trim();
         return clean.body().text().length() < MIN_TEXT ? null : html;
     }
@@ -97,10 +128,51 @@ public final class ArticleHtml {
         if (text == null || text.length() < MIN_TEXT) return null;
         Document document = Document.createShell("");
         document.outputSettings().prettyPrint(false);
-        for (String paragraph : text.split("\n\\s*\n")) {
+        for (String paragraph : withoutClutter(List.of(text.split("\n\\s*\n")))) {
             if (!paragraph.isBlank()) document.body().appendElement("p").text(paragraph.trim());
         }
         return document.body().html();
+    }
+
+    /**
+     * Абзацы без лишнего: рекламной маркировки, «Читайте также» с заголовками других статей и призывов
+     * подписаться на каналы издания в конце статьи. Теги шаблонов убираются из текста.
+     */
+    public static List<String> withoutClutter(List<String> paragraphs) {
+        List<String> texts = paragraphs.stream().map(paragraph -> TEMPLATE_TAG.matcher(paragraph).replaceAll("").trim())
+                .toList();
+        Set<Integer> drop = clutter(texts);
+        List<String> kept = new ArrayList<>();
+        for (int i = 0; i < texts.size(); i++) {
+            if (!drop.contains(i) && !texts.get(i).isEmpty()) kept.add(texts.get(i));
+        }
+        return kept;
+    }
+
+    /** Номера лишних абзацев (правила – у withoutClutter). */
+    static Set<Integer> clutter(List<String> paragraphs) {
+        List<String> texts = paragraphs.stream().map(String::trim).toList();
+        Set<Integer> drop = new HashSet<>();
+        for (int i = 0; i < texts.size(); i++) {
+            if (AD_MARKING.matcher(texts.get(i)).find()) {
+                drop.add(i);
+            } else if (RELATED_LABEL.matcher(texts.get(i)).matches()) {
+                drop.add(i);
+                // заголовки после «Читайте также»; первый абзац с точкой в конце – снова текст статьи
+                while (i + 1 < texts.size() && isHeadline(texts.get(i + 1))) drop.add(++i);
+            }
+        }
+        for (int i = texts.size() - 1; i >= 0; i--) {
+            if (drop.contains(i)) continue;
+            String text = texts.get(i);
+            if (!text.isEmpty() && (text.length() > PROMO_MAX || !PROMO.matcher(text).find())) break;
+            drop.add(i);
+        }
+        return drop;
+    }
+
+    private static boolean isHeadline(String text) {
+        return !text.isEmpty() && text.length() <= HEADLINE_MAX && !SENTENCE_END.matcher(text).find();
     }
 
     /** У лениво загружаемых картинок настоящий адрес в data-src или srcset, а в src заглушка. */
