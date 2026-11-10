@@ -21,13 +21,19 @@ public interface NewsPageRepository extends JpaRepository<NewsPage, Long> {
     List<NewsPage> findTop200ByContentHtmlIsNullAndRawKeyIsNotNullAndIdGreaterThanOrderByIdAsc(Long id);
 
     /**
-     * Тело с разметкой и картинка, если ее еще нет. Только эти колонки: остальные в это время может менять
-     * ai-worker.
+     * Тело с разметкой, картинка, если ее еще нет, и текст по нынешним правилам, если он не короче половины
+     * прежнего. Только эти колонки: остальные в это время может менять ai-worker.
      */
     @Modifying
     @Transactional
-    @Query("update NewsPage p set p.contentHtml = :html, p.imageUrl = coalesce(p.imageUrl, :imageUrl) where p.id = :id")
-    int fillFromSaved(@Param("id") Long id, @Param("imageUrl") String imageUrl, @Param("html") String html);
+    @Query(value = """
+            UPDATE news SET content_html = :html, image_url = coalesce(image_url, :imageUrl),
+                   content = CASE WHEN CAST(:text AS text) IS NOT NULL
+                                   AND length(CAST(:text AS text)) * 2 >= length(content)
+                                  THEN CAST(:text AS text) ELSE content END
+            WHERE id = :id""", nativeQuery = true)
+    int fillFromSaved(@Param("id") Long id, @Param("imageUrl") String imageUrl, @Param("html") String html,
+                      @Param("text") String text);
 
     /**
      * Свежие статьи источника, которые пора перечитать: короткие или с пометкой, что статья дописывается,

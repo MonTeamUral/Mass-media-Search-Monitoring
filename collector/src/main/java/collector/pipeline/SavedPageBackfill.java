@@ -56,8 +56,10 @@ public class SavedPageBackfill {
                 if (parser == null) continue;
                 try {
                     AbstractNewsParser.Saved saved = parser.fromSaved(rawPages.load(page.getRawKey()), page.getUrl());
-                    if (saved.html() == null && saved.imageUrl() == null) continue;
-                    pages.fillFromSaved(page.getId(), saved.imageUrl(), saved.html());
+                    if (saved.html() == null && saved.imageUrl() == null && saved.text() == null) continue;
+                    // текст тоже по нынешним правилам; короче половины прежнего не берется: у части лент
+                    // полный текст пришел из самой ленты, а на странице его меньше
+                    pages.fillFromSaved(page.getId(), saved.imageUrl(), saved.html(), saved.text());
                     if (saved.html() != null) withHtml++;
                     if (saved.imageUrl() != null) withImage++;
                 } catch (RuntimeException ex) {

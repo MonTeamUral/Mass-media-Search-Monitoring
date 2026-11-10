@@ -205,6 +205,20 @@ class RssNewsParserTest {
     }
 
     @Test
+    void savedPageGivesCleanTextToo() {
+        String raw = "<html><body><div itemprop=\"articleBody\" class=\"page-content io-article-body\">"
+                + "<p>PrimaMedia, 10 ноября. Несколько камней установили вокруг фонарей и урн во дворе дома.</p>"
+                + "<p>Жители планируют установить таблички, чтобы объяснить владельцам собак назначение камней.</p>"
+                + "<div class=\"noprint\" id=\"soc_invites_block\"><a href=\"https://telegram.me/x\">PrimaMedia в Telegram</a></div>"
+                + "</div></body></html>";
+
+        var saved = parser.fromSaved(raw, "https://primamedia.ru/news/2677068/");
+
+        assertTrue(saved.text().endsWith("назначение камней."), saved.text());
+        assertFalse(saved.html().contains("Telegram"));
+    }
+
+    @Test
     void textFromMicrodata() {
         Document page = Jsoup.parse(PAGES.get("https://news.test/5"));
 

@@ -203,9 +203,19 @@ public class RssNewsParser extends AbstractNewsParser {
     public Saved fromSaved(String raw, String url) {
         if (raw.stripLeading().startsWith("<item")) {
             Element item = Jsoup.parse(raw, url, Parser.xmlParser()).selectFirst("item");
-            return item == null ? new Saved(null, null) : new Saved(feedImage(item), ArticleHtml.fromText(feedText(item)));
+            if (item == null) return new Saved(null, null);
+            String text = feedText(item);
+            return new Saved(feedImage(item), ArticleHtml.fromText(text), savedText(text));
         }
         return super.fromSaved(raw, url);
+    }
+
+    /** С сохраненной страницы лишнее убирается так же, как при сборе (loadPage). */
+    @Override
+    protected Document parseSaved(String raw, String url) {
+        Document page = super.parseSaved(raw, url);
+        dropClutter(page);
+        return page;
     }
 
     @Override
