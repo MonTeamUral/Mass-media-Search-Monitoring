@@ -12,7 +12,7 @@ def row(**fields):
 
 
 def test_model_answers_are_rescored_and_dateline_city_is_dropped():
-    answers = {"authority": "federal", "reach": "country", "economy": "direct", "figures": False, "abroad": "no",
+    answers = {"authority": "federal", "reach": "country", "impact": "direct", "figures": False, "abroad": "no",
                "trivia": False}
     result = recompute(row(content="МОСКВА, 6 ноя - ПРАЙМ. Минфин сообщил о выпуске ОФЗ.", regions=["77"],
                            priority_answers=json.dumps(answers)))

@@ -129,7 +129,7 @@ class Health(BaseModel):
 class TelegramBot(BaseModel):
     username: str | None = Field(
         description="Адрес бота без @ для ссылки t.me/<адрес>?start=<ключ доступа>; null – бот не настроен",
-        examples=["msmm_economy_bot"],
+        examples=["msmm_news_bot"],
     )
 
 
@@ -199,7 +199,7 @@ class NewsItem(BaseModel):
     )
     priority_reasons: list[str] = Field(description="Почему новость важна или нет, по фактам статьи")
     priority_factors: list[str] = Field(
-        description="Из чего сложился приоритет: authority_*, reach_*, economy_*, figures, official, abroad_*, trivia"
+        description="Из чего сложился приоритет: authority_*, reach_*, impact_*, figures, official, abroad_*, trivia"
     )
     regions: list[str] = Field(description="Коды регионов, которых касается статья", examples=[["66", "74"]])
     abroad: Abroad | None = Field(

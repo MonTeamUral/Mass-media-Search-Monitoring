@@ -15,7 +15,15 @@ export const INDUSTRIES = [
   { code: 'telecom_it', name: 'Телеком и IT' },
   { code: 'transport', name: 'Транспорт и логистика' },
   { code: 'construction', name: 'Строительство и недвижимость' },
-  { code: 'macro', name: 'Макроэкономика и госрегулирование' },
+  { code: 'macro', name: 'Макроэкономика, бюджет и налоги' },
+  { code: 'health', name: 'Здравоохранение' },
+  { code: 'education', name: 'Образование и наука' },
+  { code: 'social', name: 'Социальная сфера' },
+  { code: 'security', name: 'Безопасность, ЧС и правопорядок' },
+  { code: 'utilities', name: 'ЖКХ и благоустройство' },
+  { code: 'politics', name: 'Политика и госуправление' },
+  { code: 'culture', name: 'Культура и спорт' },
+  { code: 'ecology', name: 'Экология и природа' },
   { code: 'other', name: 'Прочее' },
 ];
 

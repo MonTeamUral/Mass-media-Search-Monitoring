@@ -167,6 +167,7 @@ def test_prompts_are_not_limited_to_economy():
     assert "экономическ" not in assistant.SEARCH_PLAN_PROMPT
     assert "только с экономическими" not in assistant.SYSTEM_PROMPT
     assert "экономическ" not in assistant.OFF_TOPIC
+    assert "любые темы" in assistant.SYSTEM_PROMPT
 
 
 async def test_question_about_task_finds_articles_by_task(client, db, fake_model):

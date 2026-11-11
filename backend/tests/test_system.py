@@ -12,7 +12,7 @@ async def test_industries_sorted_other_last(client):
 
     assert response.status_code == 200
     industries = response.json()
-    assert len(industries) == 14
+    assert len(industries) == 22
     assert set(industries[0]) == {"code", "name"}
     assert industries[-1]["code"] == "other"
     names = [item["name"] for item in industries[:-1]]

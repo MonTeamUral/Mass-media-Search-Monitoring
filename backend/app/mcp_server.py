@@ -29,7 +29,8 @@ from app.db import SessionLocal
 from app.errors import error_response
 from app.deps import user_id_by_api_token
 from app.services.embeddings import EmbeddingsClient, EmbeddingsError
-from app.services.news_search import SearchInputError, get_article, important_news, load_focus, search_news
+from app.services import news_search
+from app.services.news_search import SearchInputError, get_article, important_news, load_focus
 
 logger = logging.getLogger(__name__)
 
@@ -60,10 +61,9 @@ else:
     )
 
 INSTRUCTIONS = f"""\
-Сервер ищет новости российских СМИ для аналитика министерства. В базе все новости источников, не только
-экономические.
+Сервер ищет новости российских СМИ на любые темы для аналитика органа власти.
 {FOCUS_INSTRUCTIONS}
-Порядок работы: search_economic_news – найти статьи по теме; get_important_news – что важного за период;
+Порядок работы: search_news – найти статьи по теме; get_important_news – что важного за период;
 get_news_article – прочитать полный текст нужной статьи по id. Отвечая пользователю, ссылайся на статьи по url.
 У статей есть приоритет: priority_score от 1 до 10 – важность для всех, priority_score_for_regions – для
 регионов статьи (regions, коды субъектов РФ), priority (high от 7, medium от 4, low) и причины. abroad = only –
@@ -88,7 +88,7 @@ def require_user_id() -> int:
 
 
 @server.tool(title="Поиск новостей", annotations=READ_ONLY)
-async def search_economic_news(
+async def search_news(
     query: Annotated[
         str,
         Field(
@@ -115,10 +115,9 @@ async def search_economic_news(
 ) -> dict[str, Any]:
     """Ищет новости по смыслу запроса.
 
-    Используй, когда пользователь спрашивает о новостях, событиях, ситуации на рынке, в отрасли или
-    в компании за какой-то период: «что нового по…», «найди новости про…», «что писали за неделю о…».
-    Поиск смысловой: запрос не обязан совпадать со словами в статьях. Имя инструмента осталось от первой
-    версии, ищет он по всем новостям, не только экономическим.
+    Используй, когда пользователь спрашивает о новостях, событиях, ситуации в регионе, сфере, организации
+    или компании за какой-то период: «что нового по…», «найди новости про…», «что писали за неделю о…».
+    Поиск смысловой: запрос не обязан совпадать со словами в статьях, ищет по всем новостям на любые темы.
 
     Фокус пользователя из личного кабинета (отрасль и задача) приходит в поле focus. Как он применен,
     сказано в описании сервера; если фокус не задан или отбирать по нему нужно самому, об этом скажет поле note.
@@ -136,7 +135,7 @@ async def search_economic_news(
     async with SessionLocal() as db:
         focus = await load_focus(db, user_id)
         try:
-            result = await search_news(db, _embeddings, focus, query, date_from, date_to, limit)
+            result = await news_search.search_news(db, _embeddings, focus, query, date_from, date_to, limit)
         except SearchInputError as exc:
             raise ToolError(str(exc)) from exc
         except EmbeddingsError as exc:
@@ -144,7 +143,7 @@ async def search_economic_news(
             raise ToolError("Сервис поиска временно недоступен. Повторите запрос через минуту.") from exc
 
     logger.info(
-        "MCP search_economic_news user_id=%s results=%s за %.2f с",
+        "MCP search_news user_id=%s results=%s за %.2f с",
         user_id,
         len(result["results"]),
         time.perf_counter() - started,
@@ -195,12 +194,12 @@ async def get_important_news(
 @server.tool(title="Полный текст новости", annotations=READ_ONLY)
 async def get_news_article(
     id: Annotated[
-        int, Field(ge=1, description="id статьи из результатов search_economic_news или get_important_news.")
+        int, Field(ge=1, description="id статьи из результатов search_news или get_important_news.")
     ],
 ) -> dict[str, Any]:
     """Возвращает полный текст новости по её id.
 
-    Используй после search_economic_news, когда выжимки и начала текста мало: чтобы процитировать статью,
+    Используй после search_news, когда выжимки и начала текста мало: чтобы процитировать статью,
     уточнить цифры, даты и участников или подробно пересказать содержание.
 
     Возвращает: id, title, source, source_trust, published_at, url, industries (отрасли статьи), summary
@@ -212,7 +211,7 @@ async def get_news_article(
     async with SessionLocal() as db:
         article = await get_article(db, id)
     if article is None:
-        raise ToolError(f"Новости с id={id} нет. Возьмите id из результатов search_economic_news.")
+        raise ToolError(f"Новости с id={id} нет. Возьмите id из результатов search_news.")
     return article
 
 

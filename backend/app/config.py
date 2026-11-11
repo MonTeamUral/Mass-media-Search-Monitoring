@@ -14,7 +14,7 @@ class Settings(BaseSettings):
     embeddings_dim: int = 2560
     jwt_expires_seconds: int = 7 * 24 * 3600
 
-    # --- MCP: поиск новостей (search_economic_news) ---
+    # --- MCP: поиск новостей (search_news) ---
     search_default_days: int = 30  # период по умолчанию, если ассистент не передал даты
     search_max_limit: int = 10  # больше статей за раз не отдаём
     search_candidates: int = 50  # сколько ближайших по вектору берём на пересортировку

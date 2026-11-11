@@ -226,8 +226,8 @@ function ReportDocument({ report }) {
           <View style={styles.row}>
             <Image style={styles.emblem} src={emblem} />
             <View>
-              <Text style={styles.brandName}>Минэкономики</Text>
-              <Text style={[styles.small, styles.muted]}>Мониторинг СМИ и запросов</Text>
+              <Text style={styles.brandName}>Мониторинг СМИ</Text>
+              <Text style={[styles.small, styles.muted]}>и запросов жителей</Text>
             </View>
           </View>
           <Text style={styles.updated}>Данные обновлены{'\n'}{report.updated}</Text>
