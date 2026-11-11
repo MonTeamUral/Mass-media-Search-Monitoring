@@ -16,8 +16,11 @@ import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -38,6 +41,13 @@ public class RssNewsParser extends AbstractNewsParser {
     private static final double PARAGRAPHS_COVERAGE = 0.8;
     // тело статьи с разметкой: Прайм, Банк России
     private static final List<String> BODY_SELECTORS = List.of(".article__body", ".landing-text");
+    // Лишнее внутри тела статьи. Убирается со страницы до того, как из нее берутся текст и разметка: PrimaMedia
+    // и ее сайты (UlanMedia, SakhalinMedia, MagadanMedia, EAOMedia) кладут в itemprop=articleBody ссылку
+    // на прошлую статью, баннеры, врезки с другими статьями, карусель «по теме» и блок подписки. Баннеры,
+    // карусель и подписку сайт помечает классом noprint – не для печати
+    private static final String CLUTTER = ".noprint, [data-type=banner], .io-article-body .page-content__related, "
+            + ".io-article-body .incut";
+    private static final Pattern IMAGE_LINK = Pattern.compile("\\.(jpe?g|png|webp|gif)(\\?|$)", Pattern.CASE_INSENSITIVE);
 
     public RssNewsParser(NewsPageRepository pageRepository, RawPageStorage rawPages, IndexingQueue indexingQueue) {
         super(pageRepository, rawPages, indexingQueue);
@@ -46,6 +56,21 @@ public class RssNewsParser extends AbstractNewsParser {
     @Override
     public boolean supports(NewsSource source) {
         return "rss".equals(source.getKind());
+    }
+
+    @Override
+    protected Document loadPage(String url) throws IOException {
+        Document page = super.loadPage(url);
+        dropClutter(page);
+        return page;
+    }
+
+    /** Убирает лишнее (CLUTTER) из тел статьи на странице или из самого тела. */
+    static void dropClutter(Element root) {
+        List<Element> bodies = new ArrayList<>(root.select("[itemprop=articleBody]"));
+        BODY_SELECTORS.forEach(selector -> bodies.addAll(root.select(selector)));
+        if (root.is("[itemprop=articleBody]") || BODY_SELECTORS.stream().anyMatch(root::is)) bodies.add(root);
+        bodies.forEach(body -> body.select(CLUTTER).remove());
     }
 
     @Override
@@ -119,6 +144,31 @@ public class RssNewsParser extends AbstractNewsParser {
      */
     @Override
     protected void prepareBody(Element body, String url) {
+        // сохраненная копия страницы (fromSaved) лишнего еще не лишилась
+        dropClutter(body);
+        // Фотогалерея PrimaMedia: браузер собирает ее из template, а он при чистке разметки удаляется, и от
+        // галереи оставались ссылки «Фото 1 · Фото 2». Каждое фото становится figure, одинаковая подпись – одна
+        for (Element slider : body.select(".img-slidernew")) {
+            Map<String, String> photos = new LinkedHashMap<>();
+            for (Element link : slider.select("a[href]")) {
+                String src = link.absUrl("href");
+                // у запасной ссылки «Фото 1» подписи нет, подпись берется у ссылки из template
+                if (IMAGE_LINK.matcher(src).find()) {
+                    photos.merge(src, link.attr("data-caption").trim(), (old, caption) -> old.isEmpty() ? caption : old);
+                }
+            }
+            Element gallery = new Element("div");
+            String previous = "";
+            for (Map.Entry<String, String> photo : photos.entrySet()) {
+                Element figure = gallery.appendElement("figure");
+                figure.appendElement("img").attr("src", photo.getKey());
+                if (!photo.getValue().isEmpty() && !photo.getValue().equals(previous)) {
+                    figure.appendElement("figcaption").text(photo.getValue());
+                }
+                previous = photo.getValue();
+            }
+            slider.replaceWith(gallery);
+        }
         for (Element block : body.select("[class*=image-element_news-content-image-element]")) {
             Element image = block.selectFirst("img");
             if (image == null) continue;
@@ -153,9 +203,19 @@ public class RssNewsParser extends AbstractNewsParser {
     public Saved fromSaved(String raw, String url) {
         if (raw.stripLeading().startsWith("<item")) {
             Element item = Jsoup.parse(raw, url, Parser.xmlParser()).selectFirst("item");
-            return item == null ? new Saved(null, null) : new Saved(feedImage(item), ArticleHtml.fromText(feedText(item)));
+            if (item == null) return new Saved(null, null);
+            String text = feedText(item);
+            return new Saved(feedImage(item), ArticleHtml.fromText(text), savedText(text));
         }
         return super.fromSaved(raw, url);
+    }
+
+    /** С сохраненной страницы лишнее убирается так же, как при сборе (loadPage). */
+    @Override
+    protected Document parseSaved(String raw, String url) {
+        Document page = super.parseSaved(raw, url);
+        dropClutter(page);
+        return page;
     }
 
     @Override

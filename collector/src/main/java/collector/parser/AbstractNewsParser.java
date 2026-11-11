@@ -41,6 +41,8 @@ public abstract class AbstractNewsParser {
     public static final Duration REFRESH_WINDOW = Duration.ofHours(12);
     private static final Duration REFRESH_INTERVAL = Duration.ofMinutes(20);
     private static final int MAX_REFRESHES = 3;
+    // короче этого текст из сохраненной копии не берется: значит, на странице его не нашли
+    private static final int MIN_SAVED_TEXT = 100;
     private static final int REFRESH_PER_RUN = 5;
     private static final int GROWTH_MIN = 50;
     // хвост анонса в конце текста из ленты: «Читать далее», «Читать полностью»
@@ -99,7 +101,7 @@ public abstract class AbstractNewsParser {
                     }
 
                     downloaded++;
-                    Article article = withoutTeaserTail(readArticle(source, listing, articleUrl, delayMs));
+                    Article article = withoutClutter(readArticle(source, listing, articleUrl, delayMs));
                     if (article == null) {
                         ignored.add(articleUrl);
                         filtered++;
@@ -166,7 +168,7 @@ public abstract class AbstractNewsParser {
         for (NewsPage page : pageRepository.findToRefresh(source.getId(), now.minus(window), now.minus(REFRESH_INTERVAL),
                 MAX_REFRESHES, SHORT_TEXT, PageRequest.of(0, limit))) {
             try {
-                Article fresh = withoutTeaserTail(rereadArticle(source, listing, page.getUrl(), delayMs));
+                Article fresh = withoutClutter(rereadArticle(source, listing, page.getUrl(), delayMs));
                 if (fresh == null || fresh.text().length() < page.getContent().length() + GROWTH_MIN) {
                     pageRepository.markRefreshed(page.getId());
                     continue;
@@ -196,14 +198,17 @@ public abstract class AbstractNewsParser {
         return readArticle(source, listing, url, delayMs);
     }
 
-    /** Текст без хвоста анонса («Читать далее» последним абзацем); разметку чистит ArticleHtml. */
-    static Article withoutTeaserTail(Article article) {
+    /**
+     * Текст без хвоста анонса («Читать далее» последним абзацем) и без лишних абзацев по правилам
+     * ArticleHtml.withoutClutter: рекламы, «Читайте также», призывов подписаться. Разметку чистит ArticleHtml.
+     */
+    static Article withoutClutter(Article article) {
         if (article == null) return null;
         List<String> paragraphs = new ArrayList<>(List.of(article.text().split("\n\n")));
         while (!paragraphs.isEmpty() && TEASER_TAIL.matcher(paragraphs.get(paragraphs.size() - 1).trim()).matches()) {
             paragraphs.remove(paragraphs.size() - 1);
         }
-        String text = String.join("\n\n", paragraphs).trim();
+        String text = String.join("\n\n", ArticleHtml.withoutClutter(paragraphs)).trim();
         return new Article(article.title(), text, article.publishedAt(), article.raw(), article.imageUrl(),
                 article.html());
     }
@@ -334,16 +339,33 @@ public abstract class AbstractNewsParser {
     }
 
     /**
-     * Картинка и тело статьи по ее сохраненной копии (news.raw_key): для статей, собранных до того, как collector
-     * стал их запоминать. Сайт при этом не запрашивается.
+     * Картинка, тело статьи и текст по ее сохраненной копии (news.raw_key): для статей, собранных до того, как
+     * collector стал их запоминать или поменял правила разбора. Сайт при этом не запрашивается.
      */
     public Saved fromSaved(String raw, String url) {
-        Document page = Jsoup.parse(raw, url);
-        return new Saved(extractImage(page), htmlOrText(page));
+        Document page = parseSaved(raw, url);
+        return new Saved(extractImage(page), htmlOrText(page), savedText(extractText(page)));
     }
 
-    /** Что берется из сохраненной копии статьи: адрес картинки и тело с разметкой, любое может быть null. */
-    public record Saved(String imageUrl, String html) { }
+    /** Сохраненная страница статьи. Парсер может сразу убрать с нее лишнее, как при сборе. */
+    protected Document parseSaved(String raw, String url) {
+        return Jsoup.parse(raw, url);
+    }
+
+    /** Текст статьи по нынешним правилам (без лишних абзацев); null, если текста почти нет. */
+    static String savedText(String text) {
+        String clean = String.join("\n\n", ArticleHtml.withoutClutter(List.of(text.split("\n\n")))).trim();
+        return clean.length() < MIN_SAVED_TEXT ? null : clean;
+    }
+
+    /**
+     * Что берется из сохраненной копии статьи: адрес картинки, тело с разметкой и текст, любое может быть null.
+     */
+    public record Saved(String imageUrl, String html, String text) {
+        public Saved(String imageUrl, String html) {
+            this(imageUrl, html, null);
+        }
+    }
 
     /** Объекты статьи из JSON-LD (NewsArticle, Article и подобные), в том числе внутри массивов и @graph. */
     protected List<JsonNode> schemaArticles(Document page) {

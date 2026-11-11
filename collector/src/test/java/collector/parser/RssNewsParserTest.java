@@ -171,6 +171,54 @@ class RssNewsParserTest {
     }
 
     @Test
+    void primaMediaClutterGoesAndGalleryBecomesFigures() {
+        // так устроено тело статьи у PrimaMedia и ее сайтов: в articleBody лежат навигация, баннер, галерея
+        // в template, врезка с другой статьей, карусель «по теме» и подписка
+        Document page = Jsoup.parse("""
+                <html><body><div itemprop="articleBody" class="page-content io-article-body d-block">
+                <div class="page-content__related"><a href="https://primamedia.ru/news/1/">Прошлая новость</a></div>
+                <p>PrimaMedia, 10 ноября. Несколько камней установили вокруг фонарей и урн во дворе дома.</p>
+                <div class="inside_banner noprint"><img src="/ad.gif" alt="Место под рекламу"></div>
+                <div class="img-slidernew slider_1"><div class="deferred-article-slider"><a href="/f/big/1.jpg?a">Фото 1</a> ·
+                <template><div class="fotorama">
+                <a data-caption="Повреждения урны" href="https://primamedia.ru/f/big/1.jpg?a"><img src="/f/big/1.jpg?a"></a>
+                <a data-caption="Повреждения урны" href="https://primamedia.ru/f/big/2.jpg?b"><img src="/f/big/2.jpg?b"></a>
+                </div></template></div></div>
+                <p>Жители планируют установить таблички, чтобы объяснить владельцам собак назначение камней.</p>
+                <div class="incut full"><a href="https://primamedia.ru/news/2/">Летучие мыши заселяются на балконы</a>
+                <p class="descr">Местные жители публикуют фотографии необычных квартирантов</p></div>
+                <div class="carousel-news last-news-circle noprint"><a href="https://primamedia.ru/news/3/">Другая новость</a></div>
+                <div class="noprint" id="soc_invites_block"><a href="https://telegram.me/primamedia">PrimaMedia в Telegram</a></div>
+                </div></body></html>""", "https://primamedia.ru/news/2677068/");
+        RssNewsParser.dropClutter(page);
+
+        String text = parser.extractText(page);
+        assertTrue(text.startsWith("PrimaMedia, 10 ноября. Несколько камней"), text);
+        assertTrue(text.endsWith("назначение камней."), text);
+        String html = parser.extractHtml(page);
+        assertTrue(html.contains("<figure><img src=\"https://primamedia.ru/f/big/1.jpg?a\"><figcaption>Повреждения урны"
+                + "</figcaption></figure><figure><img src=\"https://primamedia.ru/f/big/2.jpg?b\"></figure>"), html);
+        for (String junk : List.of("Прошлая новость", "рекламу", "Фото 1", "Летучие мыши", "квартирантов",
+                "Другая новость", "Telegram")) {
+            assertFalse(text.contains(junk) || html.contains(junk), junk);
+        }
+    }
+
+    @Test
+    void savedPageGivesCleanTextToo() {
+        String raw = "<html><body><div itemprop=\"articleBody\" class=\"page-content io-article-body\">"
+                + "<p>PrimaMedia, 10 ноября. Несколько камней установили вокруг фонарей и урн во дворе дома.</p>"
+                + "<p>Жители планируют установить таблички, чтобы объяснить владельцам собак назначение камней.</p>"
+                + "<div class=\"noprint\" id=\"soc_invites_block\"><a href=\"https://telegram.me/x\">PrimaMedia в Telegram</a></div>"
+                + "</div></body></html>";
+
+        var saved = parser.fromSaved(raw, "https://primamedia.ru/news/2677068/");
+
+        assertTrue(saved.text().endsWith("назначение камней."), saved.text());
+        assertFalse(saved.html().contains("Telegram"));
+    }
+
+    @Test
     void textFromMicrodata() {
         Document page = Jsoup.parse(PAGES.get("https://news.test/5"));
 
@@ -342,7 +390,7 @@ class RssNewsParserTest {
         var article = new AbstractNewsParser.Article("Заголовок",
                 "В декабре рабочая неделя будет короткой.\n\nЧитать далее", null, "", null, null);
 
-        assertEquals("В декабре рабочая неделя будет короткой.", AbstractNewsParser.withoutTeaserTail(article).text());
+        assertEquals("В декабре рабочая неделя будет короткой.", AbstractNewsParser.withoutClutter(article).text());
     }
 
     /** Парсер, у которого в базе одна статья для перечитывания: короткая, собранная раньше. */
