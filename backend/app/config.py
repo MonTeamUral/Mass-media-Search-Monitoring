@@ -6,9 +6,12 @@ class Settings(BaseSettings):
     database_url: str
     jwt_secret: str
 
-    embeddings_url: str = "http://localhost:8080/v1/embeddings"
-    embeddings_model: str = "deepvk/USER-bge-m3"
-    embeddings_dim: int = 1024
+    # Эмбеддинги GigaChat (EmbeddingsGigaR, вектор 2560). Адрес и ключ по умолчанию – того же шлюза, что у модели
+    # (LLM_BASE_URL, LLM_API_KEY); EMBEDDINGS_URL и EMBEDDINGS_API_KEY нужны, только если шлюз другой
+    embeddings_url: str = ""
+    embeddings_api_key: str = ""
+    embeddings_model: str = "EmbeddingsGigaR"
+    embeddings_dim: int = 2560
     jwt_expires_seconds: int = 7 * 24 * 3600
 
     # --- MCP: поиск новостей (search_economic_news) ---
@@ -28,8 +31,9 @@ class Settings(BaseSettings):
     article_max_chars: int = 30000  # get_news_article: длиннее — обрезаем, чтобы не забить контекст модели
 
     # похожие статьи у поискового запроса (#33): близость вектора статьи к вектору запроса с пояснением не меньше.
-    # На стенде (bge-m3): та же новость – 0,76, случайные статьи – до 0,52
-    query_news_similarity: float = 0.6
+    # EmbeddingsGigaR, 25 запросов: верные статьи от 0,8, ложные («реал мадрид париж» – статья о Кейне) до 0,78,
+    # случайные пары около 0,57
+    query_news_similarity: float = 0.79
 
     # Регистрация по коду приглашения: если код задан, без него зарегистрироваться нельзя. Пусто – регистрация
     # открыта (локальная разработка). На сервере, открытом в интернет, задать обязательно

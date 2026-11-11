@@ -49,9 +49,8 @@ jobs:
         run: |
           docker compose up -d
           docker compose wait migrations rabbitmq-init
-          # embedder при первом запуске скачивает модель (~2,3 ГБ)
-          for s in garage embedder; do
-            timeout 900 bash -c "until [ \"\$(docker inspect -f '{{.State.Health.Status}}' \$(docker compose ps -q $s))\" = healthy ]; do sleep 5; done"
+          for s in garage; do
+            timeout 300 bash -c "until [ \"\$(docker inspect -f '{{.State.Health.Status}}' \$(docker compose ps -q $s))\" = healthy ]; do sleep 5; done"
           done
 
       - name: Инициализировать Garage

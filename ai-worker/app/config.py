@@ -40,14 +40,18 @@ class Settings(BaseSettings):
     # Сверка выжимки со статьей – отдельный запрос к модели. Выключить – запросов почти вдвое меньше
     summary_check: bool = True
 
-    embeddings_url: str = "http://localhost:8080/v1/embeddings"
-    embeddings_model: str = "deepvk/USER-bge-m3"
-    embeddings_dim: int = 1024
+    # Эмбеддинги GigaChat (EmbeddingsGigaR, вектор 2560). Адрес и ключ по умолчанию – того же шлюза, что у модели
+    # (LLM_BASE_URL, LLM_API_KEY); EMBEDDINGS_URL и EMBEDDINGS_API_KEY нужны, только если шлюз другой
+    embeddings_url: str = ""
+    embeddings_api_key: str = ""
+    embeddings_model: str = "EmbeddingsGigaR"
+    embeddings_dim: int = 2560
 
     # Темы статей: название, близкое к уже известной теме не меньше этого (косинусная близость векторов
-    # названий), сводится к ней, иначе заводится новая тема. На 132 темах bge-m3: от 0,82 сводятся верные пары
-    # («шторм» и «штормовое предупреждение», «самолеты» и «авиация»), ниже – уже ошибки («топливо» и «нефть» 0,80)
-    topic_similarity: float = 0.82
+    # названий), сводится к ней, иначе заводится новая тема. EmbeddingsGigaR на 400 темах: от 0,945 сводятся
+    # верные пары («сирена» и «сирены», «налоги» и «налоги и сборы»), а разные регионы близки до 0,94
+    # («тюменская область» и «омская область»), поэтому порог выше
+    topic_similarity: float = 0.945
     # Статьи, размеченные старой версией вопросов модели, переразмечаются только за столько последних дней
     reannotate_days: int = 3
 
@@ -77,6 +81,14 @@ class Settings(BaseSettings):
     # Домены верхнего уровня других стран: если все новости-пояснения запроса с таких сайтов, запрос – интерес
     # к событию за рубежом, а не забота жителей России, что бы ни ответила модель
     search_foreign_tlds: str = "ua"
+
+    @property
+    def embeddings_endpoint(self) -> str:
+        return self.embeddings_url or self.llm_base_url.rstrip("/") + "/embeddings"
+
+    @property
+    def embeddings_key(self) -> str:
+        return self.embeddings_api_key or self.llm_api_key
 
     @property
     def llm_enabled(self) -> bool:

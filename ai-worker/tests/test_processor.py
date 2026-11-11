@@ -394,14 +394,16 @@ async def test_new_topic_is_added_and_same_topic_is_reused():
 
 
 async def test_close_topic_is_merged_and_far_topic_is_new():
-    repo = FakeRepo(make_row(), similarity=0.9)
+    # близость синонимов у EmbeddingsGigaR – 0,95 и выше
+    repo = FakeRepo(make_row(), similarity=0.96)
     repo.topics = {"цены на топливо": 7}
     processor, _ = make_processor(repo, FakeEmbedder(),
                                   FakeAnnotator(annotation(FEDERAL, topics=["стоимость топлива"])))
     await processor.process(1)
     assert repo.assessment.topic_ids == [7] and "стоимость топлива" not in repo.topics
 
-    far = FakeRepo(make_row(), similarity=0.5)
+    # 0,9 у EmbeddingsGigaR – уже разные темы: так близки, например, «тюменская область» и «омская область»
+    far = FakeRepo(make_row(), similarity=0.9)
     far.topics = {"цены на топливо": 7}
     processor, _ = make_processor(far, FakeEmbedder(), FakeAnnotator(annotation(FEDERAL, topics=["непогода"])))
     await processor.process(1)

@@ -53,11 +53,6 @@ net_curl() {
     docker run --rm --network "$net" curlimages/curl:8.21.0 -fsS "$@"
 }
 s3() { net_curl --aws-sigv4 aws:amz:garage:s3 --user "$S3_ACCESS_KEY_ID:$S3_SECRET_ACCESS_KEY" "$@"; }
-# размер вектора, который embedder возвращает для короткого текста
-embedding_dim() {
-    net_curl -H 'Content-Type: application/json' -d '{"model":"deepvk/USER-bge-m3","input":["проверка эмбеддинга"]}' \
-        http://embedder:80/v1/embeddings | grep -o '"embedding":\[[^]]*\]' | tr ',' '\n' | wc -l | tr -d ' '
-}
 s3_roundtrip() {
     local url="http://garage:3900/$S3_BUCKET/check/probe-$(date +%s).txt"
     s3 -X PUT --data-binary probe "$url" &&
@@ -66,7 +61,7 @@ s3_roundtrip() {
 }
 
 echo "Контейнеры"
-for s in postgres rabbitmq garage embedder; do
+for s in postgres rabbitmq garage; do
     check "$s работает (healthy)" test "$(health "$s")" = healthy
 done
 check "migrations завершились без ошибок" exited_ok migrations
@@ -80,7 +75,7 @@ echo "База"
 # regions, topics, news_topics, user_hidden_sources), а что все миграции применились, проверяет пункт ниже
 check "основные таблицы схемы" test "$(q "select count(*) from pg_tables where schemaname = 'public' and tablename in ('industries', 'sources', 'news', 'users', 'user_config', 'api_tokens')")" = 6
 check "справочник отраслей заполнен" test "$(q "select count(*) >= 14 from industries")" = t
-check "news.embedding — vector(1024)" test "$(q "select format_type(atttypid, atttypmod) from pg_attribute where attrelid = 'news'::regclass and attname = 'embedding'")" = "vector(1024)"
+check "news.embedding — halfvec(2560)" test "$(q "select format_type(atttypid, atttypmod) from pg_attribute where attrelid = 'news'::regclass and attname = 'embedding'")" = "halfvec(2560)"
 check "HNSW-индекс по embedding" grep -q hnsw <<<"$(q "select indexdef from pg_indexes where indexname = 'news_embedding_idx'")"
 check "нет непримененных миграций" "${dc[@]}" run --rm --no-deps migrations status --exit-code
 
@@ -99,9 +94,6 @@ if [ -n "${S3_BACKEND_ACCESS_KEY_ID:-}" ]; then
     check "у backend права только на чтение $S3_BUCKET" \
         grep -qE "^R\s+$S3_BACKEND_ACCESS_KEY_ID" <<<"$(garage bucket info "$S3_BUCKET")"
 fi
-
-echo "Эмбеддинги"
-check "embedder возвращает вектор размером 1024" test "$(embedding_dim)" = 1024
 
 echo "GigaChat"
 if [ "${CHECK_SKIP_GIGACHAT:-}" = 1 ]; then

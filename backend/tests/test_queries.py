@@ -22,7 +22,7 @@ async def add_query(db, query: str, *stats: tuple, kind: str | None = None, sphe
             INSERT INTO search_queries (text, kind, sphere_id, concern, summary, decision, context, embedding,
                                         first_seen_at, last_seen_at)
             VALUES (:text, :kind, (SELECT id FROM search_spheres WHERE name = :sphere), :concern, :summary,
-                    :decision, CAST(:context AS jsonb), CAST(:embedding AS vector),
+                    :decision, CAST(:context AS jsonb), CAST(:embedding AS halfvec),
                     now() - interval '2 days', now())
             RETURNING id
         """),

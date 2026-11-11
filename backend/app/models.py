@@ -2,7 +2,7 @@ from datetime import datetime
 from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, SmallInteger, Text, func
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column
-from pgvector.sqlalchemy import Vector
+from pgvector.sqlalchemy import HALFVEC
 
 from app.db import Base
 from app.config import settings
@@ -57,7 +57,7 @@ class UserConfig(Base):
     )
     industry_code: Mapped[str | None] = mapped_column(Text, ForeignKey("industries.code"))
     task_text: Mapped[str] = mapped_column(Text, server_default="")
-    task_embedding: Mapped[list[float] | None] = mapped_column(Vector(settings.embeddings_dim))
+    task_embedding: Mapped[list[float] | None] = mapped_column(HALFVEC(settings.embeddings_dim))
     # мой регион: по нему считается приоритет для меня
     region_code: Mapped[str | None] = mapped_column(Text, ForeignKey("regions.code"))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -124,7 +124,7 @@ class News(Base):
     status: Mapped[str] = mapped_column(Text)
     summary: Mapped[str | None] = mapped_column(Text)
     industry_codes: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default="{}")
-    embedding: Mapped[list[float] | None] = mapped_column(Vector(settings.embeddings_dim))
+    embedding: Mapped[list[float] | None] = mapped_column(HALFVEC(settings.embeddings_dim))
     indexed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # ключ исходной страницы в Garage (S3), ее сохраняет collector
     raw_key: Mapped[str | None] = mapped_column(Text)

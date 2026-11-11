@@ -33,7 +33,8 @@ class Worker:
     async def run(self) -> None:
         settings = self._settings
         repo = await Repository.connect(settings.database_url)
-        embedder = EmbeddingsClient(settings.embeddings_url, settings.embeddings_model, settings.embeddings_dim)
+        embedder = EmbeddingsClient(settings.embeddings_endpoint, settings.embeddings_model, settings.embeddings_dim,
+                                    settings.embeddings_key)
 
         # общий ограничитель обращений к модели: шлюз GigaChat банит по IP за частые запросы
         self._gate = ModelGate(

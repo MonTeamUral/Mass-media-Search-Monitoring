@@ -44,7 +44,7 @@ async def test_task_vector_is_saved(client, db, fake_embeddings):
 
     await set_focus(client, headers, "energy", "Риски поставок газа")
 
-    assert await db.scalar(text("SELECT vector_dims(task_embedding) FROM user_config")) == 1024
+    assert await db.scalar(text("SELECT vector_dims(task_embedding) FROM user_config")) == 2560
     assert fake_embeddings.calls == [["Риски поставок газа"]]
 
 
