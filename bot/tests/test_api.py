@@ -21,12 +21,15 @@ async def test_get_sends_key_and_params():
     def handler(request: httpx.Request) -> httpx.Response:
         seen["url"] = str(request.url)
         seen["auth"] = request.headers.get("Authorization")
+        seen["client"] = request.headers.get("X-Client")
         return httpx.Response(200, json={"items": [], "total": 0})
 
     api = api_with(handler)
     await api.news("msmm_key", date_from="2026-11-07", min_score=7)
     assert seen["url"] == "http://backend:8000/api/news?date_from=2026-11-07&min_score=7"
     assert seen["auth"] == "Bearer msmm_key"
+    # журнал действий backend отличает бота по заголовку
+    assert seen["client"] == "bot"
     await api.news(None)
     assert seen["auth"] is None
 
