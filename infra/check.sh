@@ -75,7 +75,7 @@ echo "База"
 # regions, topics, news_topics, user_hidden_sources), а что все миграции применились, проверяет пункт ниже
 check "основные таблицы схемы" test "$(q "select count(*) from pg_tables where schemaname = 'public' and tablename in ('industries', 'sources', 'news', 'users', 'user_config', 'api_tokens')")" = 6
 check "справочник отраслей заполнен" test "$(q "select count(*) >= 14 from industries")" = t
-check "news.embedding — vector(1024)" test "$(q "select format_type(atttypid, atttypmod) from pg_attribute where attrelid = 'news'::regclass and attname = 'embedding'")" = "vector(1024)"
+check "news.embedding — halfvec(2560)" test "$(q "select format_type(atttypid, atttypmod) from pg_attribute where attrelid = 'news'::regclass and attname = 'embedding'")" = "halfvec(2560)"
 check "HNSW-индекс по embedding" grep -q hnsw <<<"$(q "select indexdef from pg_indexes where indexname = 'news_embedding_idx'")"
 check "нет непримененных миграций" "${dc[@]}" run --rm --no-deps migrations status --exit-code
 
