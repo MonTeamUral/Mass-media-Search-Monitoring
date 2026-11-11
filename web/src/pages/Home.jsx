@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useApp } from '../AppContext.jsx';
 import { useAuth } from '../auth.jsx';
+import { track } from '../api/track.js';
 import { PERIODS } from '../data.js';
 import { fetchDigest, fetchNews, fetchOverview, fetchTopics, formatDate, formatTime, isoDate, useLive } from '../live.jsx';
 import { downloadReport } from '../report/download.js';
@@ -160,6 +161,8 @@ export default function Home() {
     try {
       const report = await makeReport();
       await downloadReport({ ...report, updated: `${UPDATED.date}, ${UPDATED.time}` });
+      // журнал действий: скачанная сводка и за какой период или день
+      track('action', 'pdf_download', { report: key });
       notify(`Сводка сохранена в загрузки: файл «${report.fileName}».`);
     } catch {
       notify('Не удалось подготовить файл сводки. Попробуйте еще раз.');

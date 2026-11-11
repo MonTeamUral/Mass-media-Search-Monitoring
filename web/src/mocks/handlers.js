@@ -9,7 +9,7 @@ const randomHex = (bytes) => Array.from(crypto.getRandomValues(new Uint8Array(by
 const error = (status, code, message, field) =>
   HttpResponse.json({ error: { code, message, ...(field ? { field } : {}) } }, { status });
 
-const publicUser = ({ id, email, created_at }) => ({ id, email, created_at });
+const publicUser = ({ id, email, created_at }) => ({ id, email, created_at, is_admin: false });
 
 // пользователь по заголовку Authorization или null
 function currentUser(request, db) {
@@ -41,6 +41,9 @@ function checkCredentials(body) {
 }
 
 export const handlers = [
+  // журнал действий: в заглушке события не сохраняются
+  http.post('/api/events', () => new HttpResponse(null, { status: 204 })),
+
   http.get('/api/health', () => HttpResponse.json({ status: 'ok' })),
 
   http.post('/api/auth/register', async ({ request }) => {

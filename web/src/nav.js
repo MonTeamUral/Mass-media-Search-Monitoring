@@ -13,4 +13,7 @@ export const NAV = [
 export const inCabinet = (pathname) =>
   pathname.startsWith('/cabinet') || pathname === '/login' || pathname === '/register';
 
+// Раздел только для администраторов (ADMIN_EMAILS): в боковом меню, на телефоне – ссылка из кабинета
+export const ADMIN_NAV = { to: '/admin', icon: 'trend', label: 'Аналитика' };
+
 export const LAST_UPDATE = '10:42 26.09.2026';
