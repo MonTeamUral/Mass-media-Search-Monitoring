@@ -66,14 +66,10 @@ def fake_model(monkeypatch):
         assistant.httpx, "AsyncClient", lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs)
     )
 
-    # проверка темы и решение о поиске – отдельные короткие запросы, здесь они не нужны
-    async def on_topic(request, articles, profile=None):
-        return True
-
+    # решение о поиске – отдельный короткий запрос, здесь он не нужен
     async def no_search(request, articles, profile=None):
         return ""
 
-    monkeypatch.setattr(assistant, "is_on_topic", on_topic)
     monkeypatch.setattr(assistant, "plan_search", no_search)
     return requests
 
@@ -104,17 +100,15 @@ async def test_embedder_down_is_503(client, fake_embeddings):
     assert response.json()["error"]["code"] == "embedder_unavailable"
 
 
-async def test_without_articles_and_web_search_answers_without_model(client):
-    # статей в базе нет, поиск в интернете не настроен (WEB_SEARCH_URL пустой): модель не вызывается
-    response = await ask(client, question("Напиши стихотворение"))
+async def test_without_materials_model_answers_from_knowledge(client, fake_model):
+    # статей по вопросу нет, поиск в интернете не настроен: раньше ассистент отвечал заготовкой и не звал модель
+    response = await ask(client, question("Что такое ключевая ставка?"))
 
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/event-stream")
-    assert parse_events(response.text) == [
-        ("sources", []),
-        ("delta", {"text": assistant.OFF_TOPIC}),
-        ("done", {}),
-    ]
+    assert [name for name, _ in parse_events(response.text)] == ["sources", "delta", "done"]
+    assert assistant.NO_MATERIALS in fake_model[0]["messages"][-2]["content"]
+    assert "по своим знаниям" in fake_model[0]["messages"][0]["content"]
 
 
 async def test_answer_streams_with_article_sources(client, db, fake_model):
@@ -166,9 +160,10 @@ async def test_when_every_material_is_refused_answer_says_so(client, db, fake_mo
     assert events[2][1]["text"] == assistant.MODEL_REFUSED
 
 
-def test_topic_check_is_not_limited_to_economy():
-    # #29: проверка темы отказывала на вопросы о политике и происшествиях
-    assert "экономическ" not in assistant.TOPIC_CHECK_PROMPT
+def test_prompts_are_not_limited_to_economy():
+    # #29: ассистент отказывал на вопросы о политике и происшествиях; отдельной проверки темы больше нет
+    assert not hasattr(assistant, "is_on_topic")
+    assert "Не отказывай из осторожности" in assistant.SYSTEM_PROMPT
     assert "экономическ" not in assistant.SEARCH_PLAN_PROMPT
     assert "только с экономическими" not in assistant.SYSTEM_PROMPT
     assert "экономическ" not in assistant.OFF_TOPIC
@@ -203,14 +198,13 @@ async def test_model_knows_when_task_is_not_set(client, db, fake_model):
     assert "задачу пользователь в личном кабинете не указал" in fake_model[0]["messages"][0]["content"]
 
 
-def test_task_is_shown_to_topic_check_and_search_plan():
+def test_task_is_shown_to_search_plan():
     request = ChatRequest(messages=[{"role": "user", "content": "Что важного по моей задаче?"}])
     profile = assistant.Profile(task="Цены на бензин в регионе")
 
-    assert "Текущая задача пользователя: «Цены на бензин в регионе»." in assistant.topic_check_context(
+    assert "Текущая задача пользователя: «Цены на бензин в регионе»." in assistant.search_plan_context(
         request, [], profile)
-    assert "«Цены на бензин в регионе»" in assistant.search_plan_context(request, [], profile)
-    assert "Текущая задача пользователя не задана." in assistant.topic_check_context(request, [])
+    assert "Текущая задача пользователя не задана." in assistant.search_plan_context(request, [])
 
 
 def test_known_gigachat_refusals_are_recognized():
