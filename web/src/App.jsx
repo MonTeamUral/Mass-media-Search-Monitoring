@@ -14,7 +14,9 @@ import Assistant from './pages/Assistant.jsx';
 import Login from './pages/Login.jsx';
 import Cabinet from './pages/Cabinet.jsx';
 import Connect from './pages/Connect.jsx';
+import Admin from './pages/Admin.jsx';
 import { RequireAuth } from './auth.jsx';
+import { pageName, track } from './api/track.js';
 
 const NOTICE_TIME = 5000;
 
@@ -36,6 +38,8 @@ export default function App() {
   useEffect(() => {
     setNotice('');
     window.scrollTo(0, 0);
+    // журнал действий: открытая страница
+    track('page', pageName(pathname));
   }, [pathname]);
 
   const context = useMemo(
@@ -68,6 +72,7 @@ export default function App() {
               <Route path="/register" element={<Login mode="register" />} />
               <Route path="/cabinet" element={<RequireAuth><Cabinet /></RequireAuth>} />
               <Route path="/cabinet/connect" element={<RequireAuth><Connect /></RequireAuth>} />
+              <Route path="/admin" element={<RequireAuth><Admin /></RequireAuth>} />
               <Route path="*" element={<Home />} />
             </Routes>
           </div>

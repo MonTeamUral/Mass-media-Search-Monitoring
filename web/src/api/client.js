@@ -1,6 +1,8 @@
 // Запросы к REST API кабинета. Контракт: contracts/openapi.yaml
 // В режиме разработки запросы перехватывает заглушка из src/mocks (см. .env.development).
 
+import { clientHeaders } from './track.js';
+
 const TOKEN_KEY = 'msmm.access_token';
 
 export class ApiError extends Error {
@@ -32,7 +34,8 @@ export function setUnauthorizedHandler(handler) {
 }
 
 export async function api(path, { method = 'GET', body } = {}) {
-  const headers = { Accept: 'application/json' };
+  // X-Client и X-Visitor – для журнала действий (api/track.js)
+  const headers = { Accept: 'application/json', ...clientHeaders() };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   const token = tokenStore.get();
   if (token) headers.Authorization = `Bearer ${token}`;

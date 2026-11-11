@@ -2,6 +2,7 @@
 // поэтому здесь не api() из client.js, а чтение ответа по кускам.
 
 import { tokenStore } from './client.js';
+import { clientHeaders } from './track.js';
 
 export async function streamChat({ messages, articleId, articleIds = [], onStatus, onTask, onSources, onText, onReset }) {
   // вопросы ИИ – только после входа: модель дорогая, а кабинет может быть открыт в интернет
@@ -9,6 +10,7 @@ export async function streamChat({ messages, articleId, articleIds = [], onStatu
   const response = await fetch('/api/assistant/chat', {
     method: 'POST',
     headers: {
+      ...clientHeaders(),
       'Content-Type': 'application/json',
       Accept: 'text/event-stream',
       ...(token ? { Authorization: `Bearer ${token}` } : {}),

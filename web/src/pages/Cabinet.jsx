@@ -31,6 +31,16 @@ export default function Cabinet() {
         </div>
       </div>
 
+      {user.is_admin && (
+        <Link className="card admin-link" to="/admin">
+          <div className="icon-box"><Icon name="trend" /></div>
+          <div>
+            <h2 className="h-small">Аналитика</h2>
+            <p className="muted">Кто и как пользуется системой</p>
+          </div>
+          <Icon name="chevronRight" />
+        </Link>
+      )}
       <FocusCard />
       <ConnectCard />
       <TelegramCard />

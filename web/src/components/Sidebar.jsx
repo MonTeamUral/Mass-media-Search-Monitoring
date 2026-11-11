@@ -2,7 +2,8 @@ import { NavLink, useLocation } from 'react-router-dom';
 import { useApp } from '../AppContext.jsx';
 import ChatList from './ChatList.jsx';
 import Icon from './Icon.jsx';
-import { NAV, inCabinet } from '../nav.js';
+import { ADMIN_NAV, NAV, inCabinet } from '../nav.js';
+import { useAuth } from '../auth.jsx';
 import { formatDate, formatTime, useLive } from '../live.jsx';
 import { useOnline } from '../pwa.js';
 // временная вырезка из шаблона; заменить на официальный файл герба
@@ -35,6 +36,8 @@ export default function Sidebar() {
   const lastUpdate = loadedAt ? `${formatTime(loadedAt)} ${formatDate(loadedAt)}` : 'загрузка...';
   const { pathname } = useLocation();
   const { chat } = useApp();
+  const { user } = useAuth();
+  const items = user?.is_admin ? [...NAV, ADMIN_NAV] : NAV;
   // карточка события относится к разделу «События»
   const inEvent = pathname.startsWith('/event/');
   // на странице ассистента под разделами идёт список разговоров, разделы остаются на месте
@@ -45,7 +48,7 @@ export default function Sidebar() {
       <Brand />
 
       <nav className="nav" aria-label="Разделы">
-        {NAV.map((item) => (
+        {items.map((item) => (
           <NavLink
             key={item.to}
             to={item.to}
