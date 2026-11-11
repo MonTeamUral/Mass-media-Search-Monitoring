@@ -263,8 +263,6 @@ export default function Home() {
         </div>
       )}
 
-      <DigestCard digest={digest.data} loading={digest.loading} error={digest.error} locked={digest.locked} />
-
       {/* текущая задача из кабинета: статьи периода, близкие к ней по смыслу */}
       {user && (
         <>
@@ -291,31 +289,6 @@ export default function Home() {
         </>
       )}
 
-      <div className="stats">
-        {stats.map((stat) => {
-          const content = (
-            <>
-              <div className={`icon-box ${stat.color}`}><Icon name={stat.icon} /></div>
-              <div>
-                <div className="stat-label">{stat.label}</div>
-                <div className="stat-value">{stat.value}</div>
-                <div className="stat-hint">{stat.hint}</div>
-              </div>
-            </>
-          );
-          // у тенденций нет своего раздела: плитка прокручивает к блоку ниже
-          return stat.to
-            ? <Link className="stat" to={stat.to} key={stat.label}>{content}</Link>
-            : <button className="stat" onClick={() => trendsRef.current.scrollIntoView({ behavior: 'smooth' })} key={stat.label}>{content}</button>;
-        })}
-      </div>
-
-      <div className="section-head">
-        <h2>Карта событий</h2>
-        {overview.region && <span className="small muted">Ваш регион: {overview.region.name}</span>}
-      </div>
-      <NewsMap filter={mapFilter} regions={live.regions} myRegion={live.myRegion} />
-
       <div className="home-columns">
         <div>
           <div className="section-head">
@@ -339,6 +312,34 @@ export default function Home() {
             emptyText={overview.loading ? 'Загружаем новости...' : 'За выбранный период статей нет. Выберите другую тему или период.'}
           />
         </div>
+      </div>
+
+      <div className="section-head">
+        <h2>Карта событий</h2>
+        {overview.region && <span className="small muted">Ваш регион: {overview.region.name}</span>}
+      </div>
+      <NewsMap filter={mapFilter} regions={live.regions} myRegion={live.myRegion} />
+
+      {/* выводы ИИ за период: внизу и сворачиваются, чтобы не занимать полэкрана */}
+      <DigestCard digest={digest.data} loading={digest.loading} error={digest.error} locked={digest.locked} />
+
+      <div className="stats">
+        {stats.map((stat) => {
+          const content = (
+            <>
+              <div className={`icon-box ${stat.color}`}><Icon name={stat.icon} /></div>
+              <div>
+                <div className="stat-label">{stat.label}</div>
+                <div className="stat-value">{stat.value}</div>
+                <div className="stat-hint">{stat.hint}</div>
+              </div>
+            </>
+          );
+          // у тенденций нет своего раздела: плитка прокручивает к блоку ниже
+          return stat.to
+            ? <Link className="stat" to={stat.to} key={stat.label}>{content}</Link>
+            : <button className="stat" onClick={() => trendsRef.current.scrollIntoView({ behavior: 'smooth' })} key={stat.label}>{content}</button>;
+        })}
       </div>
 
       <ResidentQueries region={live.myRegion} regionName={regionName} version={live.version} />
