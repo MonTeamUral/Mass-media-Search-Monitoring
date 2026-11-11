@@ -24,7 +24,7 @@ async def search_as(user_id: int, query: str, **kwargs) -> dict:
     """Вызвать инструмент поиска от имени пользователя (как это делает McpAuth)."""
     reset = mcp_server.current_user_id.set(user_id)
     try:
-        return await mcp_server.search_economic_news(query=query, **kwargs)
+        return await mcp_server.search_news(query=query, **kwargs)
     finally:
         mcp_server.current_user_id.reset(reset)
 
@@ -97,7 +97,7 @@ async def test_valid_key_resolves_user_and_marks_usage(client):
     assert listed[0]["last_used_at"] is not None
 
 
-# ---------- search_economic_news ----------
+# ---------- search_news ----------
 
 
 async def test_search_filters_by_user_industry_and_period(client, news, server_focus):
@@ -288,16 +288,16 @@ async def test_mcp_over_http(client, news):
                 "jsonrpc": "2.0",
                 "id": 2,
                 "method": "tools/call",
-                "params": {"name": "search_economic_news", "arguments": {"query": "газ", "limit": 3}},
+                "params": {"name": "search_news", "arguments": {"query": "газ", "limit": 3}},
             },
             headers=auth,
         )
 
     assert listed.status_code == 200, listed.text
     tools = {tool["name"]: tool for tool in listed.json()["result"]["tools"]}
-    assert set(tools) == {"search_economic_news", "get_important_news", "get_news_article"}
-    assert "query" in tools["search_economic_news"]["inputSchema"]["required"]
-    assert len(tools["search_economic_news"]["description"]) > 200  # подробное описание для модели
+    assert set(tools) == {"search_news", "get_important_news", "get_news_article"}
+    assert "query" in tools["search_news"]["inputSchema"]["required"]
+    assert len(tools["search_news"]["description"]) > 200  # подробное описание для модели
 
     assert called.status_code == 200, called.text
     result = called.json()["result"]

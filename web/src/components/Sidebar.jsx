@@ -13,8 +13,8 @@ export function Brand() {
     <div className="brand">
       <img className="brand-mark" src={emblem} alt="" />
       <div>
-        <div className="brand-name">Минэкономики</div>
-        <div className="brand-sub">Мониторинг СМИ и запросов</div>
+        <div className="brand-name">Мониторинг СМИ</div>
+        <div className="brand-sub">и запросов жителей</div>
       </div>
     </div>
   );

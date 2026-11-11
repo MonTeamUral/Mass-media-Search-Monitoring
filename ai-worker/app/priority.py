@@ -12,6 +12,10 @@
 
 Ответы модели хранятся в news.priority_answers: после смены весов баллы пересчитываются без модели
 (python -m app.backfill).
+
+Система не только для экономики: вместо вопроса о связи с экономикой (версия разметки 3) модель отвечает,
+есть ли у события последствия для жизни людей и работы государства (impact): цены и доходы, работа, бизнес,
+бюджет, безопасность, здоровье, образование, транспорт, ЖКХ, экология, права граждан.
 """
 
 from dataclasses import dataclass
@@ -19,7 +23,7 @@ from dataclasses import dataclass
 # ступени ответов модели (значения в JSON-схеме ответа)
 AUTHORITY = ("none", "municipal", "regional", "federal")
 REACH = ("person", "object", "city", "region", "country")
-ECONOMY = ("none", "indirect", "direct")
+IMPACT = ("none", "indirect", "direct")
 ABROAD = ("no", "affects_russia", "only")
 
 OFFICIAL = "official"  # источник – госорган или регулятор (sources.trust)
@@ -33,18 +37,18 @@ LOCAL_POINTS = {
     "authority": {"none": 0, "municipal": 2, "regional": 3, "federal": 3},
     "reach": {"person": 0, "object": 1, "city": 3, "region": 4, "country": 4},
 }
-ECONOMY_POINTS = {"none": 0, "indirect": 1, "direct": 2}
+IMPACT_POINTS = {"none": 0, "indirect": 1, "direct": 2}
 FIGURES_POINTS = 1
 OFFICIAL_POINTS = 1
 
 # Потолки: новость о загранице, которая Россию не касается, и которая на нее влияет; мелочь; новость
-# с косвенной связью с экономикой и без связи. На 81 статье qwen политика без экономики (комиссия по санкциям,
-# законопроект о вейпах) получала 8, а зарубежные рынки, которые модель считала влияющими на Россию, – 7
+# с возможными последствиями для людей и без последствий. На 81 статье qwen заявления без последствий
+# (комиссия по санкциям) получали 8, а зарубежные рынки, которые модель считала влияющими на Россию, – 7
 ABROAD_MAX = 3
 ABROAD_AFFECTS_MAX = 6
 TRIVIA_MAX = 2
-INDIRECT_ECONOMY_MAX = 6
-NON_ECONOMY_MAX = 4
+INDIRECT_IMPACT_MAX = 6
+NO_IMPACT_MAX = 4
 
 # полосы для старого поля news.priority и для цвета в кабинете
 HIGH_FROM = 7
@@ -56,17 +60,20 @@ class Answers:
     """Ответы модели о новости."""
     authority: str = "none"
     reach: str = "person"
-    economy: str = "none"
+    impact: str = "none"
     figures: bool = False
     abroad: str = "no"
     trivia: bool = False
 
     def as_dict(self) -> dict:
-        return {"authority": self.authority, "reach": self.reach, "economy": self.economy,
+        return {"authority": self.authority, "reach": self.reach, "impact": self.impact,
                 "figures": self.figures, "abroad": self.abroad, "trivia": self.trivia}
 
     @classmethod
     def from_dict(cls, data: dict) -> "Answers":
+        # до версии разметки 4 ответ о последствиях хранился под ключом economy
+        if "economy" in data and "impact" not in data:
+            data = {**data, "impact": data["economy"]}
         return cls(**{key: data[key] for key in cls().as_dict() if key in data})
 
 
@@ -91,14 +98,14 @@ def _points(answers: Answers, table: dict, official: bool) -> int:
     # у событий за рубежом решения властей и показатели – иностранные: баллов они не дают
     domestic = answers.abroad == "no"
     score = (BASE + (table["authority"][answers.authority] if domestic else 0) + table["reach"][answers.reach]
-             + ECONOMY_POINTS[answers.economy] + (FIGURES_POINTS if answers.figures and domestic else 0)
+             + IMPACT_POINTS[answers.impact] + (FIGURES_POINTS if answers.figures and domestic else 0)
              + (OFFICIAL_POINTS if official else 0))
     caps = (
         (ABROAD_MAX, answers.abroad == "only"),
         (ABROAD_AFFECTS_MAX, answers.abroad == "affects_russia"),
         (TRIVIA_MAX, answers.trivia),
-        (INDIRECT_ECONOMY_MAX, answers.economy == "indirect"),
-        (NON_ECONOMY_MAX, answers.economy == "none"),
+        (INDIRECT_IMPACT_MAX, answers.impact == "indirect"),
+        (NO_IMPACT_MAX, answers.impact == "none"),
     )
     for cap, applies in caps:
         if applies:
@@ -112,8 +119,8 @@ def factors(answers: Answers, official: bool) -> list[str]:
         result.append(f"authority_{answers.authority}")
     if answers.reach in ("city", "region", "country"):
         result.append(f"reach_{answers.reach}")
-    if answers.economy != "none":
-        result.append(f"economy_{answers.economy}")
+    if answers.impact != "none":
+        result.append(f"impact_{answers.impact}")
     if answers.figures:
         result.append("figures")
     if official:
@@ -141,7 +148,7 @@ def answers_from_v1(old_factors: list[str]) -> Answers:
     return Answers(
         authority="federal" if "government" in flags else "none",
         reach="country" if "scale" in flags else "city" if "region" in flags else "object",
-        economy="direct" if flags & {"government", "macro", "scale"} else "indirect",
+        impact="direct" if flags & {"government", "macro", "scale"} else "indirect",
         figures="macro" in flags,
         abroad="no",
         trivia="private" in flags,

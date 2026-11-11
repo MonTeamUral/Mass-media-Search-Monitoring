@@ -1154,7 +1154,7 @@ components:
         priority_factors:
           type: array
           items: { type: string }
-          description: "Из чего сложился приоритет: authority_*, reach_*, economy_*, figures, official, abroad_*, trivia"
+          description: "Из чего сложился приоритет: authority_*, reach_*, impact_*, figures, official, abroad_*, trivia"
         regions:
           type: array
           items: { type: string }
@@ -1643,4 +1643,4 @@ components:
         username:
           type: [string, "null"]
           description: Адрес бота без @ для ссылки t.me/<адрес>?start=<ключ доступа>; null – бот не настроен
-          examples: [msmm_economy_bot]
+          examples: [msmm_news_bot]

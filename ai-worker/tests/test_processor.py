@@ -107,7 +107,22 @@ class FakeAnnotator:
         return response, 50
 
 
-FEDERAL = Answers(authority="federal", reach="country", economy="direct")
+FEDERAL = Answers(authority="federal", reach="country", impact="direct")
+
+
+def test_prompts_are_not_tied_to_economy():
+    from app import llm, search
+
+    for prompt in (llm.SYSTEM_PROMPT, search.SYSTEM_PROMPT):
+        assert "министерства экономики" not in prompt
+    assert "здоровье" in llm.SYSTEM_PROMPT and "образование" in llm.SYSTEM_PROMPT
+
+
+def test_answers_saved_before_version_4_are_read():
+    # до версии разметки 4 ответ о последствиях хранился под ключом economy
+    answers = Answers.from_dict({"authority": "none", "reach": "city", "economy": "direct", "figures": False,
+                                 "abroad": "no", "trivia": False})
+    assert answers.impact == "direct"
 GOOD = Annotation(summary="Минпромторг расширил льготный лизинг. Это поддержит заводы.", industry_codes=["machinery"],
                   answers=FEDERAL, reasons=["Господдержка целой отрасли."], topics=["льготный лизинг"])
 WRONG = Annotation(summary="Минпромторг расширил лизинг на 900 млрд рублей.", industry_codes=["machinery"],
@@ -143,7 +158,7 @@ async def test_indexes_news_with_summary_industries_and_vector():
     assert repo.saved == {"summary": GOOD.summary, "codes": ["machinery"], "dim": 1024, "model": FakeEmbedder.model}
     assert annotator.sources == ["ТАСС (СМИ)"]
     assert repo.assessment.priority == "high" and repo.assessment.score == 9
-    assert repo.assessment.factors == ["authority_federal", "reach_country", "economy_direct"]
+    assert repo.assessment.factors == ["authority_federal", "reach_country", "impact_direct"]
     assert repo.assessment.abroad == "no" and repo.assessment.version == ANNOTATION_VERSION
     assert repo.assessment.reasons == GOOD.reasons
     assert repo.assessment.summary_check == "ok" and repo.assessment.summary_issues == []
@@ -307,7 +322,7 @@ def annotation(answers: Answers, regions=None, topics=()) -> Annotation:
 
 
 async def test_official_source_adds_point():
-    figures = Answers(reach="country", economy="direct", figures=True)
+    figures = Answers(reach="country", impact="direct", figures=True)
     repo = FakeRepo(make_row(source_trust="official"))
     processor, _ = make_processor(repo, FakeEmbedder(), FakeAnnotator(annotation(figures)))
 
@@ -321,7 +336,7 @@ async def test_places_are_offered_to_model_and_only_confirmed_are_kept():
     # Екатеринбург упомянут случайно: модель оставляет только Тюменскую область
     row = make_row(title="Тюменская область увеличит госдолг",
                    content="Власти Тюменской области выпустят облигации. Эксперт из Екатеринбурга оценил план. " * 5)
-    regional = Answers(authority="regional", reach="region", economy="direct")
+    regional = Answers(authority="regional", reach="region", impact="direct")
     repo = FakeRepo(row)
     annotator = FakeAnnotator(annotation(regional, regions=["72"]))
     processor, _ = make_processor(repo, FakeEmbedder(), annotator)
@@ -361,7 +376,7 @@ async def test_article_without_places_gets_source_region():
 
 
 async def test_abroad_news_has_no_regions_and_low_score():
-    abroad = Answers(reach="country", economy="direct", figures=True, abroad="only")
+    abroad = Answers(reach="country", impact="direct", figures=True, abroad="only")
     row = make_row(title="Индекс настроений потребителей в США вырос",
                    content="Индекс потребительских настроений в США в ноябре неожиданно вырос. " * 10, source_region="66")
     repo = FakeRepo(row)
@@ -413,24 +428,24 @@ async def test_close_topic_is_merged_and_far_topic_is_new():
 @pytest.mark.parametrize("answers, general, local", [
     # беседки во дворе: мелочь и для всех, и для своего региона
     (Answers(reach="object", trivia=True), 1, 2),
-    # решение правительства РФ об экономике
-    (Answers(authority="federal", reach="country", economy="direct"), 9, 10),
+    # решение правительства РФ с прямыми последствиями для людей
+    (Answers(authority="federal", reach="country", impact="direct"), 9, 10),
     # цены на бензин в городе: важнее для своего региона
-    (Answers(reach="city", economy="direct"), 3, 6),
-    # решение властей региона об экономике
-    (Answers(authority="regional", reach="region", economy="direct"), 5, 10),
+    (Answers(reach="city", impact="direct"), 3, 6),
+    # решение властей региона с прямыми последствиями для людей
+    (Answers(authority="regional", reach="region", impact="direct"), 5, 10),
     # непогода с разрушениями в городе
-    (Answers(reach="city", economy="indirect"), 2, 5),
+    (Answers(reach="city", impact="indirect"), 2, 5),
     # показатели США: Россию не касаются
-    (Answers(reach="country", economy="direct", figures=True, abroad="only"), 3, 3),
+    (Answers(reach="country", impact="direct", figures=True, abroad="only"), 3, 3),
     # цены на нефть: за рубежом, но влияют на Россию – не выше 6
-    (Answers(reach="country", economy="direct", abroad="affects_russia"), 6, 6),
+    (Answers(reach="country", impact="direct", abroad="affects_russia"), 6, 6),
     # иностранные власти и показатели баллов не дают
-    (Answers(authority="federal", reach="country", economy="direct", figures=True, abroad="affects_russia"), 6, 6),
-    # указ без связи с экономикой: не выше 4
+    (Answers(authority="federal", reach="country", impact="direct", figures=True, abroad="affects_russia"), 6, 6),
+    # указ без последствий для людей: не выше 4
     (Answers(authority="federal", reach="country"), 4, 4),
-    # законопроект с косвенной связью с экономикой: не выше 6
-    (Answers(authority="federal", reach="country", economy="indirect"), 6, 6),
+    # законопроект с возможными последствиями: не выше 6
+    (Answers(authority="federal", reach="country", impact="indirect"), 6, 6),
 ])
 def test_scores(answers, general, local):
     result = score(answers, official=False)
@@ -446,7 +461,7 @@ def test_band(value, expected):
 
 def test_answers_from_old_flags():
     answers = answers_from_v1(["government", "scale"])
-    assert (answers.authority, answers.reach, answers.economy) == ("federal", "country", "direct")
+    assert (answers.authority, answers.reach, answers.impact) == ("federal", "country", "direct")
     assert answers_from_v1(["region", "private"]).trivia is True
 
 
@@ -465,7 +480,7 @@ async def test_without_gigachat_only_vector_is_saved():
     assert repo.assessment is None
 
 
-ANSWER = {"authority": "federal", "reach": "country", "economy": "direct", "figures": True, "abroad": "no",
+ANSWER = {"authority": "federal", "reach": "country", "impact": "direct", "figures": True, "abroad": "no",
           "trivia": False, "topics": ["Ключевая ставка.", "ключевая  ставка"], "reasons": ["Решение Банка России.", " "]}
 
 
@@ -474,7 +489,7 @@ def test_unknown_industry_is_dropped():
 
     annotation = parse_annotation(raw, INDUSTRIES)
     assert annotation.industry_codes == ["finance"]
-    assert annotation.answers == Answers(authority="federal", reach="country", economy="direct", figures=True)
+    assert annotation.answers == Answers(authority="federal", reach="country", impact="direct", figures=True)
     assert annotation.reasons == ["Решение Банка России."]
     # одинаковые темы в разном написании сводятся в одну
     assert annotation.topics == ["ключевая ставка"] and annotation.regions is None

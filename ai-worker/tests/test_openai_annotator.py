@@ -28,7 +28,7 @@ def completion(content: str, finish_reason: str = "stop") -> dict:
             "usage": {"total_tokens": 321}}
 
 
-FLAGS = {"authority": "federal", "reach": "country", "economy": "direct", "figures": True, "abroad": "no",
+FLAGS = {"authority": "federal", "reach": "country", "impact": "direct", "figures": True, "abroad": "no",
          "trivia": False, "topics": ["ключевая ставка"]}
 
 

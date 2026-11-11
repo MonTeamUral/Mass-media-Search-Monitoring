@@ -56,5 +56,5 @@ async def test_key_cannot_manage_keys(client):
 
 async def test_telegram_bot_address(client, monkeypatch):
     assert (await client.get("/api/telegram")).json() == {"username": None}
-    monkeypatch.setattr(settings, "telegram_bot_username", " @msmm_economy_bot ")
-    assert (await client.get("/api/telegram")).json() == {"username": "msmm_economy_bot"}
+    monkeypatch.setattr(settings, "telegram_bot_username", " @msmm_news_bot ")
+    assert (await client.get("/api/telegram")).json() == {"username": "msmm_news_bot"}
