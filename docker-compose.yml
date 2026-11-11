@@ -1,6 +1,6 @@
 # Система мониторинга СМИ: все сервисы.
 #
-# Инфраструктура (postgres, migrations, rabbitmq, garage, embedder) запускается всегда:
+# Инфраструктура (postgres, migrations, rabbitmq, garage) запускается всегда:
 #   docker compose up -d
 # Сервисы команды помечены профилем app и запускаются, когда у них есть Dockerfile:
 #   docker compose --profile app up -d
@@ -102,36 +102,6 @@ services:
       retries: 6
     mem_limit: 256m
 
-  # Эмбеддинги: открытая модель deepvk/USER-bge-m3 на процессоре, вектор 1024, API как у OpenAI (/v1/embeddings).
-  # Тексты длиннее 1024 токенов обрезаются: на CPU время растёт квадратично от длины, а для поиска
-  # по новостям хватает заголовка, выжимки и начала статьи. Замер на сервере: ~6 с на статью, ~0,1 с на запрос.
-  # Первый запуск скачивает модель (~2,3 ГБ) в том embedder-data.
-  embedder:
-    logging: *logging
-    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.4
-    restart: unless-stopped
-    command:
-      - --model-id=deepvk/USER-bge-m3
-      - --revision=0cc6cfe48e260fb0474c753087a69369e88709ae
-      - --max-batch-tokens=1024
-      - --max-client-batch-size=16
-      - --max-concurrent-requests=64
-    volumes:
-      - embedder-data:/data
-    healthcheck:
-      test: ["CMD", "curl", "-sf", "http://localhost:80/health"]
-      interval: 10s
-      timeout: 5s
-      retries: 6
-      start_period: 15m
-    # пик памяти на сервере — 1,75 ГБ; без свопа, чтобы при сбое падал контейнер, а не весь сервер
-    mem_limit: 3g
-    memswap_limit: 3g
-    # Пониженный приоритет вместо жёсткого лимита ядер: когда процессор свободен, embedder берёт все ядра,
-    # при конкуренции база и остальные сервисы получают процессор первыми (у них вес по умолчанию 1024).
-    # Жёсткий лимит cpus не подходит: на машине с меньшим числом ядер (CI, ноутбук) контейнер не стартует.
-    cpu_shares: 256
-
   # --- Сервисы команды (профиль app) ---
   # Переменные окружения ниже — контракт: каждый сервис получает только то, что ему нужно.
 
@@ -142,9 +112,11 @@ services:
     restart: unless-stopped
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
-      EMBEDDINGS_URL: http://embedder:80/v1/embeddings
-      EMBEDDINGS_MODEL: deepvk/USER-bge-m3
-      EMBEDDINGS_DIM: "1024"
+      # эмбеддинги GigaChat через тот же шлюз, что и модель (LLM_BASE_URL); свой адрес и ключ – по желанию
+      EMBEDDINGS_URL: ${EMBEDDINGS_URL:-}
+      EMBEDDINGS_API_KEY: ${EMBEDDINGS_API_KEY:-}
+      EMBEDDINGS_MODEL: ${EMBEDDINGS_MODEL:-EmbeddingsGigaR}
+      EMBEDDINGS_DIM: "2560"
       JWT_SECRET: ${JWT_SECRET}
       # сохраненные страницы статей, ключ только на чтение
       S3_ENDPOINT: http://garage:3900
@@ -164,8 +136,6 @@ services:
     depends_on:
       migrations:
         condition: service_completed_successfully
-      embedder:
-        condition: service_healthy
     mem_limit: 512m
 
   ai-worker:
@@ -190,9 +160,11 @@ services:
       LLM_RPM: ${LLM_RPM:-6}
       LLM_DAILY_LIMIT: ${LLM_DAILY_LIMIT:-0}
       SUMMARY_CHECK: ${SUMMARY_CHECK:-true}
-      EMBEDDINGS_URL: http://embedder:80/v1/embeddings
-      EMBEDDINGS_MODEL: deepvk/USER-bge-m3
-      EMBEDDINGS_DIM: "1024"
+      # эмбеддинги GigaChat через тот же шлюз, что и модель (LLM_BASE_URL); свой адрес и ключ – по желанию
+      EMBEDDINGS_URL: ${EMBEDDINGS_URL:-}
+      EMBEDDINGS_API_KEY: ${EMBEDDINGS_API_KEY:-}
+      EMBEDDINGS_MODEL: ${EMBEDDINGS_MODEL:-EmbeddingsGigaR}
+      EMBEDDINGS_DIM: "2560"
     volumes:
       - ./infra/certs:/certs:ro
     depends_on:
@@ -200,8 +172,6 @@ services:
         condition: service_completed_successfully
       rabbitmq-init:
         condition: service_completed_successfully
-      embedder:
-        condition: service_healthy
     mem_limit: 512m
 
   collector:
@@ -261,4 +231,3 @@ volumes:
   rabbitdata:
   garage-meta:
   garage-data:
-  embedder-data:

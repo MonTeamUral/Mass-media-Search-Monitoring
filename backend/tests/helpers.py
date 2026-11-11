@@ -84,7 +84,7 @@ async def add_news(
             "embedding, indexed_at, priority, priority_reasons, summary_check, summary_issues, raw_key, image_url, "
             "content_html, priority_score, priority_score_local, regions, abroad) "
             "VALUES (:source_id, :url, :title, :content, :published_at, :status, :summary, :industries, "
-            "CAST(:embedding AS vector), :indexed_at, :priority, :reasons, :summary_check, :summary_issues, :raw_key, "
+            "CAST(:embedding AS halfvec), :indexed_at, :priority, :reasons, :summary_check, :summary_issues, :raw_key, "
             ":image_url, :content_html, :score, :score_local, :regions, :abroad) "
             "RETURNING id"
         ),

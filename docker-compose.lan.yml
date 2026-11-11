@@ -1,7 +1,7 @@
 # Доступ к инфраструктуре из локальной сети — по желанию, на сервере.
-# Открывает для всех в локальной сети: PostgreSQL (DBeaver, pgAdmin), панель RabbitMQ и Swagger эмбеддингов.
+# Открывает для всех в локальной сети: PostgreSQL (DBeaver, pgAdmin) и панель RabbitMQ.
 # Порт сообщений RabbitMQ (5672) и S3 (3900) остаются закрытыми.
-# Пароли в .env должны быть случайными и длинными (так их создаёт infra/gen-env.sh). У embedder пароля нет.
+# Пароли в .env должны быть случайными и длинными (так их создаёт infra/gen-env.sh).
 #
 # Включить на сервере — в .env:
 #   COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml:docker-compose.lan.yml
@@ -14,6 +14,3 @@ services:
   rabbitmq:
     ports:
       - "15672:15672"
-  embedder:
-    ports:
-      - "8080:80"

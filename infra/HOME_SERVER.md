@@ -66,7 +66,7 @@ REGISTRATION_CODE=придумайте-код-для-коллег
 docker compose up -d
 ```
 
-При первом запуске embedder скачивает модель (около 2,3 ГБ). Дождитесь, пока у embedder в `docker compose ps` будет `healthy`, затем один раз:
+Дождитесь, пока в `docker compose ps` у postgres будет `healthy`, затем один раз:
 
 ```bash
 ./infra/garage/init.sh

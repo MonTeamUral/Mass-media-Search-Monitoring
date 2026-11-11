@@ -16,12 +16,13 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # при старте: один HTTP-клиент на всё приложение (пул соединений к embedder)
-    # trust_env=False: embedder — внутренний сервис, к нему ходим напрямую, мимо системного прокси
-    # (из переменных HTTP_PROXY/HTTPS_PROXY). Иначе запрос на localhost уходит в прокси и зависает.
+    # при старте: один HTTP-клиент на всё приложение (пул соединений к шлюзу эмбеддингов)
+    # trust_env=False: к шлюзу ходим напрямую, мимо системного прокси из HTTP_PROXY/HTTPS_PROXY
     http = httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=3.0), trust_env=False)
+    embeddings_url = settings.embeddings_url or settings.llm_base_url.rstrip("/") + "/embeddings"
     app.state.embeddings = EmbeddingsClient(
-        http, settings.embeddings_url, settings.embeddings_model, settings.embeddings_dim
+        http, embeddings_url, settings.embeddings_model, settings.embeddings_dim,
+        settings.embeddings_api_key or settings.llm_api_key,
     )
     set_embeddings_client(app.state.embeddings)  # тот же клиент для MCP-инструментов
     try:

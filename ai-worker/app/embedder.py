@@ -7,13 +7,14 @@ BATCH_SIZE = 16
 
 
 class EmbeddingsClient:
-    """Клиент сервиса embedder: POST в формате OpenAI /v1/embeddings."""
+    """Клиент эмбеддингов в формате OpenAI (/v1/embeddings): шлюз с EmbeddingsGigaR, ключ – в заголовке."""
 
-    def __init__(self, url: str, model: str, dim: int, timeout: float = 60.0) -> None:
+    def __init__(self, url: str, model: str, dim: int, api_key: str = "", timeout: float = 60.0) -> None:
         self._url = url
         self._model = model
         self._dim = dim
-        self._http = httpx.AsyncClient(timeout=timeout)
+        headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+        self._http = httpx.AsyncClient(timeout=timeout, headers=headers)
 
     @property
     def model(self) -> str:

@@ -9,15 +9,16 @@ class EmbeddingsError(Exception):
 
 
 class EmbeddingsClient:
-    def __init__(self, http: httpx.AsyncClient, url: str, model: str, dim: int):
+    def __init__(self, http: httpx.AsyncClient, url: str, model: str, dim: int, api_key: str = ""):
         self.http = http
         self.url = url
         self.model = model
         self.dim = dim
+        self.headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
         try:
-            response = await self.http.post(self.url, json={"input": texts, "model": self.model})
+            response = await self.http.post(self.url, json={"input": texts, "model": self.model}, headers=self.headers)
             response.raise_for_status()
             items = sorted(response.json()["data"], key=lambda item: item["index"])
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:

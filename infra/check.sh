@@ -53,11 +53,6 @@ net_curl() {
     docker run --rm --network "$net" curlimages/curl:8.21.0 -fsS "$@"
 }
 s3() { net_curl --aws-sigv4 aws:amz:garage:s3 --user "$S3_ACCESS_KEY_ID:$S3_SECRET_ACCESS_KEY" "$@"; }
-# размер вектора, который embedder возвращает для короткого текста
-embedding_dim() {
-    net_curl -H 'Content-Type: application/json' -d '{"model":"deepvk/USER-bge-m3","input":["проверка эмбеддинга"]}' \
-        http://embedder:80/v1/embeddings | grep -o '"embedding":\[[^]]*\]' | tr ',' '\n' | wc -l | tr -d ' '
-}
 s3_roundtrip() {
     local url="http://garage:3900/$S3_BUCKET/check/probe-$(date +%s).txt"
     s3 -X PUT --data-binary probe "$url" &&
@@ -66,7 +61,7 @@ s3_roundtrip() {
 }
 
 echo "Контейнеры"
-for s in postgres rabbitmq garage embedder; do
+for s in postgres rabbitmq garage; do
     check "$s работает (healthy)" test "$(health "$s")" = healthy
 done
 check "migrations завершились без ошибок" exited_ok migrations
@@ -99,9 +94,6 @@ if [ -n "${S3_BACKEND_ACCESS_KEY_ID:-}" ]; then
     check "у backend права только на чтение $S3_BUCKET" \
         grep -qE "^R\s+$S3_BACKEND_ACCESS_KEY_ID" <<<"$(garage bucket info "$S3_BUCKET")"
 fi
-
-echo "Эмбеддинги"
-check "embedder возвращает вектор размером 1024" test "$(embedding_dim)" = 1024
 
 echo "GigaChat"
 if [ "${CHECK_SKIP_GIGACHAT:-}" = 1 ]; then

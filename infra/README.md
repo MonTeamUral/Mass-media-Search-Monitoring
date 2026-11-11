@@ -1,6 +1,6 @@
 # Инфраструктура
 
-Всё, на чём работают сервисы команды: PostgreSQL с pgvector, RabbitMQ, хранилище оригиналов Garage (S3), сервис эмбеддингов embedder и reverse proxy Caddy. Архитектура и контракты описаны на странице архитектуры и в `docs/`.
+Всё, на чём работают сервисы команды: PostgreSQL с pgvector, RabbitMQ, хранилище оригиналов Garage (S3) и reverse proxy Caddy. Эмбеддинги и модель – у шлюза GigaChat. Архитектура и контракты описаны на странице архитектуры и в `docs/`.
 
 ```
 docker-compose.yml           все сервисы; инфраструктура стартует всегда, сервисы команды — с профилем app
@@ -31,7 +31,6 @@ infra/certs/                 корневой сертификат Минциф�
    ```bash
    docker compose up -d
    ```
-   При первом запуске embedder скачивает модель (~2,3 ГБ), это занимает несколько минут.
 3. Один раз после первого запуска настроить Garage (на Windows — из Git Bash):
    ```bash
    ./infra/garage/init.sh
@@ -56,7 +55,7 @@ docker compose --profile app up -d --build
 | RabbitMQ | `localhost:5672` | `rabbitmq:5672` | collector и ai-worker — свои пользователи из `.env` |
 | Панель RabbitMQ | http://localhost:15672 | — | `RABBITMQ_DEFAULT_USER` / `RABBITMQ_DEFAULT_PASS` |
 | Garage (S3) | `http://localhost:3900` | `http://garage:3900` | `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, регион `garage`; у backend свой ключ только на чтение `S3_BACKEND_*` |
-| Эмбеддинги | `http://localhost:8080/v1/embeddings` | `http://embedder:80/v1/embeddings` | не нужны |
+| Эмбеддинги | `LLM_BASE_URL/embeddings` | `LLM_BASE_URL/embeddings` | `LLM_API_KEY` (или `EMBEDDINGS_URL`, `EMBEDDINGS_API_KEY`) |
 
 Какие переменные получает каждый сервис в контейнере, видно в `docker-compose.yml`: это и есть контракт.
 
@@ -84,13 +83,18 @@ ALTER TABLE news DROP COLUMN lang;
 
 ## Эмбеддинги
 
-Векторы считает сервис `embedder`: открытая модель [deepvk/USER-bge-m3](https://huggingface.co/deepvk/USER-bge-m3) на процессоре сервера, запущенная в [Text Embeddings Inference](https://github.com/huggingface/text-embeddings-inference). Ключ и интернет для работы не нужны, лимитов по токенам нет. Ai-worker считает векторы статей, backend — векторы поисковых запросов и задач пользователей.
+Векторы считает GigaChat: модель EmbeddingsGigaR через тот же шлюз в формате OpenAI, что и модель для выжимок
+(`LLM_BASE_URL/embeddings`, ключ `LLM_API_KEY`; другой шлюз – `EMBEDDINGS_URL` и `EMBEDDINGS_API_KEY`). Ai-worker
+считает векторы статей, тем и поисковых запросов, backend – вопросов к ассистенту и задач пользователей.
 
-- API как у OpenAI: `POST /v1/embeddings` с телом `{"model": "deepvk/USER-bge-m3", "input": ["текст 1", "текст 2"]}`, до 16 текстов за раз. Подходит любой OpenAI-совместимый клиент.
-- Вектор на 1024 числа, уже нормализованный: близость считается косинусом (в pgvector — оператор `<=>`). Префиксы вроде `query:` / `passage:` модели не нужны.
-- Тексты длиннее 1024 токенов обрезаются. Поэтому для статьи передавайте заголовок, выжимку и начало текста — именно в таком порядке.
-- Скорость на сервере: ~0,1 с на короткий запрос, ~6 с на статью. Ускорения от больших пачек нет, процессор считает по очереди.
-- Модель и её версия зафиксированы в `docker-compose.yml`. Если их поменять, все векторы в базе придётся пересчитать.
+- Вектор на 2560 чисел, в базе – `halfvec(2560)` с индексом HNSW: у типа `vector` индекс строится только до 2000.
+  Близость считается косинусом (оператор `<=>`).
+- Для статьи передаются заголовок, выжимка и первые 2000 знаков текста.
+- Скорость: около 0,5 с на статью, пачка до 16 текстов за раз. Стоит около 0,00005 за статью.
+- После смены модели эмбеддингов векторы считаются заново: `docker compose exec ai-worker python -m app.reembed`.
+
+До 11 ноября 2026 векторы считал свой сервис embedder (deepvk/USER-bge-m3, 1024) на процессоре сервера:
+на виртуалке с 4 ядрами он занимал их все и временами не отвечал.
 
 ## GigaChat и сертификат Минцифры
 
@@ -130,7 +134,6 @@ COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml:docker-compose.lan.yml
 | Адрес | Что там |
 |---|---|
 | http://192.168.102.24:15672 | панель RabbitMQ: очереди, пользователи, сообщения. Логин `RABBITMQ_DEFAULT_USER`, пароль `RABBITMQ_DEFAULT_PASS` |
-| http://192.168.102.24:8080/docs | Swagger embedder: можно отправить текст и получить вектор |
 | `192.168.102.24:5432` | PostgreSQL для DBeaver или pgAdmin: база и пользователь из `POSTGRES_DB` / `POSTGRES_USER` |
 
 Их видит любой компьютер в локальной сети. Чтобы закрыть, уберите `:docker-compose.lan.yml` из `COMPOSE_FILE` и выполните `docker compose up -d`. Порт сообщений RabbitMQ (5672) и S3 (3900) в сеть не открываются никогда.

@@ -119,7 +119,7 @@ class Repository:
             await conn.execute(
                 """
                 UPDATE news
-                SET summary = $2, industry_codes = $3, embedding = $4::text::vector,
+                SET summary = $2, industry_codes = $3, embedding = $4::text::halfvec,
                     embedding_model = $5, indexed_at = now(), status = 'indexed', last_error = $11,
                     priority = $6, priority_reasons = $7, priority_factors = $8,
                     summary_check = $9, summary_issues = $10, regions = $12, abroad = $13,
@@ -160,9 +160,9 @@ class Repository:
         """Ближайшая по смыслу тема: id, название и косинусная близость."""
         row = await self._pool.fetchrow(
             """
-            SELECT id, name, 1 - (embedding <=> $1::text::vector) AS similarity
+            SELECT id, name, 1 - (embedding <=> $1::text::halfvec) AS similarity
             FROM topics WHERE embedding IS NOT NULL
-            ORDER BY embedding <=> $1::text::vector
+            ORDER BY embedding <=> $1::text::halfvec
             LIMIT 1
             """,
             vector_text(embedding),
@@ -172,7 +172,7 @@ class Repository:
     async def add_topic(self, name: str, embedding: list[float]) -> int:
         return await self._pool.fetchval(
             """
-            INSERT INTO topics (name, embedding) VALUES ($1, $2::text::vector)
+            INSERT INTO topics (name, embedding) VALUES ($1, $2::text::halfvec)
             ON CONFLICT (name) DO UPDATE SET name = excluded.name
             RETURNING id
             """,
@@ -293,7 +293,7 @@ class Repository:
         await self._pool.execute(
             """
             UPDATE search_queries
-            SET kind = $2, sphere_id = $3, concern = $4, summary = $5, embedding = $6::text::vector,
+            SET kind = $2, sphere_id = $3, concern = $4, summary = $5, embedding = $6::text::halfvec,
                 annotation_version = $7, annotated_at = now(), last_error = NULL
             WHERE id = $1
             """,
