@@ -482,6 +482,42 @@ async def test_digest_has_section_for_task(client, db, digest_model):
     assert "[1] Решение по ставке" in content and content.count("; по задаче)") == 1
 
 
+async def test_digest_drops_articles_model_refuses_on(client, db, monkeypatch):
+    # GigaChat отвечает шаблонным отказом, если в запросе есть статья на «чувствительную» тему
+    refusal = ("Генеративные языковые модели не обладают собственным мнением – их ответы являются обобщением "
+               "информации, находящейся в открытом доступе.")
+    answer = {"main": [{"text": "Ставку сохранили.", "refs": [1]}], "task": [], "region": [], "trends": [],
+              "watch": []}
+    calls = []
+
+    def handler(request):
+        payload = json.loads(request.content)
+        calls.append(payload)
+        refused = "Спорная" in payload["messages"][1]["content"]
+        if "max_tokens" in payload:
+            content = refusal if refused else "Хорошо, напишу."
+        else:
+            content = refusal if refused else json.dumps(answer, ensure_ascii=False)
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(digest.httpx, "AsyncClient",
+                        lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs))
+    digest._cache.clear()
+    source_id = await add_source(db)
+    await add_news(db, source_id, "Решение по ставке", ["finance"], days_ago=0, score=9)
+    await add_news(db, source_id, "Спорная статья об ударах по НПЗ", ["oil_gas"], days_ago=0, score=8)
+    params = {**UTC, "date_from": utc_day(), "date_to": utc_day()}
+
+    data = (await client.get("/api/news/digest", params=params, headers=await register(client, "refuse@example.ru"))).json()
+
+    assert data["available"] is True
+    assert [article["title"] for article in data["articles"]] == ["Решение по ставке"]
+    assert data["main"] == [{"text": "Ставку сохранили.", "refs": [1]}]
+    # сводка, две проверки по одной статье, сводка без спорной статьи
+    assert len(calls) == 4 and sum("max_tokens" in call for call in calls) == 2
+
+
 async def test_digest_without_model_has_articles_only(client, db, monkeypatch):
     def handler(request):
         return httpx.Response(503)

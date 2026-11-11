@@ -6,6 +6,11 @@ Backend отбирает статьи – главное по приоритет
 JSON-схеме, ссылки на несуществующие номера отбрасываются. Модель – та же, что у ассистента (LLM_BASE_URL,
 LLM_MODEL, LLM_API_KEY): локальная или шлюз GigaChat, смотря что задано в настройках.
 
+Если GigaChat отвечает шаблонным отказом (так он реагирует на военные и политические темы, а их много
+в статьях по задаче об ударах по НПЗ), каждая статья проверяется отдельным коротким запросом, статьи
+с отказом убираются, и сводка пишется по остальным. Если по одной ни одна не отказывает, сводка пишется
+без статей по задаче.
+
 Сводка пишется десятки секунд, поэтому хранится в памяти backend DIGEST_CACHE_SECONDS: главная и файл сводки
 за тот же период ее не пересчитывают. Если модель не ответила, отдаются статьи без выводов (available = false).
 """
@@ -23,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.models import Region
+from app.services.assistant import SCREEN_MAX_TOKENS, is_refusal
 from app.services.news_feed import FeedFilter, Viewer, key_news, task_news, weekly_trends
 
 logger = logging.getLogger(__name__)
@@ -37,6 +43,8 @@ ARTICLE_CHARS = 500
 # сколько пунктов каждого раздела и ссылок у пункта оставлять
 LIMITS = {"main": 5, "task": 3, "region": 3, "trends": 3, "watch": 3}
 MAX_REFS = 3
+# одновременных проверок статей на отказ модели: шлюз не любит частые запросы
+SCREEN_CONCURRENCY = 4
 
 PROMPT = """Ты аналитик органа власти. Тебе дают текущую задачу пользователя, самые важные статьи за период
 с номерами в квадратных скобках, их приоритет (от 1 до 10) для региона пользователя и для всей страны, и темы,
@@ -135,14 +143,8 @@ def clean(raw: dict | None, count: int) -> dict[str, list[dict]] | None:
     return result if result["main"] else None
 
 
-async def ask_model(content: str, region: str) -> dict | None:
-    """Сводка от модели по JSON-схеме; None, если модель не ответила или ответила не по схеме."""
-    payload = {
-        "model": settings.llm_model,
-        "messages": [{"role": "system", "content": PROMPT.format(region=region)}, {"role": "user", "content": content}],
-        "response_format": {"type": "json_schema", "json_schema": {"name": "digest", "schema": SCHEMA, "strict": True}},
-        "temperature": 0.2,
-    }
+async def call_model(payload: dict) -> str | None:
+    """Текст ответа модели; None, если она не ответила."""
     try:
         async with httpx.AsyncClient(timeout=settings.digest_timeout) as client:
             response = await client.post(
@@ -151,10 +153,54 @@ async def ask_model(content: str, region: str) -> dict | None:
                 headers={"Authorization": f"Bearer {settings.llm_api_key}"},
             )
             response.raise_for_status()
-            return json.loads(response.json()["choices"][0]["message"]["content"])
+            return response.json()["choices"][0]["message"]["content"] or ""
     except (httpx.HTTPError, KeyError, IndexError, ValueError) as exc:
         logger.warning("Сводка: модель не ответила: %r", exc)
         return None
+
+
+async def ask_model(content: str, region: str) -> tuple[dict | None, bool]:
+    """Сводка от модели по JSON-схеме и признак шаблонного отказа GigaChat.
+
+    Сводка None, если модель не ответила, отказалась или ответила не по схеме.
+    """
+    text = await call_model({
+        "model": settings.llm_model,
+        "messages": [{"role": "system", "content": PROMPT.format(region=region)}, {"role": "user", "content": content}],
+        "response_format": {"type": "json_schema", "json_schema": {"name": "digest", "schema": SCHEMA, "strict": True}},
+        "temperature": 0.2,
+    })
+    if text is None:
+        return None, False
+    if is_refusal(text):
+        return None, True
+    try:
+        return json.loads(text), False
+    except ValueError as exc:
+        logger.warning("Сводка: ответ модели не по схеме: %r", exc)
+        return None, False
+
+
+async def refused_articles(articles: list[dict], region: str, request) -> set[int]:
+    """id статей, на которых модель отказывается: каждая проверяется отдельно, ответ – несколько токенов.
+
+    request(items) – текст запроса сводки по этим статьям.
+    """
+    semaphore = asyncio.Semaphore(SCREEN_CONCURRENCY)
+
+    async def refuses(item: dict) -> bool:
+        async with semaphore:
+            text = await call_model({
+                "model": settings.llm_model,
+                "messages": [{"role": "system", "content": PROMPT.format(region=region)},
+                             {"role": "user", "content": request([item])}],
+                "temperature": 0,
+                "max_tokens": SCREEN_MAX_TOKENS,
+            })
+        return text is not None and is_refusal(text)
+
+    checks = await asyncio.gather(*(refuses(item) for item in articles))
+    return {item["id"] for item, refused in zip(articles, checks) if refused}
 
 
 def period_label(feed: FeedFilter) -> str:
@@ -170,10 +216,23 @@ async def build(db: AsyncSession, feed: FeedFilter, viewer: Viewer) -> dict[str,
     region_name = region.name if region else viewer.region
     codes = {code for item in articles for code in item["regions"]}
     names = dict((await db.execute(select(Region.code, Region.name).where(Region.code.in_(codes)))).all()) if codes else {}
+    def request(items: list[dict]) -> str:
+        return model_request(items, trends, region_name, period_label(feed), names, viewer.task, task_ids)
+
     points = None
     if articles:
-        content = model_request(articles, trends, region_name, period_label(feed), names, viewer.task, task_ids)
-        points = clean(await ask_model(content, region_name), len(articles))
+        raw, refused = await ask_model(request(articles), region_name)
+        if refused:
+            dropped = await refused_articles(articles, region_name, request)
+            # по одной ни одна статья не отказывает: убираются статьи по задаче, их темы чаще всего и причина
+            if not dropped:
+                dropped = task_ids
+            logger.info("Сводка: модель отказалась, без %s статей из %s", len(dropped), len(articles))
+            kept = [item for item in articles if item["id"] not in dropped]
+            if kept and dropped:
+                articles = kept
+                raw, _ = await ask_model(request(articles), region_name)
+        points = clean(raw, len(articles))
     empty = {name: [] for name in LIMITS}
     renamed = {"region": "region_points", "task": "task_points"}
     return {
