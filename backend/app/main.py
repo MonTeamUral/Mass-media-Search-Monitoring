@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -8,10 +9,22 @@ from app.config import settings
 from app.db import engine
 from app.errors import register_error_handlers
 from app.mcp_server import mcp_routes, session_manager, set_embeddings_client
-from app.routers import assistant, auth, focus, industries, news, queries, system, tokens
+from app.routers import admin, assistant, auth, focus, industries, news, queries, system, tokens
+from app.services import events
 from app.services.embeddings import EmbeddingsClient
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+
+async def clean_events() -> None:
+    while True:
+        try:
+            removed = await events.cleanup(settings.events_keep_days)
+            if removed:
+                logging.getLogger(__name__).info("Журнал действий: удалено старых событий %s", removed)
+        except Exception:
+            logging.getLogger(__name__).exception("Журнал действий: очистка не удалась")
+        await asyncio.sleep(24 * 3600)
 
 
 @asynccontextmanager
@@ -25,11 +38,14 @@ async def lifespan(app: FastAPI):
         settings.embeddings_api_key or settings.llm_api_key,
     )
     set_embeddings_client(app.state.embeddings)  # тот же клиент для MCP-инструментов
+    # журнал действий: раз в сутки удалять события старше events_keep_days
+    cleanup = asyncio.create_task(clean_events())
     try:
         # MCP SDK: менеджер Streamable HTTP должен работать всё время жизни приложения
         async with session_manager.run():
             yield
     finally:
+        cleanup.cancel()
         # при остановке: закрыть соединения с embedder и с базой
         await http.aclose()
         await engine.dispose()
@@ -43,6 +59,7 @@ TAGS = [
     {"name": "news", "description": "Новости и источники для экранов кабинета"},
     {"name": "queries", "description": "Поисковые запросы жителей: настроения по сферам жизни"},
     {"name": "assistant", "description": "Чат с ИИ-ассистентом в кабинете"},
+    {"name": "admin", "description": "Журнал действий пользователей и аналитика для администратора"},
     {"name": "system", "description": "Состояние системы"},
 ]
 
@@ -59,6 +76,8 @@ app = FastAPI(
 )
 
 register_error_handlers(app)
+# журнал действий: каждый запрос к /api (app/services/events.py)
+app.add_middleware(events.EventsMiddleware)
 
 app.include_router(system.router)
 app.include_router(auth.router)
@@ -68,6 +87,7 @@ app.include_router(tokens.router)
 app.include_router(news.router)
 app.include_router(queries.router)
 app.include_router(assistant.router)
+app.include_router(admin.router)
 
 # MCP для ИИ-ассистентов: /mcp (Streamable HTTP) и /mcp/sse (старые клиенты). В OpenAPI не попадает:
 # это не REST, а отдельный протокол со своим описанием инструментов.

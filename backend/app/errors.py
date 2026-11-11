@@ -30,6 +30,12 @@ class UnauthorizedError(AppError):
     headers = {"WWW-Authenticate": "Bearer"}
 
 
+class ForbiddenError(AppError):
+    status_code = 403
+    code = "forbidden"
+    default_message = "Этот раздел только для администратора."
+
+
 class InviteRequiredError(AppError):
     status_code = 403
     code = "invite_required"

@@ -46,6 +46,7 @@ class User(BaseModel):
     id: int
     email: str
     created_at: datetime
+    is_admin: bool = Field(False, description="Администратор: ему открыт раздел «Аналитика» (ADMIN_EMAILS)")
 
 
 class AuthResponse(BaseModel):
@@ -452,6 +453,99 @@ class StopPhraseCreate(BaseModel):
     phrase: str = Field(min_length=2, max_length=60, description="Слово или фраза: запросы с ними скрываются")
 
 
+# --- журнал действий и аналитика администратора ---
+
+
+class TrackEvent(BaseModel):
+    kind: Literal["page", "action"] = Field(description="page – открыта страница, action – действие в кабинете")
+    name: str = Field(min_length=1, max_length=100, examples=["/events", "pdf_download"])
+    details: dict = Field(default_factory=dict, description="Подробности: до 30 полей, длинный текст обрезается")
+
+
+class AdminTotals(BaseModel):
+    users_total: int = Field(description="Всего зарегистрировано")
+    users_new: int = Field(description="Зарегистрировались за период")
+    active_users: int = Field(description="Пользователей с действиями за период")
+    visitors: int = Field(description="Посетителей кабинета, включая без входа")
+    page_views: int
+    questions: int = Field(description="Вопросов ИИ-ассистенту")
+    searches: int = Field(description="Поисков по словам и по смыслу")
+    downloads: int = Field(description="Скачанных PDF-сводок")
+    bot_users: int = Field(description="Пользователей Telegram-бота")
+    mcp_calls: int = Field(description="Вызовов инструментов ИИ-ассистентами по MCP")
+    errors: int = Field(description="Ответов с ошибкой сервера (5xx)")
+
+
+class AdminDay(BaseModel):
+    date: date
+    active_users: int
+    visitors: int
+    page_views: int
+    questions: int
+    requests: int
+
+
+class CountItem(BaseModel):
+    name: str
+    count: int
+    users: int = Field(description="Сколько разных пользователей")
+
+
+class AdminQuestion(BaseModel):
+    created_at: datetime
+    user_id: int | None
+    email: str | None
+    client: str
+    question: str
+
+
+class AdminOverview(BaseModel):
+    date_from: date
+    date_to: date
+    totals: AdminTotals
+    days: list[AdminDay]
+    clients: list[CountItem] = Field(description="web – кабинет, bot – Telegram, mcp – ИИ-ассистенты, api – прочие")
+    pages: list[CountItem]
+    actions: list[CountItem]
+    searches: list[CountItem] = Field(description="Частые слова поиска")
+    requests: list[CountItem] = Field(description="Частые запросы к API")
+    errors: list[CountItem] = Field(description="Запросы с ошибками (4xx и 5xx), name – «код адрес»")
+    questions: list[AdminQuestion] = Field(description="Последние вопросы ассистенту")
+
+
+class AdminUser(BaseModel):
+    id: int
+    email: str
+    created_at: datetime
+    region: RegionRef | None
+    last_seen: datetime | None
+    events: int
+    page_views: int
+    questions: int
+    searches: int
+    clients: list[str]
+
+
+class AdminEvent(BaseModel):
+    id: int
+    created_at: datetime
+    user_id: int | None
+    email: str | None
+    client: str
+    visitor: str | None
+    kind: Literal["request", "page", "action", "tool"]
+    name: str
+    status: int | None
+    duration_ms: int | None
+    details: dict
+    ip: str | None
+
+
+class AdminEventPage(BaseModel):
+    total: int
+    items: list[AdminEvent]
+
+
 # --- assistant ---
 
 
@@ -480,7 +574,7 @@ class ChatRequest(BaseModel):
 
 ErrorCode = Literal[
     "validation_error", "email_taken", "invalid_credentials", "unauthorized", "not_found", "unknown_industry",
-    "embedder_unavailable", "storage_unavailable", "invite_required", "too_many_requests",
+    "embedder_unavailable", "storage_unavailable", "invite_required", "too_many_requests", "forbidden",
 ]
 
 

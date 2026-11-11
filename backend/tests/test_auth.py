@@ -14,7 +14,7 @@ async def test_register_returns_token_and_user(client):
     assert body["expires_in"] == 7 * 24 * 3600
     assert body["access_token"]
     assert body["user"]["email"] == "ann@example.ru"  # почта приводится к нижнему регистру
-    assert set(body["user"]) == {"id", "email", "created_at"}  # хеша пароля в ответе нет
+    assert set(body["user"]) == {"id", "email", "created_at", "is_admin"}  # хеша пароля в ответе нет
 
 
 async def test_password_stored_as_argon2_hash(client, db):

@@ -28,6 +28,7 @@ from app.config import settings
 from app.db import SessionLocal
 from app.errors import error_response
 from app.deps import user_id_by_api_token
+from app.services import events
 from app.services.embeddings import EmbeddingsClient, EmbeddingsError
 from app.services import news_search
 from app.services.news_search import SearchInputError, get_article, important_news, load_focus
@@ -128,6 +129,7 @@ async def search_news(
     get_news_article(id).
     """
     user_id = require_user_id()
+    events.tool(user_id, "search_news", {"query": query, "date_from": date_from, "date_to": date_to, "limit": limit})
     if _embeddings is None:
         raise ToolError("Сервис поиска ещё запускается. Повторите запрос через несколько секунд.")
 
@@ -183,6 +185,8 @@ async def get_important_news(
     priority, priority_score, priority_score_for_regions, regions, abroad и priority_reasons.
     """
     user_id = require_user_id()
+    events.tool(user_id, "get_important_news", {"date_from": date_from, "date_to": date_to,
+                                                 "include_medium": include_medium, "limit": limit})
     async with SessionLocal() as db:
         focus = await load_focus(db, user_id)
         try:
@@ -207,7 +211,7 @@ async def get_news_article(
     summary_issues, priority, priority_reasons, content (полный текст; если он очень длинный, обрезан –
     тогда truncated = true).
     """
-    require_user_id()
+    events.tool(require_user_id(), "get_news_article", {"id": id})
     async with SessionLocal() as db:
         article = await get_article(db, id)
     if article is None:

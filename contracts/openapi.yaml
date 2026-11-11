@@ -31,6 +31,8 @@ tags:
     description: Поисковые запросы жителей – настроения по сферам жизни
   - name: assistant
     description: Чат с ИИ-ассистентом в кабинете
+  - name: admin
+    description: Журнал действий пользователей и аналитика для администратора
   - name: system
     description: Состояние системы
 
@@ -811,6 +813,153 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         "422": { $ref: "#/components/responses/ValidationError" }
 
+  /api/events:
+    post:
+      operationId: trackEvent
+      tags: [admin]
+      summary: Событие кабинета
+      description: |
+        Открытая страница или действие в кабинете – в журнал действий. Работает и без входа. Запросы к API журнал
+        пишет сам, по заголовкам `X-Client` (web, bot) и `X-Visitor` (случайный id браузера). Не больше 120 событий
+        в минуту с одного адреса.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TrackEvent" }
+      responses:
+        "204": { description: Событие принято }
+        "422": { $ref: "#/components/responses/ValidationError" }
+        "429":
+          description: Слишком много событий (`code` = `too_many_requests`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /api/admin/overview:
+    get:
+      operationId: getAdminOverview
+      tags: [admin]
+      summary: "Аналитика: обзор"
+      description: |
+        Сколько пользуются и чем: итоги и дни периода, клиенты, страницы, действия, поиски, частые запросы к API,
+        ошибки и последние вопросы ассистенту. Только администраторам.
+      parameters:
+        - name: date_from
+          in: query
+          description: Первый день; без дат – последние 30 дней
+          schema: { type: [string, "null"], format: date }
+        - name: date_to
+          in: query
+          schema: { type: [string, "null"], format: date }
+        - name: utc_offset
+          in: query
+          description: Часовой пояс администратора, минуты от UTC
+          schema: { type: integer, minimum: -720, maximum: 840, default: 180 }
+      responses:
+        "200":
+          description: Обзор
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminOverview" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: Не администратор (`code` = `forbidden`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /api/admin/users:
+    get:
+      operationId: listAdminUsers
+      tags: [admin]
+      summary: "Аналитика: пользователи"
+      description: Все пользователи – когда зарегистрировались, когда были последний раз и что делали за период.
+      parameters:
+        - name: date_from
+          in: query
+          description: Первый день; без дат – последние 30 дней
+          schema: { type: [string, "null"], format: date }
+        - name: date_to
+          in: query
+          schema: { type: [string, "null"], format: date }
+        - name: utc_offset
+          in: query
+          description: Часовой пояс администратора, минуты от UTC
+          schema: { type: integer, minimum: -720, maximum: 840, default: 180 }
+      responses:
+        "200":
+          description: Пользователи, самые активные первыми
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/AdminUser" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: Не администратор (`code` = `forbidden`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /api/admin/events:
+    get:
+      operationId: listAdminEvents
+      tags: [admin]
+      summary: "Аналитика: журнал действий"
+      description: События по отбору, новые сверху.
+      parameters:
+        - name: date_from
+          in: query
+          description: Первый день; без дат – последние 30 дней
+          schema: { type: [string, "null"], format: date }
+        - name: date_to
+          in: query
+          schema: { type: [string, "null"], format: date }
+        - name: utc_offset
+          in: query
+          description: Часовой пояс администратора, минуты от UTC
+          schema: { type: integer, minimum: -720, maximum: 840, default: 180 }
+        - name: user_id
+          in: query
+          schema: { type: [integer, "null"] }
+        - name: client
+          in: query
+          schema: { type: [string, "null"], enum: [web, bot, mcp, api, null] }
+        - name: kind
+          in: query
+          schema: { type: [string, "null"], enum: [request, page, action, tool, null] }
+        - name: name
+          in: query
+          description: Часть адреса или названия события
+          schema: { type: string, maxLength: 200, default: "" }
+        - name: errors
+          in: query
+          description: Только ответы с ошибкой (4xx и 5xx)
+          schema: { type: boolean, default: false }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+        - name: offset
+          in: query
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        "200":
+          description: События
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminEventPage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: Не администратор (`code` = `forbidden`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
   /api/assistant/chat:
     post:
       operationId: chatWithAssistant
@@ -991,7 +1140,7 @@ components:
               type: string
               enum: [validation_error, email_taken, invalid_credentials, unauthorized, not_found, unknown_industry,
                      unknown_region, embedder_unavailable, storage_unavailable, invite_required,
-                     too_many_requests]
+                     too_many_requests, forbidden]
             message:
               type: string
               description: Текст для человека, на русском
@@ -1039,6 +1188,10 @@ components:
         id: { type: integer }
         email: { type: string, format: email }
         created_at: { type: string, format: date-time }
+        is_admin:
+          type: boolean
+          default: false
+          description: Администратор – ему открыт раздел «Аналитика» (ADMIN_EMAILS)
 
     Industry:
       type: object
@@ -1644,3 +1797,124 @@ components:
           type: [string, "null"]
           description: Адрес бота без @ для ссылки t.me/<адрес>?start=<ключ доступа>; null – бот не настроен
           examples: [msmm_news_bot]
+
+    TrackEvent:
+      type: object
+      required: [kind, name]
+      properties:
+        kind: { type: string, enum: [page, action], description: page – открыта страница, action – действие }
+        name: { type: string, minLength: 1, maxLength: 100, examples: ["/events", pdf_download] }
+        details: { type: object, description: Подробности – до 30 полей, длинный текст обрезается }
+
+    AdminTotals:
+      type: object
+      required: [users_total, users_new, active_users, visitors, page_views, questions, searches, downloads,
+                 bot_users, mcp_calls, errors]
+      properties:
+        users_total: { type: integer, description: Всего зарегистрировано }
+        users_new: { type: integer, description: Зарегистрировались за период }
+        active_users: { type: integer, description: Пользователей с действиями за период }
+        visitors: { type: integer, description: Посетителей кабинета, включая без входа }
+        page_views: { type: integer }
+        questions: { type: integer, description: Вопросов ИИ-ассистенту }
+        searches: { type: integer, description: Поисков по словам и по смыслу }
+        downloads: { type: integer, description: Скачанных PDF-сводок }
+        bot_users: { type: integer, description: Пользователей Telegram-бота }
+        mcp_calls: { type: integer, description: Вызовов инструментов ИИ-ассистентами по MCP }
+        errors: { type: integer, description: Ответов с ошибкой сервера (5xx) }
+
+    AdminDay:
+      type: object
+      required: [date, active_users, visitors, page_views, questions, requests]
+      properties:
+        date: { type: string, format: date }
+        active_users: { type: integer }
+        visitors: { type: integer }
+        page_views: { type: integer }
+        questions: { type: integer }
+        requests: { type: integer }
+
+    CountItem:
+      type: object
+      required: [name, count, users]
+      properties:
+        name: { type: string }
+        count: { type: integer }
+        users: { type: integer, description: Сколько разных пользователей }
+
+    AdminQuestion:
+      type: object
+      required: [created_at, user_id, email, client, question]
+      properties:
+        created_at: { type: string, format: date-time }
+        user_id: { type: [integer, "null"] }
+        email: { type: [string, "null"] }
+        client: { type: string }
+        question: { type: string }
+
+    AdminOverview:
+      type: object
+      required: [date_from, date_to, totals, days, clients, pages, actions, searches, requests, errors, questions]
+      properties:
+        date_from: { type: string, format: date }
+        date_to: { type: string, format: date }
+        totals: { $ref: "#/components/schemas/AdminTotals" }
+        days: { type: array, items: { $ref: "#/components/schemas/AdminDay" } }
+        clients:
+          type: array
+          items: { $ref: "#/components/schemas/CountItem" }
+          description: web – кабинет, bot – Telegram, mcp – ИИ-ассистенты, api – прочие
+        pages: { type: array, items: { $ref: "#/components/schemas/CountItem" } }
+        actions: { type: array, items: { $ref: "#/components/schemas/CountItem" } }
+        searches: { type: array, items: { $ref: "#/components/schemas/CountItem" }, description: Частые слова поиска }
+        requests: { type: array, items: { $ref: "#/components/schemas/CountItem" }, description: Частые запросы к API }
+        errors:
+          type: array
+          items: { $ref: "#/components/schemas/CountItem" }
+          description: Запросы с ошибками (4xx и 5xx), name – «код адрес»
+        questions:
+          type: array
+          items: { $ref: "#/components/schemas/AdminQuestion" }
+          description: Последние вопросы ассистенту
+
+    AdminUser:
+      type: object
+      required: [id, email, created_at, region, last_seen, events, page_views, questions, searches, clients]
+      properties:
+        id: { type: integer }
+        email: { type: string }
+        created_at: { type: string, format: date-time }
+        region:
+          anyOf:
+            - $ref: "#/components/schemas/RegionRef"
+            - type: "null"
+        last_seen: { type: [string, "null"], format: date-time }
+        events: { type: integer }
+        page_views: { type: integer }
+        questions: { type: integer }
+        searches: { type: integer }
+        clients: { type: array, items: { type: string } }
+
+    AdminEvent:
+      type: object
+      required: [id, created_at, user_id, email, client, visitor, kind, name, status, duration_ms, details, ip]
+      properties:
+        id: { type: integer }
+        created_at: { type: string, format: date-time }
+        user_id: { type: [integer, "null"] }
+        email: { type: [string, "null"] }
+        client: { type: string }
+        visitor: { type: [string, "null"] }
+        kind: { type: string, enum: [request, page, action, tool] }
+        name: { type: string }
+        status: { type: [integer, "null"] }
+        duration_ms: { type: [integer, "null"] }
+        details: { type: object }
+        ip: { type: [string, "null"] }
+
+    AdminEventPage:
+      type: object
+      required: [total, items]
+      properties:
+        total: { type: integer }
+        items: { type: array, items: { $ref: "#/components/schemas/AdminEvent" } }
