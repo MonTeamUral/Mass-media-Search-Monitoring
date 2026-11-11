@@ -132,3 +132,5 @@ async def test_admin_analytics(client, db, monkeypatch):
     assert page["items"][0]["email"] == "worker@example.ru"
     pages = (await client.get("/api/admin/events", headers=boss, params={"kind": "page"})).json()
     assert [item["name"] for item in pages["items"]] == ["/"]
+    # просмотры самой аналитики в журнал не пишутся
+    assert not await logged(db, "name LIKE 'GET /api/admin/%'")

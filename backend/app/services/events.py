@@ -29,6 +29,8 @@ MAX_KEYS = 30
 SKIP = {
     "/api/health", "/api/events", "/api/regions", "/api/industries", "/api/me", "/api/telegram",
     "/api/auth/registration", "/api/queries/spheres", "/api/openapi.json", "/api/docs",
+    # сама аналитика: иначе просмотры администратора забивают частые обращения
+    "/api/admin/overview", "/api/admin/users", "/api/admin/events",
 }
 # параметры запроса, которые для аналитики ничего не говорят
 SKIP_PARAMS = {"utc_offset"}
