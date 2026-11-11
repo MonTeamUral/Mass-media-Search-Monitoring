@@ -129,6 +129,10 @@ services:
       # регистрация по коду приглашения (пусто – открыта) и вопросов ассистенту на пользователя в час
       REGISTRATION_CODE: ${REGISTRATION_CODE:-}
       ASSISTANT_PER_HOUR: ${ASSISTANT_PER_HOUR:-30}
+      # журнал действий и аналитика (#71): почты администраторов через запятую, сколько дней хранить журнал
+      ADMIN_EMAILS: ${ADMIN_EMAILS:-}
+      EVENTS_ENABLED: ${EVENTS_ENABLED:-true}
+      EVENTS_KEEP_DAYS: ${EVENTS_KEEP_DAYS:-365}
       # модель для ассистента и сводки: шлюз в формате OpenAI (LiteLLM с GigaChat)
       LLM_BASE_URL: ${LLM_BASE_URL:-}
       LLM_API_KEY: ${LLM_API_KEY:-}
