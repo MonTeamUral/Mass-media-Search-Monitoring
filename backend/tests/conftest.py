@@ -41,6 +41,8 @@ TEST_DATABASE_URL = f"{_base}/{TEST_DB_NAME}"
 os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 os.environ["JWT_SECRET"] = "test-jwt-secret-that-is-long-enough-for-hs256"
 
+import asyncio  # noqa: E402
+
 import asyncpg  # noqa: E402
 import httpx  # noqa: E402
 import pytest  # noqa: E402
@@ -115,9 +117,14 @@ async def clean_tables(database, fake_embeddings):
     fake_embeddings.fail = False
     fake_embeddings.calls.clear()
     from app.db import SessionLocal
+    from app.services import events
 
+    # журнал действий пишет в фоне: дождаться записи, иначе она столкнется с очисткой таблиц
+    while events._tasks:
+        await asyncio.gather(*list(events._tasks), return_exceptions=True)
     async with SessionLocal() as db:
         await db.execute(text("TRUNCATE api_tokens, user_config, users, news, sources RESTART IDENTITY CASCADE"))
+        await db.execute(text("TRUNCATE user_events"))
         await db.execute(text("TRUNCATE search_queries RESTART IDENTITY CASCADE"))
         # слова-фильтры из миграции добавлены одной командой, с одним временем; добавленные тестами – удаляются
         await db.execute(text(

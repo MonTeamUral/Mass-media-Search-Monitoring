@@ -1,7 +1,7 @@
 import time
 from collections import deque
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from fastapi.responses import StreamingResponse
 
 from app.config import settings
@@ -48,9 +48,12 @@ def check_limit(user_id: int, now: float | None = None) -> None:
     ),
     responses=responses(401, 404, 422, 429, 503),
 )
-async def chat(data: ChatRequest, db: DbSession, embeddings: Embeddings, user: CurrentUser):
+async def chat(data: ChatRequest, db: DbSession, embeddings: Embeddings, user: CurrentUser, request: Request):
     # только после входа и не больше assistant_per_hour вопросов в час: модель дорогая
     check_limit(user.id)
+    # журнал действий: о чем спросили и по каким статьям
+    request.state.event = {"question": data.messages[-1].content, "article_ids": data.article_ids,
+                           "article_id": data.article_id}
     # задача и регион из личного кабинета: модель учитывает их, вопрос о задаче ищется по ее тексту
     profile = await load_profile(db, user.id)
     # статьи ищутся до начала потока, чтобы ошибку поиска можно было вернуть обычным ответом

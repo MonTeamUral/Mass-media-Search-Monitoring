@@ -16,7 +16,8 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import DbSession
-from app.errors import UnauthorizedError
+from app.config import settings
+from app.errors import ForbiddenError, UnauthorizedError
 from app.models import ApiToken, User
 from app.security import API_TOKEN_PREFIX, decode_access_token, hash_api_token
 
@@ -95,3 +96,18 @@ async def get_optional_user(request: Request, db: DbSession) -> User | None:
 
 
 OptionalUser = Annotated[User | None, Depends(get_optional_user)]
+
+
+def is_admin(user: User) -> bool:
+    """Администратор – почта из ADMIN_EMAILS (через запятую, без учета регистра)."""
+    admins = {email.strip().lower() for email in settings.admin_emails.split(",") if email.strip()}
+    return user.email.lower() in admins
+
+
+async def get_admin_user(user: CurrentUser) -> User:
+    if not is_admin(user):
+        raise ForbiddenError()
+    return user
+
+
+AdminUser = Annotated[User, Depends(get_admin_user)]
