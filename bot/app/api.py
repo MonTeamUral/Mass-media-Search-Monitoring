@@ -44,8 +44,9 @@ def params_list(params: dict) -> list[tuple[str, str]]:
 class Api:
     def __init__(self, base_url: str, timeout: float = 200.0, transport: httpx.AsyncBaseTransport | None = None):
         # trust_env=False: backend внутренний, к нему ходим напрямую, мимо прокси из окружения
+        # X-Client: bot – журнал действий backend отличает бота от кабинета и других программ (#71)
         self._http = httpx.AsyncClient(base_url=base_url.rstrip("/") + "/", timeout=timeout, transport=transport,
-                                       trust_env=False)
+                                       trust_env=False, headers={"X-Client": "bot"})
 
     async def aclose(self) -> None:
         await self._http.aclose()
