@@ -179,10 +179,21 @@ export default function Assistant() {
     setParams({}, { replace: true });
   }, [params, setParams, startChat]);
 
-  // о какой статье разговор: заголовок для плашки над полем ввода
+  // О какой статье разговор: заголовок для плашки и подсказки по ней. Ответ на устаревший запрос отбрасывается:
+  // если до перехода из карточки был открыт пустой разговор о другой статье, она грузилась одновременно с новой,
+  // приходила позже и затирала ее – подсказки ждали не ту статью и висели заглушками.
+  // failed – статью не удалось загрузить: подсказки все равно показываются, общие
+  const [articleLoad, setArticleLoad] = useState({ id: null, failed: false });
   useEffect(() => {
-    if (!active.articleId) { setArticle(null); return; }
-    api(`/news/${active.articleId}`).then(setArticle).catch(() => setArticle(null));
+    const id = active.articleId;
+    setArticle(null);
+    setArticleLoad({ id: null, failed: false });
+    if (!id) return undefined;
+    let cancelled = false;
+    api(`/news/${id}`)
+      .then((data) => { if (!cancelled) { setArticle(data); setArticleLoad({ id, failed: false }); } })
+      .catch(() => !cancelled && setArticleLoad({ id, failed: true }));
+    return () => { cancelled = true; };
   }, [active.articleId]);
 
   useEffect(() => { bottom.current?.scrollIntoView({ block: 'end' }); }, [messages, active.id]);
@@ -213,11 +224,11 @@ export default function Assistant() {
   }, [user, live.version]);
   // Подсказки показываются, когда готово все, от чего они зависят: иначе карточки появлялись по одной и сдвигали
   // поле ввода. Разговор о статье – подсказки по ней, иначе по свежим статьям и задаче
-  const articleReady = article && article.id === active.articleId;
+  const articleReady = articleLoad.id !== null && articleLoad.id === active.articleId;
   let shownSuggestions = null;
   if (active.articleId) {
     shownSuggestions = articleReady
-      ? articleSuggestions(article, { regionName, task, industries: live.industries }) : null;
+      ? articleSuggestions(article || {}, { regionName, task, industries: live.industries }) : null;
   } else if (suggestions !== null && (!user || task !== null)) {
     shownSuggestions = task
       ? [{ key: 'task', icon: 'spark', text: 'Что нового по моей задаче?', hint: shorten(task) }, ...suggestions].slice(0, SUGGESTIONS)
@@ -499,7 +510,9 @@ export default function Assistant() {
           {active.articleId && (
             <div className="chat-focus">
               <Icon name="doc" />
-              <span>{articleReady ? `Вопросы о статье «${article.title}»` : 'Вопросы о статье: загружаем заголовок...'}</span>
+              <span>
+                {article ? `Вопросы о статье «${article.title}»` : articleReady ? 'Вопросы о статье' : 'Вопросы о статье: загружаем заголовок...'}
+              </span>
               <button className="icon-btn" aria-label="Спрашивать по всем статьям" title="Спрашивать по всем статьям"
                       onClick={() => updateChat(active.id, () => ({ articleId: null }))}>
                 <Icon name="close" />
