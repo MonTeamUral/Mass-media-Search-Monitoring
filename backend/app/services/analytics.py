@@ -67,7 +67,7 @@ async def overview(db: AsyncSession, date_from: date, date_to: date, utc_offset:
         GROUP BY d ORDER BY d
     """, {**p, "day_from": date_from, "day_to": date_to})
     questions = await rows(db, f"""
-        SELECT e.created_at, e.user_id, u.email, e.client, e.details->>'question' AS question
+        SELECT e.id, e.created_at, e.user_id, u.email, e.client, e.details->>'question' AS question
         FROM user_events e LEFT JOIN users u ON u.id = e.user_id
         WHERE {PERIOD} AND e.name = '{QUESTION}' AND coalesce(e.details->>'question', '') <> ''
         ORDER BY e.created_at DESC LIMIT {QUESTIONS}
@@ -108,9 +108,9 @@ async def users(db: AsyncSession, date_from: date, date_to: date, utc_offset: in
     return result
 
 
-async def events_page(db: AsyncSession, date_from: date, date_to: date, utc_offset: int, user_id: int | None,
-                      client: str | None, kind: str | None, name: str, errors: bool, limit: int,
-                      offset: int) -> dict[str, Any]:
+def event_filters(date_from: date, date_to: date, utc_offset: int, user_id: int | None, client: str | None,
+                  kind: str | None, name: str, text_query: str, errors: bool) -> tuple[str, dict[str, Any]]:
+    """Условие отбора записей журнала и его параметры: для страницы журнала и для удаления."""
     p: dict[str, Any] = bounds(date_from, date_to, utc_offset)
     where = [PERIOD]
     if user_id is not None:
@@ -125,9 +125,19 @@ async def events_page(db: AsyncSession, date_from: date, date_to: date, utc_offs
     if name.strip():
         where.append("e.name ILIKE :name")
         p["name"] = f"%{name.strip()}%"
+    if text_query.strip():
+        # слова в подробностях: вопрос ассистенту, слова поиска, почта неудачного входа
+        where.append("e.details::text ILIKE :text_query")
+        p["text_query"] = f"%{text_query.strip()}%"
     if errors:
         where.append("e.status >= 400")
-    condition = " AND ".join(where)
+    return " AND ".join(where), p
+
+
+async def events_page(db: AsyncSession, date_from: date, date_to: date, utc_offset: int, user_id: int | None,
+                      client: str | None, kind: str | None, name: str, errors: bool, limit: int,
+                      offset: int, text_query: str = "") -> dict[str, Any]:
+    condition, p = event_filters(date_from, date_to, utc_offset, user_id, client, kind, name, text_query, errors)
     total = (await rows(db, f"SELECT count(*)::int AS total FROM user_events e WHERE {condition}", p))[0]["total"]
     items = await rows(db, f"""
         SELECT e.id, e.created_at, e.user_id, u.email, e.client, e.visitor, e.kind, e.name, e.status,
@@ -140,3 +150,18 @@ async def events_page(db: AsyncSession, date_from: date, date_to: date, utc_offs
         if isinstance(item["details"], str):
             item["details"] = json.loads(item["details"])
     return {"total": total, "items": items}
+
+
+async def delete_events(db: AsyncSession, date_from: date, date_to: date, utc_offset: int, user_id: int | None,
+                        client: str | None, kind: str | None, name: str, text_query: str, errors: bool) -> int:
+    """Удалить записи журнала по тому же отбору, что у страницы журнала. Сколько удалено."""
+    condition, p = event_filters(date_from, date_to, utc_offset, user_id, client, kind, name, text_query, errors)
+    result = await db.execute(text(f"DELETE FROM user_events e WHERE {condition}"), p)
+    await db.commit()
+    return result.rowcount
+
+
+async def delete_event(db: AsyncSession, event_id: int) -> bool:
+    result = await db.execute(text("DELETE FROM user_events WHERE id = :id"), {"id": event_id})
+    await db.commit()
+    return result.rowcount > 0

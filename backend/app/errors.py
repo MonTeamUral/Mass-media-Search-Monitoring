@@ -94,6 +94,12 @@ class InvalidPeriodError(AppError):
     default_field = "date_from"
 
 
+class NothingToDeleteError(AppError):
+    status_code = 422
+    code = "validation_error"
+    default_message = "Выберите, какие записи удалить: пользователя, слова или другой отбор."
+
+
 class EmbedderUnavailableError(AppError):
     status_code = 503
     code = "embedder_unavailable"

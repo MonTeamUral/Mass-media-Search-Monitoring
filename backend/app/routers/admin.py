@@ -10,12 +10,12 @@ from collections import deque
 from datetime import date, datetime, timedelta, timezone
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Query, Request, status
+from fastapi import APIRouter, Path, Query, Request, Response, status
 
 from app.db import DbSession
 from app.deps import AdminUser
-from app.errors import InvalidPeriodError, TooManyRequestsError, responses
-from app.schemas import AdminEventPage, AdminOverview, AdminUser as AdminUserSchema, TrackEvent
+from app.errors import InvalidPeriodError, NotFoundError, NothingToDeleteError, TooManyRequestsError, responses
+from app.schemas import AdminDeleted, AdminEventPage, AdminOverview, AdminUser as AdminUserSchema, TrackEvent
 from app.services import analytics, events
 
 router = APIRouter(prefix="/api", tags=["admin"])
@@ -26,6 +26,13 @@ EVENTS_PER_MINUTE = 120
 _recent: dict[str, deque[float]] = {}
 
 UtcOffset = Annotated[int, Query(ge=-720, le=840, description="Часовой пояс администратора, минуты от UTC")]
+EventClient = Literal["web", "bot", "mcp", "api"] | None
+EventKind = Literal["request", "page", "action", "tool"] | None
+EventName = Annotated[str, Query(max_length=200, description="Часть адреса или названия события")]
+EventText = Annotated[
+    str, Query(max_length=200, description="Слова в подробностях: вопрос ассистенту, слова поиска, почта входа")
+]
+EventErrors = Annotated[bool, Query(description="Только ответы с ошибкой (4xx и 5xx)")]
 
 
 def period(date_from: date | None, date_to: date | None, utc_offset: int) -> tuple[date, date]:
@@ -110,12 +117,55 @@ async def admin_events(
     date_to: date | None = None,
     utc_offset: UtcOffset = 180,
     user_id: int | None = None,
-    client: Literal["web", "bot", "mcp", "api"] | None = None,
-    kind: Literal["request", "page", "action", "tool"] | None = None,
-    name: Annotated[str, Query(max_length=200, description="Часть адреса или названия события")] = "",
-    errors: Annotated[bool, Query(description="Только ответы с ошибкой (4xx и 5xx)")] = False,
+    client: EventClient = None,
+    kind: EventKind = None,
+    name: EventName = "",
+    text: EventText = "",
+    errors: EventErrors = False,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
     offset: Annotated[int, Query(ge=0)] = 0,
 ):
     start, end = period(date_from, date_to, utc_offset)
-    return await analytics.events_page(db, start, end, utc_offset, user_id, client, kind, name, errors, limit, offset)
+    return await analytics.events_page(db, start, end, utc_offset, user_id, client, kind, name, errors, limit, offset,
+                                       text)
+
+
+@router.delete(
+    "/admin/events",
+    response_model=AdminDeleted,
+    summary="Аналитика: удалить записи журнала",
+    description="Удаляет записи по тому же отбору, что у журнала: например, все с неприличным словом или все "
+    "записи пользователя. Нужен хотя бы один отбор кроме дат, иначе 422.",
+    responses=responses(401, 403, 422),
+)
+async def admin_delete_events(
+    admin: AdminUser,
+    db: DbSession,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    utc_offset: UtcOffset = 180,
+    user_id: int | None = None,
+    client: EventClient = None,
+    kind: EventKind = None,
+    name: EventName = "",
+    text: EventText = "",
+    errors: EventErrors = False,
+):
+    if user_id is None and not client and not kind and not name.strip() and not text.strip() and not errors:
+        raise NothingToDeleteError()
+    start, end = period(date_from, date_to, utc_offset)
+    deleted = await analytics.delete_events(db, start, end, utc_offset, user_id, client, kind, name, text, errors)
+    return {"deleted": deleted}
+
+
+@router.delete(
+    "/admin/events/{id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Аналитика: удалить запись журнала",
+    description="Одна запись: например, вопрос ассистенту с неприличным словом. Из обзора она тоже пропадает.",
+    responses=responses(401, 403, 404, 422),
+)
+async def admin_delete_event(admin: AdminUser, db: DbSession, id: Annotated[int, Path(ge=1)]):
+    if not await analytics.delete_event(db, id):
+        raise NotFoundError("Запись журнала не найдена: возможно, ее уже удалили.")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
