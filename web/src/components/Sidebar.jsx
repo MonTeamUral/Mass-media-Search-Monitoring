@@ -4,7 +4,6 @@ import ChatList from './ChatList.jsx';
 import Icon from './Icon.jsx';
 import { ADMIN_NAV, NAV, inCabinet } from '../nav.js';
 import { useAuth } from '../auth.jsx';
-import { formatDate, formatTime, useLive } from '../live.jsx';
 import { useOnline } from '../pwa.js';
 // временная вырезка из шаблона; заменить на официальный файл герба
 import emblem from '../assets/emblem.png';
@@ -21,19 +20,19 @@ export function Brand() {
   );
 }
 
+// Показывается только без сети: когда все в порядке, надпись не нужна
 export function SystemStatus() {
   const online = useOnline();
+  if (online) return null;
   return (
     <div className="status-line">
-      <span className={online ? 'status-dot' : 'status-dot off'} aria-hidden="true" />
-      {online ? 'Система работает' : 'Нет подключения'}
+      <span className="status-dot off" aria-hidden="true" />
+      Нет подключения
     </div>
   );
 }
 
 export default function Sidebar() {
-  const { loadedAt } = useLive();
-  const lastUpdate = loadedAt ? `${formatTime(loadedAt)} ${formatDate(loadedAt)}` : 'загрузка...';
   const { pathname } = useLocation();
   const { chat } = useApp();
   const { user } = useAuth();
@@ -72,10 +71,6 @@ export default function Sidebar() {
 
       <div className="sidebar-status">
         <SystemStatus />
-        <div>Последнее обновление</div>
-        {/* время последней загрузки данных */}
-        <div>{lastUpdate}</div>
-        <div className="demo-note">Тестовая версия на настоящих данных.</div>
       </div>
     </aside>
   );

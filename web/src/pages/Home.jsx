@@ -14,6 +14,9 @@ import NewsMap from '../components/NewsMap.jsx';
 import ResidentQueries from '../components/ResidentQueries.jsx';
 
 const KEY_EVENTS = 5;
+// данные на главной обновляются сами с тем же шагом, с каким идет сбор; проверка – раз в минуту
+const AUTO_REFRESH_MS = 15 * 60 * 1000;
+const AUTO_REFRESH_CHECK_MS = 60 * 1000;
 // в сводку за прошлый день идут самые важные статьи дня, а не все сотни
 const ARCHIVE_EVENTS = 30;
 
@@ -74,6 +77,8 @@ export default function Home() {
   );
   // выводы ИИ за период: тот же отбор, что у карты
   const [digest, setDigest] = useState({ data: null, loading: true, error: null });
+  // отбор, по которому получены выводы на экране: при обновлении данных с тем же отбором они не прячутся
+  const digestFilter = useRef(null);
   // прошлый визит читается один раз, а запоминается новый: перезагрузка страницы не обнуляет «новое»
   const [lastVisit] = useState(readLastVisit);
   const [sinceVisit, setSinceVisit] = useState(null);
@@ -103,7 +108,9 @@ export default function Home() {
       return undefined;
     }
     let cancelled = false;
-    setDigest((current) => ({ ...current, loading: true, locked: false }));
+    const sameFilter = digestFilter.current === mapFilter;
+    digestFilter.current = mapFilter;
+    setDigest((current) => ({ ...current, loading: !(sameFilter && current.data), locked: false }));
     fetchDigest(mapFilter)
       .then((data) => !cancelled && setDigest({ data, loading: false, error: null }))
       .catch((error) => !cancelled && setDigest({ data: null, loading: false, error: error.message }));
@@ -113,6 +120,20 @@ export default function Home() {
   useEffect(() => {
     try { localStorage.setItem(LAST_VISIT_KEY, new Date().toISOString()); } catch { /* без памяти визитов */ }
   }, []);
+
+  // Главную держат открытой весь день: пока вкладка на экране, данные сами обновляются раз в 15 минут,
+  // как идет сбор. Вернулись на вкладку позже – обновляются сразу
+  const reloadedAt = useRef(Date.now());
+  useEffect(() => { reloadedAt.current = Date.now(); }, [live.version]);
+  const { reload } = live;
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState === 'visible' && Date.now() - reloadedAt.current >= AUTO_REFRESH_MS) reload();
+    };
+    const timer = setInterval(refresh, AUTO_REFRESH_CHECK_MS);
+    document.addEventListener('visibilitychange', refresh);
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
+  }, [reload]);
 
   useEffect(() => {
     if (!live.version || !lastVisit) return undefined;
@@ -143,8 +164,9 @@ export default function Home() {
     id: trend.id, topic: trend.name, title: trend.name, text: 'Тему выделила система по текстам статей.', now: trend.now, before: trend.before,
   }));
   const ARCHIVE = overview.days.map((item) => ({ date: formatDate(item.day), day: item.day, events: item.total, important: item.high }));
-  const UPDATED = live.loadedAt
-    ? { date: formatDate(live.loadedAt), time: formatTime(live.loadedAt), zone: 'местное время' }
+  // когда система последний раз собирала новости
+  const UPDATED = live.updatedAt
+    ? { date: formatDate(live.updatedAt), time: formatTime(live.updatedAt), zone: 'местное время' }
     : { date: '', time: '...', zone: 'загрузка' };
   const error = live.error || overview.error;
 
@@ -214,10 +236,9 @@ export default function Home() {
       <div className="page-head">
         <div>
           <h1>{greeting()}</h1>
-          <p>Ниже ключевые события и тенденции, отобранные системой мониторинга.</p>
         </div>
         <div className="page-head-side">
-          <div className="updated">
+          <div className="updated" title="Когда система последний раз собирала новости. Сбор идет каждые 15 минут">
             <strong>{UPDATED.date}</strong>
             Обновлено {UPDATED.time} ({UPDATED.zone})
           </div>
@@ -225,7 +246,12 @@ export default function Home() {
             className="icon-btn"
             aria-label="Обновить данные"
             title="Обновить данные"
-            onClick={async () => { await live.reload(); notify(`Данные обновлены в ${formatTime(new Date())}.`); }}
+            onClick={async () => {
+              const updatedAt = await live.reload();
+              notify(updatedAt
+                ? `Показаны данные последнего сбора: ${formatTime(updatedAt)}.`
+                : 'Не удалось обновить данные. Попробуйте позже.');
+            }}
           >
             <Icon name="refresh" />
           </button>
