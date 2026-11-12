@@ -2,7 +2,7 @@ import { Document, Font, Image, Link, Page, Path, StyleSheet, Svg, Text, View, p
 import latoRegular from 'lato-font/fonts/lato-normal/lato-normal.woff?url';
 import latoSemibold from 'lato-font/fonts/lato-semibold/lato-semibold.woff?url';
 import latoBold from 'lato-font/fonts/lato-bold/lato-bold.woff?url';
-import emblem from '../assets/emblem.png';
+import logoMark from '../assets/logo-mark.png';
 import { ICON_PATHS } from '../components/Icon.jsx';
 import { PRIORITY_LABELS, TYPE_LABELS } from '../data.js';
 import { scoreBand } from '../live.jsx';
@@ -45,7 +45,7 @@ function createStyles(colors) {
     small: { fontSize: 9 },
 
     brand: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-    emblem: { width: 30, height: 30, marginRight: 10 },
+    emblem: { width: 32, height: 32, marginRight: 10 },
     brandName: { fontSize: 13, fontWeight: 700, lineHeight: 1.2 },
     updated: { fontSize: 9, color: colors.muted, textAlign: 'right' },
 
@@ -225,7 +225,7 @@ function ReportDocument({ report }) {
       <Page size="A4" style={styles.page} layout={pageLayout}>
         <View style={styles.brand}>
           <View style={styles.row}>
-            <Image style={styles.emblem} src={emblem} />
+            <Image style={styles.emblem} src={logoMark} />
             <View>
               <Text style={styles.brandName}>Мониторинг СМИ</Text>
               <Text style={[styles.small, styles.muted]}>и запросов жителей</Text>

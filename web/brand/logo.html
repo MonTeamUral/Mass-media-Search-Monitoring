@@ -1,0 +1,23 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Знак системы</title>
+<style>
+  body { margin: 0; padding: 24px; background: #f2f6fa; font-family: Lato, 'Segoe UI', sans-serif; color: #0b1530; }
+  .files { display: flex; flex-wrap: wrap; gap: 16px; }
+  .file { background: #fff; border: 1px solid #e6ecf4; border-radius: 12px; padding: 12px; text-align: center; font-size: 13px; }
+  .file img { display: block; width: 128px; height: 128px; margin-bottom: 8px; }
+</style>
+<h1>Знак системы</h1>
+<p>Нажмите на файл, чтобы скачать его, и положите в web по указанному пути.</p>
+<div class="files" id="files"></div>
+<script src="logo.js"></script>
+<script>
+  (async () => {
+    for (const [path, size, options] of FILES) {
+      const url = URL.createObjectURL(await render(size, options));
+      const name = path.split('/').pop();
+      document.getElementById('files').insertAdjacentHTML('beforeend',
+        `<a class="file" href="${url}" download="${name}"><img src="${url}" alt="">${path}<br>${size}×${size}</a>`);
+    }
+  })();
+</script>
