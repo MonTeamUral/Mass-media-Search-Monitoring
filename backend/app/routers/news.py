@@ -92,12 +92,17 @@ def feed_filter(
     since: Annotated[
         datetime | None, Query(description="Только статьи, собранные позже этого момента: новое с прошлого визита")
     ] = None,
+    task: Annotated[
+        bool,
+        Query(description="Только статьи по моей задаче из кабинета, как в блоке «По вашей задаче»: близкие к ней, "
+              "о моем регионе или всероссийские. Без задачи или без входа – ничего"),
+    ] = False,
 ) -> FeedFilter:
     try:
         return FeedFilter(
             date_from, date_to, utc_offset, source_id, priority, q, topics,
             regions=region, min_score=min_score, score=score, abroad=abroad, topic_ids=topic,
-            industries=industry, source_ids=source, source_scope=source_scope, since=since,
+            industries=industry, source_ids=source, source_scope=source_scope, since=since, task=task,
         )
     except news_feed.InvalidPeriod:
         raise InvalidPeriodError()

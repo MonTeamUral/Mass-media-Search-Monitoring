@@ -130,6 +130,53 @@ async def test_overview_has_news_by_task(client, db):
     assert anonymous["task"] is None and anonymous["task_events"] == []
 
 
+async def test_task_block_skips_local_news_of_other_regions(client, db):
+    federal = await add_source(db, "Федеральное агентство")
+    lnr = await add_source(db, "Лента новостей ЛНР", region="81")
+    mine = await add_source(db, "Екатеринбургские новости", region="66")
+    country = await add_news(db, federal, "Нефть подорожала", ["oil_gas"], days_ago=0)
+    other_by_federal = await add_news(db, federal, "Нефть в Ленинградской области", ["oil_gas"], days_ago=0,
+                                      regions=["47"])
+    await add_news(db, lnr, "Нефтебаза в Луганске", ["oil_gas"], days_ago=0, regions=["81"])
+    await add_news(db, lnr, "Нефть: новости Луганска", ["oil_gas"], days_ago=0)
+    about_me = await add_news(db, lnr, "Нефть для Екатеринбурга", ["oil_gas"], days_ago=0, regions=["66"])
+    my_local = await add_news(db, mine, "Нефтебаза в Екатеринбурге", ["oil_gas"], days_ago=0)
+    await add_news(db, federal, "Нефть в Норвегии", ["oil_gas"], days_ago=0, abroad="only")
+    headers = await register(client, "task-scope@example.ru")
+    await set_focus(client, headers, None, "Нефть и топливо", region="66")
+    params = {**UTC, "date_from": utc_day(), "date_to": utc_day()}
+    expected = {country, other_by_federal, about_me, my_local}
+
+    overview = (await client.get("/api/news/overview", params=params, headers=headers)).json()
+    # местные новости ЛНР и новость только о загранице в блок не попадают; федеральная новость о другом регионе –
+    # попадает, новость о моем регионе из любого источника – тоже
+    assert {item["id"] for item in overview["task_events"]} == expected
+    # «Все по задаче» в ленте – те же статьи
+    page = (await client.get("/api/news", params={**params, "task": "true"}, headers=headers)).json()
+    assert page["total"] == 4 and {item["id"] for item in page["items"]} == expected
+    # без входа задачи нет – и статей по ней нет
+    assert (await client.get("/api/news", params={**params, "task": "true"})).json()["total"] == 0
+
+
+async def test_trends_by_share_when_weeks_comparable(client, db):
+    source_id = await add_source(db)
+    now = [await add_news(db, source_id, f"Новость недели {n}", ["finance"], days_ago=1) for n in range(6)]
+    before = [await add_news(db, source_id, f"Новость прошлой недели {n}", ["finance"], days_ago=9) for n in range(4)]
+    rate = await add_topic(db, "ключевая ставка", *now[:4], *before[:2])
+    await add_topic(db, "цены на газ", *now[4:], *before[2:])
+    mortgage = await add_topic(db, "ипотека", *now[4:])
+
+    overview = (await client.get("/api/news/overview", params={**UTC, "date_from": utc_day(), "date_to": utc_day()})).json()
+
+    # неделей ранее 4 статьи против 6 – недели сравнимы. Доля ставки выросла с 1/2 до 2/3 (+33%), доля газа упала
+    # с 1/2 до 1/3, хотя статей столько же; ипотеки неделей ранее не было
+    assert overview["trends_comparable"] is True
+    assert overview["trends"] == [
+        {"id": rate, "name": "ключевая ставка", "now": 4, "before": 2, "change": 33},
+        {"id": mortgage, "name": "ипотека", "now": 2, "before": 0, "change": None},
+    ]
+
+
 async def test_overview_for_home(client, db):
     source_id = await add_source(db)
     high = await add_news(db, source_id, "Решение по ставке", ["finance"], days_ago=0, priority="high")
@@ -146,8 +193,10 @@ async def test_overview_for_home(client, db):
     overview = response.json()
     assert overview["total"] == 3 and overview["high"] == 1 and overview["important"] == 1
     assert [item["id"] for item in overview["key_events"]] == [high, medium, low]
-    # ключевая ставка: 4 статьи за неделю против 0 неделей ранее; газ – одна статья, и та старше недели
-    assert overview["trends"] == [{"id": rate, "name": "ключевая ставка", "now": 4, "before": 0}]
+    # неделей ранее одна статья против четырех – недели не сравнить: вместо роста самые частые темы недели.
+    # Газ – одна статья, и та старше недели
+    assert overview["trends_comparable"] is False
+    assert overview["trends"] == [{"id": rate, "name": "ключевая ставка", "now": 4, "before": 0, "change": None}]
     assert overview["region"] == {"code": "66", "name": "Свердловская область"}
     assert overview["days"][0] == {"date": utc_day(2), "total": 1, "high": 1}
     assert [day["date"] for day in overview["days"]] == [utc_day(2), utc_day(9)]

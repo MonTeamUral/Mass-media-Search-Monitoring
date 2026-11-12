@@ -287,6 +287,10 @@ class NewsTrend(BaseModel):
     name: str = Field(examples=["цены на топливо"])
     now: int = Field(description="Статей за последние 7 дней")
     before: int = Field(description="Статей за 7 дней до того")
+    change: int | None = Field(
+        description="На сколько процентов выросла доля статей темы против прошлой недели; null – неделей ранее "
+        "статей по теме не было или недели нельзя сравнить (trends_comparable)"
+    )
 
 
 class NewsDay(BaseModel):
@@ -301,12 +305,19 @@ class NewsOverview(BaseModel):
     important: int = Field(description="Из них важных событий: важность для страны от 7")
     region: RegionRef | None = Field(description="Мой регион: статьи о нем идут в «Главное в регионе»")
     task: str | None = Field(description="Моя текущая задача из личного кабинета; null – не задана или вход не выполнен")
-    task_events: list[NewsItem] = Field(description="Статьи периода по моей задаче (my_task_match от 0,6), "
+    task_events: list[NewsItem] = Field(description="Статьи периода по моей задаче (my_task_match от 0,6), о моем "
+                                        "регионе или всероссийские – без местных новостей других регионов; "
                                         "сначала больший балл «для вас»")
     key_events: list[NewsItem] = Field(description="По баллу «для вас», при равенстве новые выше")
     region_events: list[NewsItem] = Field(description="Главное в моем регионе: по важности для региона")
     country_events: list[NewsItem] = Field(description="Главное по стране: по общему приоритету, без зарубежья")
-    trends: list[NewsTrend] = Field(description="Темы, по которым за неделю статей больше, чем неделей ранее")
+    trends: list[NewsTrend] = Field(
+        description="Тенденции недели: темы, доля статей о которых выросла против прошлой недели. Если недели "
+        "нельзя сравнить – самые частые темы недели"
+    )
+    trends_comparable: bool = Field(
+        description="Можно ли сравнить с прошлой неделей: неделей ранее собрано не меньше половины статей этой недели"
+    )
     days: list[NewsDay] = Field(description="Последние прошлые дни со статьями, новые сверху: для архива сводок")
 
 
