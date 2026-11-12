@@ -79,12 +79,20 @@ def home(data: dict, day: date, regions: dict[str, str], tz: tzinfo, note: str =
     return "\n\n".join(parts), keyboard(rows)
 
 
-def trends(items: list[dict]) -> tuple[str, InlineKeyboardMarkup]:
+def trends(items: list[dict], comparable: bool = False) -> tuple[str, InlineKeyboardMarkup]:
+    """Тенденции недели. comparable – прошлую неделю можно сравнить; иначе (источников раньше было меньше)
+    это самые обсуждаемые темы недели, без роста."""
     if not items:
-        return "<b>Тенденции недели</b>\n\nЗа неделю ни по одной теме статей не стало больше, чем неделей ранее.", keyboard([])
-    lines = ["<b>Тенденции недели</b>", "Темы, о которых за неделю пишут больше, чем неделей ранее. Нажмите тему, "
-             "чтобы открыть ее новости."]
-    lines += [f"• <b>{esc(item['name'])}</b>: {item['now']} статей, неделей ранее {item['before']}" for item in items]
+        return "<b>Тенденции недели</b>\n\nЗа неделю ни одна тема не стала заметно чаще, чем неделей ранее.", keyboard([])
+    if comparable:
+        lines = ["<b>Тенденции недели</b>", "Темы, о которых за неделю стали писать заметно чаще, чем неделей ранее. "
+                 "Нажмите тему, чтобы открыть ее новости."]
+        growth = lambda item: "новая тема" if item.get("change") is None else f"+{item['change']}%"
+        lines += [f"• <b>{esc(item['name'])}</b>: {item['now']} статей, {growth(item)}" for item in items]
+    else:
+        lines = ["<b>Темы недели</b>", "О чем больше всего писали за 7 дней. Рост против прошлой недели появится, "
+                 "когда наберутся две полные недели сбора. Нажмите тему, чтобы открыть ее новости."]
+        lines += [f"• <b>{esc(item['name'])}</b>: {item['now']} статей" for item in items]
     rows = [[(item["name"][:40], f"h:t:{item['id']}")] for item in items]
     return "\n".join(lines), keyboard(rows)
 
