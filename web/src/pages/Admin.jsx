@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useApp } from '../AppContext.jsx';
 import { useAuth } from '../auth.jsx';
 import { api } from '../api/client.js';
 import { formatDateTime, formatNumber } from '../format.js';
+import Icon from '../components/Icon.jsx';
+import { useRemembered } from '../remember.js';
 
 // Аналитика для администратора (#71): кто и как пользуется системой. Данные – журнал действий backend.
 
@@ -16,6 +19,8 @@ const TABS = [
   { id: 'events', label: 'Журнал' },
 ];
 const PAGE_SIZE = 100;
+// слова для отбора журнала уходят в запрос, когда администратор перестал печатать
+const TYPING_PAUSE = 400;
 const QUESTIONS_SHOWN = 8;
 
 // подписи обычными словами вместо адресов и кодов
@@ -130,10 +135,13 @@ const shortDate = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString('ru-RU
 
 export default function Admin() {
   const { user } = useAuth();
-  const [days, setDays] = useState(30);
-  const [tab, setTab] = useState('overview');
+  // период и вкладка запоминаются: «Назад» из статьи возвращает на ту же вкладку
+  const [days, setDays] = useRemembered('admin.days', 30);
+  const [tab, setTab] = useRemembered('admin.tab', 'overview');
   // переход из списка пользователей в журнал одного пользователя
-  const [userFilter, setUserFilter] = useState('');
+  const [userFilter, setUserFilter] = useRemembered('admin.user', '');
+  // слова в подробностях записи: вопрос ассистенту, слова поиска
+  const [textFilter, setTextFilter] = useRemembered('admin.text', '');
   const params = useMemo(() => periodParams(days), [days]);
 
   if (!user.is_admin) {
@@ -171,16 +179,22 @@ export default function Admin() {
         ))}
       </div>
 
-      {tab === 'overview' && <Overview params={params} />}
+      {tab === 'overview' && (
+        <Overview params={params} onSearch={(word) => { setTextFilter(word); setUserFilter(''); setTab('events'); }} />
+      )}
       {tab === 'users' && (
         <Users params={params} onJournal={(id) => { setUserFilter(String(id)); setTab('events'); }} />
       )}
-      {tab === 'events' && <Journal params={params} userFilter={userFilter} onUserFilter={setUserFilter} />}
+      {tab === 'events' && (
+        <Journal params={params} userFilter={userFilter} onUserFilter={setUserFilter}
+                 textFilter={textFilter} onTextFilter={setTextFilter} />
+      )}
     </>
   );
 }
 
-function useLoad(path, params) {
+// version – номер загрузки: после удаления записей данные загружаются заново
+function useLoad(path, params, version = 0) {
   const [state, setState] = useState({ data: null, error: null });
   const key = `${path}?${query(params)}`;
   useEffect(() => {
@@ -190,12 +204,35 @@ function useLoad(path, params) {
       .then((data) => alive && setState({ data, error: null }))
       .catch((error) => alive && setState({ data: null, error }));
     return () => { alive = false; };
-  }, [key]);
+  }, [key, version]);
   return state;
 }
 
-function Overview({ params }) {
-  const { data, error } = useLoad('/admin/overview', params);
+// Удалить записи журнала: одну по номеру или все по отбору. Спрашивает подтверждение, сообщает итог
+async function removeEvents(notify, { id, filters, count }) {
+  const question = id
+    ? 'Удалить эту запись журнала? Вернуть ее будет нельзя.'
+    : `Удалить найденные записи журнала: ${formatNumber(count)}? Вернуть их будет нельзя.`;
+  if (!window.confirm(question)) return false;
+  try {
+    if (id) {
+      await api(`/admin/events/${id}`, { method: 'DELETE' });
+      notify('Запись журнала удалена.');
+    } else {
+      const result = await api(`/admin/events?${query(filters)}`, { method: 'DELETE' });
+      notify(`Удалено записей журнала: ${formatNumber(result.deleted)}.`);
+    }
+    return true;
+  } catch (error) {
+    notify(error.message);
+    return false;
+  }
+}
+
+function Overview({ params, onSearch }) {
+  const { notify } = useApp();
+  const [version, setVersion] = useState(0);
+  const { data, error } = useLoad('/admin/overview', params, version);
   if (error) return <div className="form-error" role="alert">{error.message}</div>;
   if (!data) return <p className="muted">Загружаем…</p>;
   const t = data.totals;
@@ -229,13 +266,17 @@ function Overview({ params }) {
       <div className="admin-grid">
         <TopList title="Откуда заходят" items={data.clients} label={clientLabel} />
         <TopList title="Какие страницы открывают" items={data.pages} label={pageLabel} />
-        <TopList title="Что ищут" items={data.searches} label={(name) => name} />
+        <TopList title="Что ищут" items={data.searches} label={(name) => name} onSelect={onSearch}
+                 hint="Нажмите на слова, чтобы открыть эти записи в журнале и при необходимости удалить" />
         <TopList title="Что делают" items={data.actions} label={actionLabel} />
         <TopList title="Частые обращения" items={data.requests} label={requestLabel} />
         <TopList title="Ошибки" items={data.errors} label={errorLabel} empty="Ошибок не было" />
       </div>
 
-      <Questions items={data.questions} />
+      <Questions
+        items={data.questions}
+        onDelete={async (id) => { if (await removeEvents(notify, { id })) setVersion((n) => n + 1); }}
+      />
     </>
   );
 }
@@ -313,31 +354,42 @@ function niceMax(value) {
   return step * power;
 }
 
-function TopList({ title, items, label, empty = 'Пока нет данных' }) {
+// onSelect – строки можно нажать (слова поиска открывают журнал с этими словами)
+function TopList({ title, items, label, empty = 'Пока нет данных', onSelect, hint }) {
   const max = Math.max(1, ...items.map((item) => item.count));
   return (
     <section className="card top-list">
       <h2 className="h-small">{title}</h2>
+      {hint && items.length > 0 && <p className="small muted top-hint">{hint}</p>}
       {items.length === 0 && <p className="muted">{empty}</p>}
       <ol>
-        {items.map((item) => (
-          <li key={item.name}>
-            <div className="top-row">
-              <span className="top-name">{label(item.name)}</span>
-              <span className="top-count">
-                {formatNumber(item.count)}
-                {item.users > 0 && <span className="muted"> · {item.users} чел.</span>}
-              </span>
-            </div>
-            <div className="top-bar"><div style={{ width: `${(item.count / max) * 100}%` }} /></div>
-          </li>
-        ))}
+        {items.map((item) => {
+          const row = (
+            <>
+              <div className="top-row">
+                <span className="top-name">{label(item.name)}</span>
+                <span className="top-count">
+                  {formatNumber(item.count)}
+                  {item.users > 0 && <span className="muted"> · {item.users} чел.</span>}
+                </span>
+              </div>
+              <div className="top-bar"><div style={{ width: `${(item.count / max) * 100}%` }} /></div>
+            </>
+          );
+          return (
+            <li key={item.name}>
+              {onSelect
+                ? <button type="button" className="top-select" onClick={() => onSelect(item.name)}>{row}</button>
+                : row}
+            </li>
+          );
+        })}
       </ol>
     </section>
   );
 }
 
-function Questions({ items }) {
+function Questions({ items, onDelete }) {
   const [all, setAll] = useState(false);
   const shown = all ? items : items.slice(0, QUESTIONS_SHOWN);
   return (
@@ -346,9 +398,15 @@ function Questions({ items }) {
       {items.length === 0 && <p className="muted">Вопросов пока не было</p>}
       <ul className="admin-questions">
         {shown.map((item) => (
-          <li key={`${item.created_at}-${item.question}`}>
-            <div className="muted">
-              {formatDateTime(item.created_at)} · {item.email ?? 'без входа'} · {clientLabel(item.client)}
+          <li key={item.id}>
+            <div className="question-head">
+              <span className="muted">
+                {formatDateTime(item.created_at)} · {item.email ?? 'без входа'} · {clientLabel(item.client)}
+              </span>
+              <button type="button" className="icon-btn danger-icon" aria-label="Удалить вопрос из журнала"
+                      title="Удалить из журнала" onClick={() => onDelete(item.id)}>
+                <Icon name="trash" />
+              </button>
             </div>
             <div>{item.question}</div>
           </li>
@@ -408,17 +466,31 @@ function Users({ params, onJournal }) {
   );
 }
 
-function Journal({ params, userFilter, onUserFilter }) {
+function Journal({ params, userFilter, onUserFilter, textFilter, onTextFilter }) {
+  const { notify } = useApp();
   const users = useLoad('/admin/users', params).data ?? [];
-  const [client, setClient] = useState('');
-  const [kind, setKind] = useState('');
-  const [errors, setErrors] = useState(false);
+  const [client, setClient] = useRemembered('admin.client', '');
+  const [kind, setKind] = useRemembered('admin.kind', '');
+  const [errors, setErrors] = useRemembered('admin.errors', false);
   const [pages, setPages] = useState(1);
-  const filters = { ...params, user_id: userFilter, client, kind, errors: errors ? 'true' : '', limit: PAGE_SIZE * pages };
-  const { data, error } = useLoad('/admin/events', filters);
+  const [draft, setDraft] = useState(textFilter);
+  const [version, setVersion] = useState(0);
+  const selection = { ...params, user_id: userFilter, client, kind, text: textFilter, errors: errors ? 'true' : '' };
+  const { data, error } = useLoad('/admin/events', { ...selection, limit: PAGE_SIZE * pages }, version);
+  // удалить найденные можно, только если что-то выбрано: иначе это весь журнал за период
+  const narrowed = Boolean(userFilter || client || kind || textFilter || errors);
 
   // при новом отборе снова с начала
-  useEffect(() => setPages(1), [userFilter, client, kind, errors, params]);
+  useEffect(() => setPages(1), [userFilter, client, kind, errors, textFilter, params]);
+  useEffect(() => setDraft(textFilter), [textFilter]);
+  useEffect(() => {
+    const timer = setTimeout(() => { if (draft.trim() !== textFilter) onTextFilter(draft.trim()); }, TYPING_PAUSE);
+    return () => clearTimeout(timer);
+  }, [draft]);
+
+  async function remove(target) {
+    if (await removeEvents(notify, target)) setVersion((n) => n + 1);
+  }
 
   return (
     <>
@@ -444,6 +516,11 @@ function Journal({ params, userFilter, onUserFilter }) {
             {Object.entries(KINDS).map(([value, text]) => <option key={value} value={value}>{text}</option>)}
           </select>
         </div>
+        <div className="field">
+          <label htmlFor="journal-text">Слова</label>
+          <input id="journal-text" type="search" value={draft} placeholder="В вопросе или поиске"
+                 onChange={(e) => setDraft(e.target.value)} maxLength={200} />
+        </div>
         <label className="check admin-errors">
           <input type="checkbox" checked={errors} onChange={(e) => setErrors(e.target.checked)} />
           Только ошибки
@@ -454,7 +531,15 @@ function Journal({ params, userFilter, onUserFilter }) {
       {!data && !error && <p className="muted">Загружаем…</p>}
       {data && (
         <>
-          <p className="found muted">Найдено записей: {formatNumber(data.total)}</p>
+          <div className="journal-head">
+            <p className="found muted">Найдено записей: {formatNumber(data.total)}</p>
+            {narrowed && data.total > 0 && (
+              <button type="button" className="btn btn-danger"
+                      onClick={() => remove({ filters: selection, count: data.total })}>
+                <Icon name="trash" /> Удалить найденные
+              </button>
+            )}
+          </div>
           {data.items.length > 0 && (
             <div className="table-wrap">
               <table className="table admin-table">
@@ -466,10 +551,11 @@ function Journal({ params, userFilter, onUserFilter }) {
                     <th>Что</th>
                     <th>Подробности</th>
                     <th>Итог</th>
+                    <th><span className="visually-hidden">Удалить</span></th>
                   </tr>
                 </thead>
                 <tbody>
-                  {data.items.map((item) => <JournalRow key={item.id} item={item} />)}
+                  {data.items.map((item) => <JournalRow key={item.id} item={item} onDelete={() => remove({ id: item.id })} />)}
                 </tbody>
               </table>
             </div>
@@ -485,7 +571,7 @@ function Journal({ params, userFilter, onUserFilter }) {
   );
 }
 
-function JournalRow({ item }) {
+function JournalRow({ item, onDelete }) {
   const what = {
     request: requestLabel(item.name),
     page: `Открыл: ${pageLabel(item.name)}`,
@@ -514,6 +600,12 @@ function JournalRow({ item }) {
               : 'выполнено'}
           {item.duration_ms !== null && <div className="stat-hint">{formatNumber(item.duration_ms)} мс</div>}
         </div>
+      </td>
+      <td className="cell-actions">
+        <button type="button" className="icon-btn danger-icon" aria-label="Удалить запись" title="Удалить запись"
+                onClick={onDelete}>
+          <Icon name="trash" />
+        </button>
       </td>
     </tr>
   );

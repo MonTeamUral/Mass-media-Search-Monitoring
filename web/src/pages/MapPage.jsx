@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useRemembered } from '../remember.js';
 import { PERIODS, periodRange } from '../data.js';
 import { fetchTopics, useLive } from '../live.jsx';
 import NewsMap from '../components/NewsMap.jsx';
@@ -9,9 +10,9 @@ const TOPICS_LIMIT = 8;
 
 export default function MapPage() {
   const live = useLive();
-  const [periodId, setPeriodId] = useState(PERIODS[0].id);
+  const [periodId, setPeriodId] = useRemembered('map.period', PERIODS[0].id);
   // тема {id, name}; null – все
-  const [topic, setTopic] = useState(null);
+  const [topic, setTopic] = useRemembered('map.topic', null);
   const [topics, setTopics] = useState([]);
   const filter = useMemo(
     () => ({ ...periodRange(periodId), topicIds: topic ? [topic.id] : [] }),

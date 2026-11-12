@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigationType, useSearchParams } from 'react-router-dom';
 import { fetchNews, fetchTopics, useLive } from '../live.jsx';
 import EventList from '../components/EventList.jsx';
 import FilterDropdown, { Choice } from '../components/FilterDropdown.jsx';
 import Icon from '../components/Icon.jsx';
 import RegionPicker from '../components/RegionPicker.jsx';
+import { cached, keep } from '../remember.js';
 
 const PAGE_SIZE = 50;
 // слова уходят в поиск, когда пользователь перестал печатать
@@ -138,8 +139,14 @@ export default function Events() {
   const [query, setQuery] = useState(filter.q);
   const [words, setWords] = useState(filter.q);
   const [topicSearch, setTopicSearch] = useState('');
-  // Отбирает сервер, сюда приходят страницы по PAGE_SIZE статей. total – сколько всего подходит под отбор
-  const [feed, setFeed] = useState({ events: [], total: 0, loading: true, error: null });
+  // Отбирает сервер, сюда приходят страницы по PAGE_SIZE статей. total – сколько всего подходит под отбор.
+  // «Назад» из статьи показывает те же загруженные страницы, что были (cached), а не первые 50 заново
+  const navigationType = useNavigationType();
+  const cacheKey = `events?${params}`;
+  const restored = useRef(navigationType === 'POP' ? cached(cacheKey) : null);
+  const [feed, setFeed] = useState(restored.current
+    ? { ...restored.current, loading: false, error: null }
+    : { events: [], total: 0, loading: true, error: null });
   // частые темы под текущий отбор: из них выбираются темы
   const [topics, setTopics] = useState([]);
   // номер последнего запроса: ответ на устаревший запрос (отбор успел смениться) не показывается
@@ -177,8 +184,15 @@ export default function Events() {
   }
 
   useEffect(() => {
-    if (live.version) load(0);
+    if (!live.version) return;
+    // вернулись к ленте: список уже на экране, заново не грузим
+    if (restored.current) { restored.current = null; return; }
+    load(0);
   }, [backendFilter, live.version, live.industries]);
+
+  useEffect(() => {
+    if (!feed.loading && !feed.error) keep(cacheKey, { events: feed.events, total: feed.total });
+  }, [feed, cacheKey]);
 
   useEffect(() => {
     if (!live.version) return undefined;

@@ -6,6 +6,7 @@ import { track } from '../api/track.js';
 import { PERIODS, periodRange } from '../data.js';
 import { fetchDigest, fetchNews, fetchOverview, fetchTopics, formatDate, formatTime, isoDate, useLive } from '../live.jsx';
 import { downloadReport } from '../report/download.js';
+import { cached, keep, useRemembered } from '../remember.js';
 import DigestCard from '../components/DigestCard.jsx';
 import EventList from '../components/EventList.jsx';
 import Icon from '../components/Icon.jsx';
@@ -63,9 +64,11 @@ export default function Home() {
   const { notify } = useApp();
   const { user } = useAuth();
   const live = useLive();
-  const [periodId, setPeriodId] = useState(PERIODS[0].id);
+  // период и тема запоминаются: «Назад» из статьи возвращает на ту же главную
+  const [periodId, setPeriodId] = useRemembered('home.period', PERIODS[0].id);
   // выбранная категория – тема {id, name}; null значит «Все»
-  const [category, setCategory] = useState(null);
+  const [category, setCategory] = useRemembered('home.category', null);
+  const dataKey = `home|${periodId}|${category?.id ?? ''}`;
   const [categories, setCategories] = useState([]);
   // отбор для выводов ИИ: период и тема
   const periodFilter = useMemo(
@@ -73,7 +76,9 @@ export default function Home() {
     [periodId, category],
   );
   // выводы ИИ за период и тему
-  const [digest, setDigest] = useState({ data: null, loading: true, error: null });
+  const [digest, setDigest] = useState(() => (cached(`${dataKey}|digest`)
+    ? { data: cached(`${dataKey}|digest`), loading: false, error: null }
+    : { data: null, loading: true, error: null }));
   // отбор, по которому получены выводы на экране: при обновлении данных с тем же отбором они не прячутся
   const digestFilter = useRef(null);
   // прошлый визит читается один раз, а запоминается новый: перезагрузка страницы не обнуляет «новое»
@@ -84,7 +89,8 @@ export default function Home() {
   const trendsRef = useRef(null);
   const period = PERIODS.find((item) => item.id === periodId);
   // счетчики, ключевые события, тенденции и прошлые дни считает сервер (/api/news/overview)
-  const [overview, setOverview] = useState(EMPTY_OVERVIEW);
+  // прошлые данные с тем же отбором показываются сразу, пока грузятся свежие: страница не прыгает
+  const [overview, setOverview] = useState(() => (cached(dataKey) ? { ...cached(dataKey), loading: true } : EMPTY_OVERVIEW));
 
   useEffect(() => {
     if (!live.version) return undefined;
@@ -92,7 +98,11 @@ export default function Home() {
     setOverview((current) => ({ ...current, loading: true }));
     const topicIds = category ? [category.id] : [];
     fetchOverview({ ...periodRange(periodId), topicIds, key_events: KEY_EVENTS }, live.industries)
-      .then((data) => !cancelled && setOverview({ ...data, loading: false, error: null }))
+      .then((data) => {
+        if (cancelled) return;
+        keep(`home|${periodId}|${category?.id ?? ''}`, data);
+        setOverview({ ...data, loading: false, error: null });
+      })
       .catch((error) => !cancelled && setOverview((current) => ({ ...current, loading: false, error: error.message })));
     return () => { cancelled = true; };
   }, [periodId, category, live.version, live.industries]);
@@ -105,11 +115,15 @@ export default function Home() {
       return undefined;
     }
     let cancelled = false;
-    const sameFilter = digestFilter.current === periodFilter;
+    const sameFilter = digestFilter.current === periodFilter || Boolean(cached(`${dataKey}|digest`));
     digestFilter.current = periodFilter;
     setDigest((current) => ({ ...current, loading: !(sameFilter && current.data), locked: false }));
     fetchDigest(periodFilter)
-      .then((data) => !cancelled && setDigest({ data, loading: false, error: null }))
+      .then((data) => {
+        if (cancelled) return;
+        keep(`${dataKey}|digest`, data);
+        setDigest({ data, loading: false, error: null });
+      })
       .catch((error) => !cancelled && setDigest({ data: null, loading: false, error: error.message }));
     return () => { cancelled = true; };
   }, [periodFilter, live.version, user]);

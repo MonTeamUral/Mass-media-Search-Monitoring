@@ -48,6 +48,30 @@ async function loadSuggestions(regionName) {
   return items.slice(0, SUGGESTIONS);
 }
 
+// Подсказки для разговора о статье (кнопка «Спросить ассистента» в карточке): по ее месту, отрасли и моей задаче.
+// Ассистент видит статью целиком, поэтому вопросы – о ней
+function articleSuggestions(article, { regionName, task, industries }) {
+  const items = [];
+  if (task) items.push({ key: 'a-task', icon: 'spark', text: 'Как это связано с моей задачей?', hint: shorten(task) });
+  items.push({ key: 'a-short', icon: 'doc', text: 'Коротко: что произошло и что здесь главное?', hint: 'по тексту статьи' });
+  if (regionName) {
+    let text = `Как это отразится на регионе: ${regionName}?`;
+    if (article.my_region) text = `Что это значит для региона: ${regionName}?`;
+    else if (article.regions?.length) text = `Касается ли это региона: ${regionName}?`;
+    items.push({ key: 'a-region', icon: 'home', text, hint: article.my_region ? 'статья о вашем регионе' : 'ваш регион' });
+  }
+  if (article.abroad === 'only' || article.abroad === 'affects_russia') {
+    items.push({ key: 'a-russia', icon: 'trend', text: 'Как это может отразиться на России?', hint: 'событие за рубежом' });
+  }
+  // «Прочее» – не отрасль: о ней не спрашиваем
+  const industry = (article.industry_codes || []).filter((code) => code !== 'other').map((code) => industries[code]).find(Boolean);
+  if (industry) {
+    items.push({ key: 'a-industry', icon: 'trend', text: `Что это значит для отрасли «${industry}»?`, hint: 'отрасль статьи' });
+  }
+  items.push({ key: 'a-effects', icon: 'user', text: 'Кого это коснется и какие могут быть последствия?', hint: 'для жителей и бизнеса' });
+  return items.slice(0, SUGGESTIONS);
+}
+
 const currentTime = () => formatTime(new Date());
 
 // Отметить статью в вопросе (#30, п.7): «@» и слова в поле или кнопка-скрепка открывают список статей
@@ -119,8 +143,8 @@ export default function Assistant() {
   // вопросы ИИ – только после входа; undefined – вход еще проверяется
   const { user } = useAuth();
   const live = useLive();
-  // подсказки, что спросить, для пустого разговора
-  const [suggestions, setSuggestions] = useState([]);
+  // подсказки, что спросить, для пустого разговора; null – еще загружаются (на их месте заглушки той же высоты)
+  const [suggestions, setSuggestions] = useState(null);
   const form = useRef(null);
   // список статей по «@» открывается туда, где больше места, и не выше этого места
   const [mentionPlace, setMentionPlace] = useState({ below: false, height: MENTION_HEIGHT });
@@ -184,12 +208,22 @@ export default function Assistant() {
   useEffect(() => {
     if (!user) return undefined;
     let cancelled = false;
-    api('/focus').then((focus) => !cancelled && setTask(focus.task_text || '')).catch(() => {});
+    api('/focus').then((focus) => !cancelled && setTask(focus.task_text || '')).catch(() => !cancelled && setTask(''));
     return () => { cancelled = true; };
   }, [user, live.version]);
-  const shownSuggestions = task
-    ? [{ key: 'task', icon: 'spark', text: 'Что нового по моей задаче?', hint: shorten(task) }, ...suggestions].slice(0, SUGGESTIONS)
-    : suggestions;
+  // Подсказки показываются, когда готово все, от чего они зависят: иначе карточки появлялись по одной и сдвигали
+  // поле ввода. Разговор о статье – подсказки по ней, иначе по свежим статьям и задаче
+  const articleReady = article && article.id === active.articleId;
+  let shownSuggestions = null;
+  if (active.articleId) {
+    shownSuggestions = articleReady
+      ? articleSuggestions(article, { regionName, task, industries: live.industries }) : null;
+  } else if (suggestions !== null && (!user || task !== null)) {
+    shownSuggestions = task
+      ? [{ key: 'task', icon: 'spark', text: 'Что нового по моей задаче?', hint: shorten(task) }, ...suggestions].slice(0, SUGGESTIONS)
+      : suggestions;
+  }
+  if (active.articleId && user && task === null) shownSuggestions = null;
 
   // сторона и высота списка «@» по месту над полем и под ним: иначе он уходит за край экрана
   useLayoutEffect(() => {
@@ -368,11 +402,12 @@ export default function Assistant() {
         <div>
           <h1>ИИ-ассистент</h1>
           <p>Задайте вопрос по собранным статьям. Можно уточнять и расспрашивать о конкретной статье</p>
-          {task !== null && (
+          {/* строка о задаче есть сразу, пока задача грузится – пустая: иначе страница сдвигалась вниз */}
+          {user && (
             <p className="small muted task-note">
-              {task
-                ? <>Учитываю вашу задачу: «{shorten(task)}». <Link to="/cabinet">Изменить</Link></>
-                : <>Укажите текущую задачу в <Link to="/cabinet">кабинете</Link>: ассистент будет подбирать новости под нее.</>}
+              {task === null && '\u00a0'}
+              {task && <>Учитываю вашу задачу: «{shorten(task)}». <Link to="/cabinet">Изменить</Link></>}
+              {task === '' && <>Укажите текущую задачу в <Link to="/cabinet">кабинете</Link>: ассистент будет подбирать новости под нее.</>}
             </p>
           )}
         </div>
@@ -391,9 +426,11 @@ export default function Assistant() {
           {messages.length === 0 && (
             <div className="assistant-hero">
               <div className="icon-round"><Icon name="spark" /></div>
-              <h2>Что хотите узнать?</h2>
+              <h2>{active.articleId ? 'Что хотите узнать о статье?' : 'Что хотите узнать?'}</h2>
               <p className="muted">
-                Спросите о событиях, ценах, решениях властей или о конкретной статье: наберите «@», чтобы ее отметить.
+                {active.articleId
+                  ? 'Ассистент прочитал статью целиком. Выберите вопрос ниже или задайте свой.'
+                  : 'Спросите о событиях, ценах, решениях властей или о конкретной статье: наберите «@», чтобы ее отметить.'}
               </p>
             </div>
           )}
@@ -458,10 +495,11 @@ export default function Assistant() {
             <div ref={bottom} />
           </div>
 
-          {article && (
+          {/* плашка статьи появляется сразу, заголовок – когда загрузится: поле под ней не сдвигается */}
+          {active.articleId && (
             <div className="chat-focus">
               <Icon name="doc" />
-              <span>Вопросы о статье «{article.title}»</span>
+              <span>{articleReady ? `Вопросы о статье «${article.title}»` : 'Вопросы о статье: загружаем заголовок...'}</span>
               <button className="icon-btn" aria-label="Спрашивать по всем статьям" title="Спрашивать по всем статьям"
                       onClick={() => updateChat(active.id, () => ({ articleId: null }))}>
                 <Icon name="close" />
@@ -521,7 +559,17 @@ export default function Assistant() {
               <Icon name="send" />
             </button>
           </form>
-          {messages.length === 0 && shownSuggestions.length > 0 && (
+          {messages.length === 0 && shownSuggestions === null && (
+            <div className="suggest-cards" aria-hidden="true">
+              {Array.from({ length: SUGGESTIONS }, (_, index) => (
+                <div className="suggest-card skeleton" key={index}>
+                  <span className="skeleton-line" />
+                  <span className="skeleton-line short" />
+                </div>
+              ))}
+            </div>
+          )}
+          {messages.length === 0 && shownSuggestions?.length > 0 && (
             <div className="suggest-cards" aria-label="Что можно спросить">
               {shownSuggestions.map((item) => (
                 <button type="button" className="suggest-card" key={item.key} disabled={busy}
