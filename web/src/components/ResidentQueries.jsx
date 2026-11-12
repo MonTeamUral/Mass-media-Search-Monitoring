@@ -1,37 +1,50 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CONCERN, fetchQueries, searches } from '../api/queries.js';
+import { CONCERN, fetchMoods, fetchQueries, moodSummary, queryTitle, searches } from '../api/queries.js';
 import Icon from './Icon.jsx';
 
-// Блок главной «Что ищут жители»: самые частые запросы-заботы моего региона за неделю (#33).
-// Подробно – на странице «Запросы жителей»
-const LIMIT = 3;
+// Блок главной «Что волнует жителей» (#33): коротко – сколько тем и о чем, затем главные темы недели.
+// Тема называется словами ИИ (что именно ищут), сам запрос – мелко ниже. Подробно – на странице «Запросы жителей»
+const LIMIT = 4;
 const DAYS = 7;
 
 export default function ResidentQueries({ region, regionName, version }) {
-  const [state, setState] = useState({ items: [], loading: true });
+  const [state, setState] = useState({ moods: null, items: [], country: false, loading: true });
 
   useEffect(() => {
     if (!version) return undefined;
     let cancelled = false;
     const from = new Date();
     from.setDate(from.getDate() - (DAYS - 1));
-    fetchQueries({ region, from, to: new Date(), view: 'mood', limit: LIMIT })
-      .then((page) => !cancelled && setState({ items: page.items, loading: false }))
-      .catch(() => !cancelled && setState({ items: [], loading: false }));
+    const load = async () => {
+      const filter = { region, from, to: new Date() };
+      let moods = await fetchMoods(filter);
+      // по части регионов поисковик не дает отдельных данных: тогда показываем всю Россию
+      const country = Boolean(region) && !moods.available;
+      if (country) moods = await fetchMoods({ ...filter, region: null });
+      const page = await fetchQueries({ ...filter, region: country ? null : region, view: 'mood', limit: LIMIT });
+      return { moods, items: page.items, country };
+    };
+    load()
+      .then((data) => !cancelled && setState({ ...data, loading: false }))
+      .catch(() => !cancelled && setState({ moods: null, items: [], country: false, loading: false }));
     return () => { cancelled = true; };
   }, [region, version]);
+
+  const place = state.country ? 'вся Россия' : regionName;
+  const summary = moodSummary(state.moods, 'За неделю');
 
   return (
     <>
       <div className="section-head">
-        <h2>Что ищут жители{regionName ? `: ${regionName}` : ''}</h2>
-        <Link className="more-link" to="/queries">Все запросы <Icon name="arrowRight" /></Link>
+        <h2>Что волнует жителей{place ? `: ${place}` : ''}</h2>
+        <Link className="more-link" to="/queries">Подробнее <Icon name="arrowRight" /></Link>
       </div>
-      <div className="event-list">
+      <div className="event-list resident-queries">
+        {summary && <p className="rq-summary">{summary}</p>}
         {state.items.length === 0 && (
           <div className="empty">
-            {state.loading ? 'Загружаем...' : 'За неделю среди частых запросов нет запросов о заботах жителей.'}
+            {state.loading ? 'Загружаем...' : 'За неделю жители не искали в интернете ничего о повседневных заботах.'}
           </div>
         )}
         {state.items.map((item) => {
@@ -39,13 +52,14 @@ export default function ResidentQueries({ region, regionName, version }) {
           return (
             <Link className="menu-row" to="/queries" key={item.id}>
               <div className={`icon-box small${concern ? ` ${concern.tone}` : ''}`}><Icon name="search" /></div>
-              <div>
-                <div className="event-title">«{item.text}»</div>
+              <div className="rq-body">
+                <div className="event-title rq-title">{queryTitle(item)}</div>
                 <div className="small muted">
-                  {item.summary || (item.sphere ? item.sphere.name : 'Другое')} · {searches(item.traffic)}
+                  {concern && <span className={`badge ${concern.tone} rq-badge`}>{concern.label}</span>}
+                  {item.sphere ? item.sphere.name : 'Другое'} · искали «{item.text}» · {searches(item.traffic)}
                 </div>
               </div>
-              {concern ? <span className={`badge ${concern.tone}`}>{concern.label}</span> : <span className="event-arrow"><Icon name="chevronRight" /></span>}
+              <span className="event-arrow"><Icon name="chevronRight" /></span>
             </Link>
           );
         })}

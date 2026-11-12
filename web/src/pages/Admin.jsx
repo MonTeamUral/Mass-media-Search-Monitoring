@@ -24,6 +24,7 @@ const KINDS = { request: 'Обращение', page: 'Страница', action:
 const PAGES = {
   '/': 'Главная',
   '/events': 'События',
+  '/map': 'Карта',
   '/event/:id': 'Карточка события',
   '/queries': 'Запросы жителей',
   '/sources': 'Источники',

@@ -268,10 +268,7 @@ function ReportDocument({ report }) {
                 <IconBox name="trend" color="green" colors={colors} style={[styles.iconBox, styles.iconBoxLeft]} />
                 <View style={styles.grow}>
                   <Text style={styles.trendTitle}>{trend.title}</Text>
-                  <Text style={styles.summary}>{trend.text}</Text>
-                  <Text style={styles.trendGrowth}>
-                    {trend.now} сообщений за неделю, неделей ранее было {trend.before}
-                  </Text>
+                  <Text style={styles.trendGrowth}>{trend.text}</Text>
                 </View>
               </View>
             ))}

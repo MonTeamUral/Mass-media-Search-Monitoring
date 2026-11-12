@@ -25,7 +25,7 @@ export function BottomNav() {
 
   return (
     <nav className="bottom-nav" aria-label="Разделы">
-      {NAV.map((item) => {
+      {NAV.filter((item) => item.mobile !== false).map((item) => {
         const active = isActive(item);
         return (
           <Link

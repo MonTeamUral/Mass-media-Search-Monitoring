@@ -3,15 +3,15 @@ import { Link } from 'react-router-dom';
 import { useApp } from '../AppContext.jsx';
 import { useAuth } from '../auth.jsx';
 import { track } from '../api/track.js';
-import { PERIODS } from '../data.js';
+import { PERIODS, periodRange } from '../data.js';
 import { fetchDigest, fetchNews, fetchOverview, fetchTopics, formatDate, formatTime, isoDate, useLive } from '../live.jsx';
 import { downloadReport } from '../report/download.js';
 import DigestCard from '../components/DigestCard.jsx';
 import EventList from '../components/EventList.jsx';
 import Icon from '../components/Icon.jsx';
 import InstallCard from '../components/InstallCard.jsx';
-import NewsMap from '../components/NewsMap.jsx';
 import ResidentQueries from '../components/ResidentQueries.jsx';
+import WeekTrends, { articlesWord, changeLabel } from '../components/WeekTrends.jsx';
 
 const KEY_EVENTS = 5;
 // данные на главной обновляются сами с тем же шагом, с каким идет сбор; проверка – раз в минуту
@@ -20,22 +20,19 @@ const AUTO_REFRESH_CHECK_MS = 60 * 1000;
 // в сводку за прошлый день идут самые важные статьи дня, а не все сотни
 const ARCHIVE_EVENTS = 30;
 
-// Период сводки: первый и последний день по часам пользователя. Неделя – сегодня и шесть дней до него
-function periodRange(id) {
-  const daysAgo = (n) => {
-    const day = new Date();
-    day.setDate(day.getDate() - n);
-    return day;
-  };
-  if (id === 'yesterday') return { from: daysAgo(1), to: daysAgo(1) };
-  if (id === 'week') return { from: daysAgo(6), to: daysAgo(0) };
-  return { from: daysAgo(0), to: daysAgo(0) };
-}
 const rangeLabel = ({ from, to }) => (isoDate(from) === isoDate(to) ? formatDate(from) : `${formatDate(from)} - ${formatDate(to)}`);
+
+// «Все» в блоке «По вашей задаче»: лента со статьями по задаче за тот же период, сначала важные для меня.
+// «Вчера» в ленте нет – там все статьи по задаче
+function taskLink(periodId) {
+  const params = new URLSearchParams({ task: '1', sort: 'mine' });
+  if (periodId === 'today' || periodId === 'week') params.set('period', periodId);
+  return `/events?${params}`;
+}
 
 const EMPTY_OVERVIEW = {
   total: 0, high: 0, important: 0, region: null, task: null, taskEvents: [], keyEvents: [], regionEvents: [], countryEvents: [],
-  trends: [], days: [],
+  trends: [], trendsComparable: false, days: [],
   loading: true, error: null,
 };
 // категории – самые частые темы периода, их выделяет система
@@ -70,12 +67,12 @@ export default function Home() {
   // выбранная категория – тема {id, name}; null значит «Все»
   const [category, setCategory] = useState(null);
   const [categories, setCategories] = useState([]);
-  // отбор для карты событий: тот же период и тема, приоритет карта выбирает сама
-  const mapFilter = useMemo(
+  // отбор для выводов ИИ: период и тема
+  const periodFilter = useMemo(
     () => ({ ...periodRange(periodId), topicIds: category ? [category.id] : [] }),
     [periodId, category],
   );
-  // выводы ИИ за период: тот же отбор, что у карты
+  // выводы ИИ за период и тему
   const [digest, setDigest] = useState({ data: null, loading: true, error: null });
   // отбор, по которому получены выводы на экране: при обновлении данных с тем же отбором они не прячутся
   const digestFilter = useRef(null);
@@ -108,14 +105,14 @@ export default function Home() {
       return undefined;
     }
     let cancelled = false;
-    const sameFilter = digestFilter.current === mapFilter;
-    digestFilter.current = mapFilter;
+    const sameFilter = digestFilter.current === periodFilter;
+    digestFilter.current = periodFilter;
     setDigest((current) => ({ ...current, loading: !(sameFilter && current.data), locked: false }));
-    fetchDigest(mapFilter)
+    fetchDigest(periodFilter)
       .then((data) => !cancelled && setDigest({ data, loading: false, error: null }))
       .catch((error) => !cancelled && setDigest({ data: null, loading: false, error: error.message }));
     return () => { cancelled = true; };
-  }, [mapFilter, live.version, user]);
+  }, [periodFilter, live.version, user]);
 
   useEffect(() => {
     try { localStorage.setItem(LAST_VISIT_KEY, new Date().toISOString()); } catch { /* без памяти визитов */ }
@@ -159,9 +156,12 @@ export default function Home() {
   // ключевые события по приоритету для меня: в файл сводки; на экране – главное в регионе и по стране
   const keyEvents = overview.keyEvents;
   const regionName = overview.region?.name || 'мой регион';
-  // тенденции: темы, по которым за неделю статей больше, чем неделей ранее
+  // тенденции: темы, доля которых за неделю выросла; если прошлую неделю не сравнить – самые частые темы недели
   const trends = overview.trends.map((trend) => ({
-    id: trend.id, topic: trend.name, title: trend.name, text: 'Тему выделила система по текстам статей.', now: trend.now, before: trend.before,
+    id: trend.id,
+    topic: trend.name,
+    title: trend.name,
+    text: `${trend.now} ${articlesWord(trend.now)} за неделю${overview.trendsComparable ? `, ${changeLabel(trend)}` : ''}`,
   }));
   const ARCHIVE = overview.days.map((item) => ({ date: formatDate(item.day), day: item.day, events: item.total, important: item.high }));
   // когда система последний раз собирала новости
@@ -174,7 +174,9 @@ export default function Home() {
     { to: '/events', icon: 'doc', color: '', label: 'Всего найдено', value: formatNumber(overview.total), hint: `статей ${period.title}` },
     { to: '/events?min=7&score=general', icon: 'spark', color: 'orange', label: 'Важных событий', value: formatNumber(overview.important), hint: 'важность от 7' },
     { to: '/events?min=7&sort=mine', icon: 'user', color: 'red', label: 'Важных для вас', value: formatNumber(overview.high), hint: 'для вас от 7' },
-    { icon: 'trend', color: 'green', label: 'Тенденции', value: trends.length, hint: 'выявлено за неделю' },
+    overview.trendsComparable
+      ? { icon: 'trend', color: 'green', label: 'Тенденции', value: trends.length, hint: 'тем растет за неделю' }
+      : { icon: 'trend', color: 'green', label: 'Темы недели', value: trends.length, hint: 'самые обсуждаемые' },
     { to: '/sources', icon: 'sources', color: 'purple', label: 'Источники', value: live.sources.filter((source) => source.ok).length, hint: 'опрашиваются' },
   ];
 
@@ -204,7 +206,7 @@ export default function Home() {
       stats,
       // выводы ИИ: те же, что на экране (backend держит их в кэше), иначе составляются заново
       // выводы ИИ – только после входа; без входа сводка собирается без них
-      digest: digest.data || (user ? await fetchDigest(mapFilter).catch(() => null) : null),
+      digest: digest.data || (user ? await fetchDigest(periodFilter).catch(() => null) : null),
       events: keyEvents,
       emptyText: 'В этой категории за выбранный период событий нет.',
       trends,
@@ -298,13 +300,15 @@ export default function Home() {
         <>
           <div className="section-head">
             <h2>По вашей задаче</h2>
-            <Link className="more-link" to="/cabinet">
-              {overview.task ? 'Изменить задачу' : 'Указать задачу'} <Icon name="arrowRight" />
-            </Link>
+            {overview.task
+              ? <Link className="more-link" to={taskLink(periodId)}>Все <Icon name="arrowRight" /></Link>
+              : <Link className="more-link" to="/cabinet">Указать задачу <Icon name="arrowRight" /></Link>}
           </div>
           {overview.task ? (
             <>
-              <p className="small muted task-note">{overview.task}</p>
+              <p className="small muted task-note">
+                {overview.task} <Link to="/cabinet">Изменить</Link>
+              </p>
               <EventList
                 events={overview.taskEvents}
                 emptyText={overview.loading ? 'Загружаем новости...' : 'За выбранный период статей, близких к задаче, нет.'}
@@ -345,12 +349,6 @@ export default function Home() {
         </div>
       </div>
 
-      <div className="section-head">
-        <h2>Карта событий</h2>
-        {overview.region && <span className="small muted">Ваш регион: {overview.region.name}</span>}
-      </div>
-      <NewsMap filter={mapFilter} regions={live.regions} myRegion={live.myRegion} />
-
       {/* выводы ИИ за период: внизу и сворачиваются, чтобы не занимать полэкрана */}
       <DigestCard digest={digest.data} loading={digest.loading} error={digest.error} locked={digest.locked} />
 
@@ -375,28 +373,8 @@ export default function Home() {
 
       <ResidentQueries region={live.myRegion} regionName={regionName} version={live.version} />
 
-      <div className="section-head" ref={trendsRef}>
-        <h2>Тенденции недели</h2>
-      </div>
-      <div className="event-list">
-        {trends.length === 0 && (
-          <div className="empty">
-            {overview.loading ? 'Загружаем...' : 'За неделю ни по одной теме статей не стало больше, чем неделей ранее.'}
-          </div>
-        )}
-        {trends.map((trend) => (
-          <Link className="menu-row" to={`/events?topic=${trend.id}`} key={trend.id}>
-            <div className="icon-box green"><Icon name="trend" /></div>
-            <div>
-              <div className="event-title">{trend.title}</div>
-              <div className="small muted">{trend.text}</div>
-              <div className="small trend-growth">
-                {trend.now} сообщений за неделю, неделей ранее было {trend.before}
-              </div>
-            </div>
-            <span className="event-arrow"><Icon name="chevronRight" /></span>
-          </Link>
-        ))}
+      <div ref={trendsRef}>
+        <WeekTrends trends={overview.trends} comparable={overview.trendsComparable} loading={overview.loading} />
       </div>
 
       <div className="section-head">

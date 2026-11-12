@@ -191,6 +191,8 @@ export async function fetchOverview(filter, industries) {
     regionEvents: events(data.region_events),
     countryEvents: events(data.country_events),
     trends: data.trends,
+    // false – прошлую неделю не сравнить, trends – самые частые темы недели
+    trendsComparable: data.trends_comparable ?? false,
     days: data.days.map((day) => ({ ...day, day: fromIsoDate(day.date) })),
   };
 }
