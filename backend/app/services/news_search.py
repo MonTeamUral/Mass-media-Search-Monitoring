@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.models import Industry, News, Source, UserConfig
 from app.services.embeddings import EmbeddingsClient
-from app.services.news_feed import HIGH_SCORE, my_score
+from app.services.news_feed import HIGH_SCORE, regional_importance
 
 # «средний» приоритет для include_medium: балл от 4
 MEDIUM_SCORE = 4
@@ -274,11 +274,11 @@ async def important_news(
 ) -> dict[str, Any]:
     """Новости высокого (и, если нужно, среднего) приоритета для пользователя за период, по умолчанию за сегодня.
 
-    Приоритет для пользователя: балл для регионов статьи, если его регион среди них, иначе общий.
+    Важность с учетом региона пользователя: для статьи о его регионе – балл для региона, иначе для страны.
     """
     start, end = resolve_period(date_from, date_to, default_days=0)
     start_at, end_at = period_bounds(start, end)
-    score = my_score(focus.region)
+    score = regional_importance(focus.region)
     stmt = (
         select(*ARTICLE_COLUMNS)
         .join(Source, Source.id == News.source_id)

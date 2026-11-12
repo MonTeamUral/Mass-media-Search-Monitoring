@@ -76,7 +76,7 @@ class Focus(BaseModel):
     industry_code: str | None = Field(examples=["energy"])
     task_text: str = Field(examples=["Анализ рисков Газпрома по поставкам газа в Европу"])
     region_code: str | None = Field(
-        description="Мой регион, код из /api/regions: по нему считается приоритет для меня. "
+        description="Мой регион, код из /api/regions: статьи о нем важнее для меня. "
         "null – регион по умолчанию (Свердловская область)",
         examples=["66"],
     )
@@ -194,10 +194,20 @@ class NewsItem(BaseModel):
     industry_codes: list[str] = Field(examples=[["finance", "macro"]])
     excerpt: str = Field(description="Начало текста статьи")
     priority: Priority | None = Field(description="Полоса общего балла: high от 7, medium от 4; null – не посчитан")
-    priority_score: int | None = Field(description="Общий приоритет 1–10: важность для всех; null – не посчитан")
-    my_priority_score: int | None = Field(
-        description="Приоритет для меня 1–10: с учетом моего региона, если он среди регионов статьи"
+    priority_score: int | None = Field(description="Важность 1–10 для страны, одна для всех; null – не посчитана")
+    priority_score_local: int | None = Field(
+        description="Важность 1–10 для регионов статьи: по ней идет «Главное в регионе»; null – не посчитана"
     )
+    my_priority_score: int | None = Field(
+        description="Для вас 1–10: близость к моей задаче, мой регион и моя сфера с поправкой на важность. "
+        "Без задачи и сферы – важность с учетом моего региона; null – статья еще не обработана"
+    )
+    my_task_match: float | None = Field(
+        default=None, description="Близость к моей задаче по моей шкале, 0..1: от 0,6 статья идет в «По вашей "
+        "задаче»; null – задачи нет"
+    )
+    my_region: bool = Field(default=False, description="Статья о моем регионе (у статьи не больше трех регионов)")
+    my_sphere: bool = Field(default=False, description="Статья из моей сферы")
     priority_reasons: list[str] = Field(description="Почему новость важна или нет, по фактам статьи")
     priority_factors: list[str] = Field(
         description="Из чего сложился приоритет: authority_*, reach_*, impact_*, figures, official, abroad_*, trivia"
@@ -220,8 +230,8 @@ class MapItem(BaseModel):
     source: str = Field(examples=["E1.RU"])
     published_at: datetime
     regions: list[str] = Field(description="Коды регионов статьи: точка ставится в каждом", examples=[["66"]])
-    priority_score: int | None = Field(description="Общий приоритет 1–10")
-    my_priority_score: int | None = Field(description="Приоритет для меня 1–10: число и цвет точки")
+    priority_score: int | None = Field(description="Важность 1–10 для страны")
+    my_priority_score: int | None = Field(description="Для вас 1–10: число и цвет точки при score=mine")
 
 
 class NewsMap(BaseModel):
@@ -274,18 +284,19 @@ class NewsTrend(BaseModel):
 class NewsDay(BaseModel):
     date: date
     total: int
-    high: int = Field(description="Из них важных: приоритет для меня от 7")
+    high: int = Field(description="Из них важных для меня: «для вас» от 7")
 
 
 class NewsOverview(BaseModel):
     total: int = Field(description="Статей за период")
-    high: int = Field(description="Из них важных: приоритет для меня от 7")
-    region: RegionRef | None = Field(description="Мой регион, для которого считается приоритет для меня")
+    high: int = Field(description="Из них важных для меня: «для вас» от 7")
+    important: int = Field(description="Из них важных событий: важность для страны от 7")
+    region: RegionRef | None = Field(description="Мой регион: статьи о нем идут в «Главное в регионе»")
     task: str | None = Field(description="Моя текущая задача из личного кабинета; null – не задана или вход не выполнен")
-    task_events: list[NewsItem] = Field(description="Статьи периода по моей задаче: близкие к ней по смыслу, "
-                                        "самые близкие первыми")
-    key_events: list[NewsItem] = Field(description="По приоритету для меня, при равенстве новые выше")
-    region_events: list[NewsItem] = Field(description="Главное в моем регионе")
+    task_events: list[NewsItem] = Field(description="Статьи периода по моей задаче (my_task_match от 0,6), "
+                                        "сначала больший балл «для вас»")
+    key_events: list[NewsItem] = Field(description="По баллу «для вас», при равенстве новые выше")
+    region_events: list[NewsItem] = Field(description="Главное в моем регионе: по важности для региона")
     country_events: list[NewsItem] = Field(description="Главное по стране: по общему приоритету, без зарубежья")
     trends: list[NewsTrend] = Field(description="Темы, по которым за неделю статей больше, чем неделей ранее")
     days: list[NewsDay] = Field(description="Последние прошлые дни со статьями, новые сверху: для архива сводок")

@@ -21,8 +21,8 @@ const NARROW = 600;
 
 const SCORES = [{ id: 0, label: 'Любой' }, { id: 4, label: 'от 4' }, { id: 7, label: 'от 7' }];
 const KINDS = [
-  { id: 'mine', label: 'Мой', hint: 'с учетом вашего региона' },
-  { id: 'general', label: 'Общий', hint: 'для всей страны, без учета региона' },
+  { id: 'mine', label: 'Для вас', hint: 'по вашей задаче, региону и сфере' },
+  { id: 'general', label: 'Важность', hint: 'для страны, одна для всех' },
 ];
 
 // Карта событий на главной (#30, п.13). Статья – точка в своем первом регионе (где произошло событие), число и
@@ -275,7 +275,7 @@ export default function NewsMap({ filter, regions, myRegion }) {
     left: `${((active.x - current.x) / current.w) * 100}%`,
     top: `${((active.y - current.y) / current.h) * 100}%`,
   } : null;
-  const kindLabel = kind === 'general' ? 'общий' : 'для вас';
+  const kindLabel = kind === 'general' ? 'важность события' : 'балл «для вас»';
 
   return (
     <div className="news-map">
@@ -429,7 +429,7 @@ export default function NewsMap({ filter, regions, myRegion }) {
               {activeItem.source}, {formatDate(new Date(activeItem.published_at))}, {formatTime(new Date(activeItem.published_at))}
             </div>
             <div className="small muted">
-              Приоритет для вас {activeItem.my_priority_score ?? '–'}, общий {activeItem.priority_score ?? '–'} из 10
+              Для вас {activeItem.my_priority_score ?? '–'}, важность {activeItem.priority_score ?? '–'} из 10
             </div>
             <div className="small">Событие: {regionName(active.code)}</div>
             {affected.length > 0 && (
@@ -441,7 +441,7 @@ export default function NewsMap({ filter, regions, myRegion }) {
         {activeCluster && tooltipStyle && (
           <div className="news-map-tooltip" style={tooltipStyle} onPointerDown={(event) => event.stopPropagation()}>
             <div className="news-map-tooltip-title">{regionName(activeCluster.code)}: статей {activeCluster.items.length}</div>
-            <div className="small muted">Самые важные, приоритет {kindLabel}:</div>
+            <div className="small muted">Сначала больший {kindLabel}:</div>
             <ul className="news-map-list small">
               {activeCluster.items.slice(0, CLUSTER_PREVIEW).map((item) => (
                 <li key={item.id}>
@@ -468,7 +468,7 @@ export default function NewsMap({ filter, regions, myRegion }) {
       <p className="small muted news-map-note">
         {data.loading ? 'Загружаем статьи...' : (
           <>
-            Число в кружке – приоритет {kindLabel}. Статья стоит в регионе, где произошло событие; наведите на точку
+            Число в кружке – {kindLabel}. Статья стоит в регионе, где произошло событие; наведите на точку
             с фиолетовым кольцом, и стрелки покажут, на какие регионы она влияет. Группу нажмите, чтобы приблизить.
             {' '}На карте {data.items.length < data.withRegions
               ? `${data.items.length} самых важных статей из ${data.withRegions} с регионами`

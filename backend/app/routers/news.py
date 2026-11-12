@@ -2,7 +2,7 @@
 
 Эндпоинты открыты без токена: кабинет загружает ленту еще до входа, а сохраненную страницу браузер
 открывает обычной ссылкой в новой вкладке, без заголовка Authorization. Если кабинет прислал токен,
-приоритет для меня считается по региону пользователя, а скрытые им источники не попадают в ответ.
+балл «для вас» считается по задаче, региону и сфере пользователя, а скрытые им источники не попадают в ответ.
 """
 
 import html
@@ -121,8 +121,9 @@ async def list_news(
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
     sort: Annotated[
-        Literal["new", "important"],
-        Query(description="new – новые сверху; important – сначала больший приоритет (мой или общий, параметр score)"),
+        Literal["new", "important", "mine", "general"],
+        Query(description="new – новые сверху; mine – сначала больший балл «для вас»; general – сначала важные "
+              "события; important – как mine или general по параметру score"),
     ] = "new",
 ):
     return await news_feed.news_page(db, feed, me, limit, offset, sort)

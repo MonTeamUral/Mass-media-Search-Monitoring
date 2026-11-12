@@ -49,6 +49,18 @@ export const FACTOR_LABELS = {
 // полосы балла 1–10: цвет значка и прежние «высокий/средний/низкий»
 export const scoreBand = (score) => (score >= 7 ? 'high' : score >= 4 ? 'medium' : 'low');
 
+// статья в блоке «По вашей задаче» – от этой близости к задаче (backend, TASK_BLOCK_MIN)
+export const TASK_MATCH_MIN = 0.6;
+
+// почему статья важна именно вам: коротко для значка
+export function forYouReason(event) {
+  if (event.taskMatch !== null && event.taskMatch >= TASK_MATCH_MIN) return 'по задаче';
+  if (event.taskMatch !== null && event.taskMatch >= 0.3) return 'близко к задаче';
+  if (event.myRegion) return 'ваш регион';
+  if (event.mySphere) return 'ваша сфера';
+  return '';
+}
+
 export function toEvent(item, industries = {}) {
   const published = new Date(item.published_at);
   const url = new URL(item.url);
@@ -66,9 +78,14 @@ export function toEvent(item, industries = {}) {
     shortDate: published.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }),
     time: formatTime(published),
     publishedAt: published,
-    // приоритет 1–10 ставит ai-worker: общий и для меня (с учетом моего региона)
+    // важность 1–10 ставит ai-worker: для страны и для регионов статьи, одна для всех
     score: item.priority_score ?? null,
+    localScore: item.priority_score_local ?? null,
+    // для вас 1–10 считает backend: близость к задаче, свой регион и своя сфера с поправкой на важность
     myScore: item.my_priority_score ?? item.priority_score ?? null,
+    taskMatch: item.my_task_match ?? null,
+    myRegion: Boolean(item.my_region),
+    mySphere: Boolean(item.my_sphere),
     priority: item.priority || null,
     why: item.priority_reasons || [],
     factors: item.priority_factors || [],
@@ -158,6 +175,7 @@ export async function fetchOverview(filter, industries) {
   return {
     total: data.total,
     high: data.high,
+    important: data.important ?? 0,
     region: data.region,
     task: data.task,
     taskEvents: events(data.task_events),

@@ -1,5 +1,5 @@
 from datetime import datetime
-from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, SmallInteger, Text, func
+from sqlalchemy import BigInteger, Boolean, DateTime, Float, ForeignKey, Integer, SmallInteger, Text, func
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column
 from pgvector.sqlalchemy import HALFVEC
@@ -58,8 +58,12 @@ class UserConfig(Base):
     industry_code: Mapped[str | None] = mapped_column(Text, ForeignKey("industries.code"))
     task_text: Mapped[str] = mapped_column(Text, server_default="")
     task_embedding: Mapped[list[float] | None] = mapped_column(HALFVEC(settings.embeddings_dim))
-    # мой регион: по нему считается приоритет для меня
+    # мой регион: статьи о нем важнее для меня
     region_code: Mapped[str | None] = mapped_column(Text, ForeignKey("regions.code"))
+    # шкала близости статей к задаче (app/services/news_feed.py, task_scale)
+    task_sim_low: Mapped[float | None] = mapped_column(Float)
+    task_sim_high: Mapped[float | None] = mapped_column(Float)
+    task_sim_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

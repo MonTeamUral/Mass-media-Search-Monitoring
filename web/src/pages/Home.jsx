@@ -31,7 +31,7 @@ function periodRange(id) {
 const rangeLabel = ({ from, to }) => (isoDate(from) === isoDate(to) ? formatDate(from) : `${formatDate(from)} - ${formatDate(to)}`);
 
 const EMPTY_OVERVIEW = {
-  total: 0, high: 0, region: null, task: null, taskEvents: [], keyEvents: [], regionEvents: [], countryEvents: [],
+  total: 0, high: 0, important: 0, region: null, task: null, taskEvents: [], keyEvents: [], regionEvents: [], countryEvents: [],
   trends: [], days: [],
   loading: true, error: null,
 };
@@ -150,7 +150,8 @@ export default function Home() {
 
   const stats = [
     { to: '/events', icon: 'doc', color: '', label: 'Всего найдено', value: formatNumber(overview.total), hint: `статей ${period.title}` },
-    { to: '/events?min=7', icon: 'user', color: 'red', label: 'Важных событий', value: formatNumber(overview.high), hint: 'приоритет для вас от 7' },
+    { to: '/events?min=7&score=general', icon: 'spark', color: 'orange', label: 'Важных событий', value: formatNumber(overview.important), hint: 'важность от 7' },
+    { to: '/events?min=7&sort=mine', icon: 'user', color: 'red', label: 'Важных для вас', value: formatNumber(overview.high), hint: 'для вас от 7' },
     { icon: 'trend', color: 'green', label: 'Тенденции', value: trends.length, hint: 'выявлено за неделю' },
     { to: '/sources', icon: 'sources', color: 'purple', label: 'Источники', value: live.sources.filter((source) => source.ok).length, hint: 'опрашиваются' },
   ];
@@ -200,7 +201,7 @@ export default function Home() {
       fileName: `Сводка за ${item.date}.pdf`,
       stats: [
         { icon: 'doc', color: '', label: 'Статей за день', value: item.events, hint: 'собрано системой' },
-        { icon: 'user', color: 'red', label: 'Важных событий', value: item.important, hint: 'требовали внимания' },
+        { icon: 'user', color: 'red', label: 'Важных для вас', value: item.important, hint: 'для вас от 7' },
       ],
       digest: dayDigest,
       events: data.keyEvents,
@@ -301,6 +302,7 @@ export default function Home() {
             )}
           </div>
           <EventList
+            importance="region"
             events={overview.regionEvents}
             emptyText={overview.loading ? 'Загружаем новости...' : 'О вашем регионе за выбранный период статей нет.'}
           />

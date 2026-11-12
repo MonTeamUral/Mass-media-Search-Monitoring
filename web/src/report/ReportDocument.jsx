@@ -127,7 +127,7 @@ function EventCard({ event, colors, styles }) {
         <Text style={styles.cardTitle}>{event.title}</Text>
         {band && (
           <Text style={[styles.priority, { color: colors[priorityColor], backgroundColor: colors[`${priorityColor}-bg`] }]}>
-            {event.myScore ? `${event.myScore} из 10, ${PRIORITY_LABELS[band].toLowerCase()}` : PRIORITY_LABELS[band]}
+            {event.myScore ? `для вас ${event.myScore}${event.score ? `, важность ${event.score}` : ''}` : PRIORITY_LABELS[band]}
           </Text>
         )}
       </View>
@@ -195,7 +195,8 @@ function DigestBlock({ digest, styles }) {
             <Link style={styles.link} src={article.url}>{article.title}</Link>
             <Text style={[styles.small, styles.muted]}>
               {article.source}, {new Date(article.published_at).toLocaleDateString('ru-RU')}
-              {article.my_priority_score ? `, приоритет для вас ${article.my_priority_score} из 10` : ''}
+              {article.my_priority_score ? `, для вас ${article.my_priority_score} из 10` : ''}
+              {article.priority_score ? `, важность ${article.priority_score}` : ''}
             </Text>
           </View>
         </View>
