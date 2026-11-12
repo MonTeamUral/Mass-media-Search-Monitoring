@@ -108,8 +108,8 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
   height: 100vh;
 }
 
-.brand { display: flex; align-items: center; gap: 10px; padding: 0 8px 28px; }
-.brand-mark { width: 40px; height: 44px; object-fit: contain; }
+.brand { display: flex; align-items: center; gap: 12px; padding: 0 8px 28px; }
+.brand-mark { width: 44px; height: 44px; flex-shrink: 0; }
 .brand-name { font-weight: 700; font-size: 1.0625rem; line-height: 1.2; }
 .brand-sub { font-size: 0.75rem; color: var(--muted); white-space: nowrap; }
 
@@ -755,7 +755,7 @@ code, .code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; f
     background: var(--bg);
   }
   .mobile-header .brand { padding: 0; }
-  .mobile-header .brand-mark { width: 32px; height: 36px; }
+  .mobile-header .brand-mark { width: 36px; height: 36px; }
   .mobile-header .brand { min-width: 0; }
   .mobile-header .brand > div { min-width: 0; }
   .mobile-header .brand-sub { overflow: hidden; text-overflow: ellipsis; }

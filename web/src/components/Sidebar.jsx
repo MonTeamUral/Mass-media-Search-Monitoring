@@ -5,13 +5,13 @@ import Icon from './Icon.jsx';
 import { ADMIN_NAV, NAV, inCabinet } from '../nav.js';
 import { useAuth } from '../auth.jsx';
 import { useOnline } from '../pwa.js';
-// временная вырезка из шаблона; заменить на официальный файл герба
-import emblem from '../assets/emblem.png';
+// знак системы: герб России и волны сигнала, как он построен – web/brand
+import logoMark from '../assets/logo-mark.png';
 
 export function Brand() {
   return (
     <div className="brand">
-      <img className="brand-mark" src={emblem} alt="" />
+      <img className="brand-mark" src={logoMark} alt="" />
       <div>
         <div className="brand-name">Мониторинг СМИ</div>
         <div className="brand-sub">и запросов жителей</div>
