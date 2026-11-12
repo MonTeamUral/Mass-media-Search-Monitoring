@@ -167,7 +167,11 @@ export default function EventDetail() {
                 <p className="small muted factors">
                   Насколько значимо само событие, одна для всех: {event.score} из 10 для страны
                   {event.localScore && event.localScore !== event.score ? `, ${event.localScore} для регионов статьи` : ''}.
-                  {event.factors.length > 0 && ` Учитывает: ${event.factors.map((factor) => FACTOR_LABELS[factor] || factor).join(', ')}.`}
+                  {event.coverage > 1 && ` О событии написали изданий: ${event.coverage}.`}
+                  {event.decision && ` Решение властей: «${event.decision}».`}
+                  {event.factors.length > 0 && ` Учитывает: ${event.factors
+                    .filter((factor) => factor !== 'coverage')
+                    .map((factor) => FACTOR_LABELS[factor] || factor).join(', ')}.`}
                 </p>
               ) : (
                 <p className="small muted factors">Важность еще не посчитана: модель не разметила статью.</p>

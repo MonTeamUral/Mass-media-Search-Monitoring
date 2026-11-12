@@ -41,6 +41,8 @@ export const FACTOR_LABELS = {
   economy_indirect: 'возможны последствия для людей',
   figures: 'официальные показатели',
   official: 'официальный источник',
+  coverage: 'о событии написали несколько изданий',
+  estimated: 'оценено по похожим статьям: модель эту статью не разметила',
   abroad_only: 'за рубежом, Россию не касается',
   abroad_affects_russia: 'за рубежом, влияет на Россию',
   trivia: 'мелкое событие',
@@ -81,6 +83,11 @@ export function toEvent(item, industries = {}) {
     // важность 1–10 ставит ai-worker: для страны и для регионов статьи, одна для всех
     score: item.priority_score ?? null,
     localScore: item.priority_score_local ?? null,
+    // резонанс: сколько разных изданий написали о том же событии
+    coverage: item.coverage ?? 1,
+    estimated: Boolean(item.priority_estimated),
+    // решение властей, которое модель нашла в статье: на нем держится признак «решение властей»
+    decision: item.priority_decision || '',
     // для вас 1–10 считает backend: близость к задаче, свой регион и своя сфера с поправкой на важность
     myScore: item.my_priority_score ?? item.priority_score ?? null,
     taskMatch: item.my_task_match ?? null,

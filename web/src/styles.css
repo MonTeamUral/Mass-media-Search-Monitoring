@@ -375,6 +375,7 @@ input[type="checkbox"] { width: 18px; height: 18px; margin: 0; accent-color: var
 .importance .meter i:nth-child(4) { height: 11px; }
 .importance .meter i:nth-child(5) { height: 13px; }
 .importance .meter i.on { background: var(--text); }
+.importance .coverage { color: var(--muted); }
 .score-block { display: grid; gap: 6px; justify-items: start; margin-bottom: 12px; }
 .score-block .factors { margin: 0; }
 

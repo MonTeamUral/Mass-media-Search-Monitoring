@@ -417,6 +417,32 @@ async def test_task_scale_is_per_user(client, db):
     assert low == pytest.approx(0.55) and high == pytest.approx(1.0, abs=0.01)
 
 
+async def test_news_item_shows_coverage_and_decision(client, db):
+    source_id = await add_source(db)
+    news_id = await add_news(db, source_id, "Правительство продлило ипотеку", ["finance"], days_ago=0, score=9)
+    await db.execute(
+        text("UPDATE news SET coverage = 12, priority_answers = CAST(:answers AS jsonb) WHERE id = :id"),
+        {"id": news_id, "answers": json.dumps({"authority": "federal", "decision": "продлить льготную ипотеку"})},
+    )
+    await db.commit()
+
+    item = (await client.get(f"/api/news/{news_id}")).json()
+
+    assert (item["coverage"], item["priority_decision"], item["priority_estimated"]) == (
+        12, "продлить льготную ипотеку", False)
+
+
+@pytest.mark.parametrize("url, publisher", [
+    ("https://magas.bezformata.com/listnews/", "bezformata.com"),
+    ("https://www.e1.ru/text/", "e1.ru"),
+    ("https://minfin.gov.ru/ru/press-center/", "minfin.gov.ru"),
+    ("https://t.me/s/rbc_news", "t.me/rbc_news"),
+])
+async def test_source_publisher_joins_sites_of_one_media(db, url, publisher):
+    # резонанс считается по изданиям: поддомены одной сети – одно издание
+    assert await db.scalar(text("SELECT source_publisher(:url)"), {"url": url}) == publisher
+
+
 async def test_filters_by_region_abroad_topic_and_source_scope(client, db):
     federal = await add_source(db, "Федеральное")
     city = await add_source(db, "Городское", region="66")

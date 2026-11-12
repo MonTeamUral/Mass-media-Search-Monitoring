@@ -40,10 +40,13 @@ MAX_INDUSTRIES = 3
 MAX_TOPICS = 3
 MAX_TOPIC_CHARS = 60
 MAX_REASONS = 2
+NO_DECISION = {"none", "нет", "null", "-", "–", "—", "пустая строка", "решения нет", "нет решения"}
 TEMPERATURE = 0.1
 # версия вопросов разметки: при смене вопросов ai-worker переразмечает свежие статьи старой версии
 # 4 – вопрос о последствиях для людей (impact) вместо связи с экономикой
-ANNOTATION_VERSION = 4
+# 5 – решение властей словами модели (decision): без него authority none. Lightning ставил federal заявлениям
+#     («Мишустин призвал…») и статистике: из 8 случайных «общих 10» решениями были 3
+ANNOTATION_VERSION = 5
 
 SYSTEM_PROMPT = """Ты референт регионального органа власти. Тебе дают новость и ее источник. Новости бывают
 на любые темы: экономика, общество, здоровье, образование, безопасность, политика, происшествия, культура, спорт.
@@ -55,9 +58,12 @@ SYSTEM_PROMPT = """Ты референт регионального органа
 Если ни одна сфера не подходит, выбери other.
 
 Ответь на вопросы о новости строго по тексту статьи.
-authority – есть ли решение, закон, законопроект или инициатива властей России, которые меняют правила или условия
-для граждан, организаций, бизнеса или работы ведомств, и какого уровня:
-none – нет (заявления, мнения, статистика, суды, уголовные дела, назначения без новых правил – тоже none);
+decision – решение властей России из статьи своими словами, 3–12 слов: принятый или внесенный закон,
+законопроект, постановление, указ, распоряжение, решение о деньгах, тарифах, налогах, льготах, запретах или новых
+правилах для граждан, организаций, бизнеса или работы ведомств. Заявления, призывы, поручения без нового документа,
+обещания, оценки, прогнозы, статистика, суды, уголовные дела и назначения – не решение: тогда пустая строка.
+authority – чье это решение; если decision пустая строка – none:
+none – решения нет;
 municipal – власти города или района; regional – власти субъекта РФ (губернатор, правительство или
 законодательное собрание области, края, республики); federal – президент, правительство, министерства
 и ведомства РФ, Госдума, Банк России, ФНС, ФАС. Решения иностранных властей – none.
@@ -80,7 +86,10 @@ trivia – true, если это мелочь: развлечение, курь�
 о ценах, налогах, зарплатах, увольнениях, работе предприятий, больниц, школ и транспорта или о безопасности
 людей – не мелочь, даже если рассказана через частную историю.
 Примеры:
-«Правительство продлило льготную ипотеку на 2027 год» – authority federal, reach country, impact direct.
+«Правительство продлило льготную ипотеку на 2027 год» – decision «продлить льготную ипотеку на 2027 год»,
+authority federal, reach country, impact direct.
+«Мишустин призвал наращивать потенциал космической отрасли» – decision пустая строка, authority none, reach country,
+impact indirect.
 «Росстат опубликовал данные о безработице за сентябрь» – authority none, reach country, impact direct, figures true.
 «Минздрав изменил порядок записи к врачам» – authority federal, reach country, impact direct.
 «В школах области введут новый обязательный предмет» – authority regional, reach region, impact direct.
@@ -135,6 +144,8 @@ class Annotation:
     topics: list[str] = field(default_factory=list)
     # коды регионов, которые модель оставила из мест статьи; None – мест не было, модель не спрашивали
     regions: list[str] | None = None
+    # решение властей словами модели; пусто – решения нет
+    decision: str = ""
 
 
 @dataclass
@@ -152,6 +163,7 @@ def response_schema(industry_codes: list[str], place_names: list[str] | None = N
             "minItems": 1,
             "maxItems": MAX_INDUSTRIES,
         },
+        "decision": {"type": "string"},
         "authority": {"type": "string", "enum": list(AUTHORITY)},
         "reach": {"type": "string", "enum": list(REACH)},
         "impact": {"type": "string", "enum": list(IMPACT)},
@@ -197,6 +209,10 @@ def parse_annotation(raw: str | None, industries: dict[str, str],
             abroad=str(data["abroad"]),
             trivia=data["trivia"] is True,
         )
+        decision = data.get("decision")
+        # вместо пустой строки Lightning пишет «none»
+        if isinstance(decision, str) and decision.strip().strip(".«»\"").lower() in NO_DECISION:
+            decision = ""
         topics = list(dict.fromkeys(clean_topic(str(topic)) for topic in data.get("topics") or []))
         reasons = [str(reason).strip() for reason in data["reasons"] if str(reason).strip()][:MAX_REASONS]
         chosen = [str(name) for name in data.get("regions") or []]
@@ -206,6 +222,11 @@ def parse_annotation(raw: str | None, industries: dict[str, str],
     if (answers.authority not in AUTHORITY or answers.reach not in REACH or answers.impact not in IMPACT
             or answers.abroad not in ABROAD):
         raise BadResponseError(f"ответ модели не по схеме: {answers}")
+
+    # решение власти засчитывается, только если модель смогла его назвать
+    if isinstance(decision, str) and not decision.strip() and answers.authority != "none":
+        logger.info("Модель не назвала решение властей, authority %s → none", answers.authority)
+        answers.authority = "none"
 
     unknown = [code for code in codes if code not in industries]
     if unknown:
@@ -222,7 +243,8 @@ def parse_annotation(raw: str | None, industries: dict[str, str],
         by_name = {name.lower(): code for code, name in places.items()}
         regions = [by_name[name.lower()] for name in chosen if name.lower() in by_name]
     return Annotation(summary=summary, industry_codes=codes, answers=answers, reasons=reasons,
-                      topics=[topic for topic in topics if topic][:MAX_TOPICS], regions=regions)
+                      topics=[topic for topic in topics if topic][:MAX_TOPICS], regions=regions,
+                      decision=decision.strip() if isinstance(decision, str) else "")
 
 
 def parse_check(raw: str | None) -> SummaryCheck:

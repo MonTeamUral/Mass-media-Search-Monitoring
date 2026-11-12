@@ -11,7 +11,7 @@ from app.config import Settings
 from app.db import NewsRow
 from app.errors import AuthError, BadResponseError, ModelPaused, PermanentError, TransientError
 from app.llm import ANNOTATION_VERSION, Annotation, SummaryCheck
-from app.priority import OFFICIAL, score
+from app.priority import OFFICIAL, Scale, score
 from app.regions import article_regions, candidates
 
 logger = logging.getLogger(__name__)
@@ -30,8 +30,11 @@ class Repo(Protocol):
     async def save_indexed(
         self, news_id: int, summary: str | None, industry_codes: list[str],
         embedding: list[float], embedding_model: str, assessment: "Assessment | None", regions: list[str],
-        note: str | None = None,
+        note: str | None = None, coverage: int | None = None,
     ) -> None: ...
+    async def event_neighbors(self, news_id: int, published_at, embedding: list[float],
+                              publisher: str) -> tuple[int, list[int]]: ...
+    async def raise_coverage(self, ids: list[int], coverage: int) -> None: ...
     async def topic_by_name(self, name: str) -> int | None: ...
     async def nearest_topic(self, embedding: list[float]) -> tuple[int, str, float] | None: ...
     async def add_topic(self, name: str, embedding: list[float]) -> int: ...
@@ -62,7 +65,7 @@ class Assessment:
     """Приоритет, зарубежье, темы и сверка выжимки: пишутся в news вместе с выжимкой."""
     # high, medium или low по общему баллу: старое поле news.priority
     priority: str
-    # баллы 1–10: общий и для региона статьи (app/priority.py)
+    # баллы 1–10: для страны и для региона статьи (app/priority.py) и сырые баллы, из которых они получены
     score: int
     score_local: int
     # ответы модели, из которых сложились баллы
@@ -75,6 +78,9 @@ class Assessment:
     summary_issues: list[str]
     topic_ids: list[int] = field(default_factory=list)
     version: int = ANNOTATION_VERSION
+    raw: float = 0.0
+    raw_local: float = 0.0
+    estimated: bool = False
 
 
 @dataclass
@@ -107,6 +113,8 @@ class Processor:
         self._sleep = sleep
         # код региона → название из таблицы regions: так места статьи называются модели
         self._region_names = region_names or {}
+        # шкала важности: обновляет app/rescale.py
+        self.scale = Scale()
 
     async def process(self, news_id: int) -> Result:
         row = await self._repo.claim(news_id, include_unsummarized=self._annotator is not None,
@@ -144,6 +152,13 @@ class Processor:
             vectors = await self._with_retries(
                 lambda: self._embedder.embed([embedding_text(row, summary)])
             )
+            # резонанс: сколько разных изданий написали о том же событии
+            coverage, neighbors = 1, []
+            if row.published_at is not None:
+                coverage, neighbors = await self._repo.event_neighbors(row.id, row.published_at, vectors[0],
+                                                                       row.publisher)
+            if annotation is not None and assessment is not None:
+                self._apply_score(assessment, annotation, row, coverage)
             await self._repo.save_indexed(
                 row.id,
                 summary,
@@ -153,7 +168,9 @@ class Processor:
                 assessment,
                 regions,
                 note,
+                coverage,
             )
+            await self._repo.raise_coverage(neighbors, coverage)
             return Result(Outcome.INDEXED, reason=note, tokens=tokens)
         except AuthError:
             # ключ неверный: новость ни при чём, возвращаем её как было
@@ -186,20 +203,29 @@ class Processor:
                 check, spent = await self._verify(row, annotation.summary)
                 tokens += spent
 
-        result = score(annotation.answers, official=row.source_trust == OFFICIAL)
+        answers = annotation.answers.as_dict()
+        if annotation.decision:
+            answers["decision"] = annotation.decision
         assessment = Assessment(
-            priority=result.band,
-            score=result.general,
-            score_local=result.local,
-            answers=annotation.answers.as_dict(),
+            priority="low",
+            score=1,
+            score_local=1,
+            answers=answers,
             reasons=annotation.reasons,
-            factors=result.factors,
+            factors=[],
             abroad=annotation.answers.abroad,
             summary_check=None if check is None else "ok" if check.ok else "issues",
             summary_issues=check.issues if check is not None else [],
             topic_ids=await self._topic_ids(annotation.topics),
         )
+        self._apply_score(assessment, annotation, row, coverage=1)
         return annotation, assessment, tokens
+
+    def _apply_score(self, assessment: Assessment, annotation: Annotation, row: NewsRow, coverage: int) -> None:
+        """Баллы по ответам модели, резонансу и текущей шкале недели."""
+        result = score(annotation.answers, row.source_trust == OFFICIAL, coverage, self.scale)
+        assessment.priority, assessment.score, assessment.score_local = result.band, result.general, result.local
+        assessment.factors, assessment.raw, assessment.raw_local = result.factors, result.raw, result.raw_local
 
     async def _topic_ids(self, names: list[str]) -> list[int]:
         """Темы статьи в справочнике тем: то же название, близкое по смыслу название или новая тема."""

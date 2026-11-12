@@ -18,7 +18,8 @@ def test_model_answers_are_rescored_and_dateline_city_is_dropped():
                            priority_answers=json.dumps(answers)))
 
     news_id, regions, band, factors, general, local, saved_answers = result
-    assert regions == [] and (general, local) == (9, 10) and band == "high"
+    # одиночное решение правительства: 8 по шкале по умолчанию
+    assert regions == [] and (general, local) == (8, 7) and band == "high"
     assert "authority_federal" in factors and saved_answers is None
 
 

@@ -198,6 +198,14 @@ class NewsItem(BaseModel):
     priority_score_local: int | None = Field(
         description="Важность 1–10 для регионов статьи: по ней идет «Главное в регионе»; null – не посчитана"
     )
+    coverage: int = Field(default=1, description="Резонанс: сколько разных изданий написали о том же событии, "
+                          "вместе с изданием статьи")
+    priority_estimated: bool = Field(
+        default=False, description="Модель статью не разметила (война и политика): важность по похожим статьям"
+    )
+    priority_decision: str | None = Field(
+        default=None, description="Решение властей, которое модель нашла в статье, ее словами; null – решения нет"
+    )
     my_priority_score: int | None = Field(
         description="Для вас 1–10: близость к моей задаче, мой регион и моя сфера с поправкой на важность. "
         "Без задачи и сферы – важность с учетом моего региона; null – статья еще не обработана"
