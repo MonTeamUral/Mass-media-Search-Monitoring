@@ -127,6 +127,7 @@ function toSource(item) {
     state: item.state,
     hidden: item.hidden,
     region: item.region,
+    polledAt: polled,
     last: polled ? (formatDate(polled) === today ? formatTime(polled) : `${formatDate(polled)}, ${formatTime(polled)}`) : 'ещё не опрашивался',
     found: item.news_24h,
     total: item.news_total,
@@ -231,7 +232,7 @@ export const useLive = () => useContext(LiveContext);
 export function LiveProvider({ children }) {
   // version растет при каждой загрузке: по нему экраны заново запрашивают свои новости
   const [state, setState] = useState({
-    sources: [], industries: {}, regions: [], myRegion: DEFAULT_REGION, loading: true, error: null, loadedAt: null,
+    sources: [], industries: {}, regions: [], myRegion: DEFAULT_REGION, loading: true, error: null, updatedAt: null,
     version: 0,
   });
 
@@ -244,19 +245,26 @@ export function LiveProvider({ children }) {
         api('/sources'), api('/industries'), api('/regions'), focus,
       ]);
       const names = Object.fromEntries(industries.map((item) => [item.code, item.name]));
+      const mapped = sources.map(toSource);
+      // данные обновлены, когда система последний раз собирала новости, а не когда открыли страницу
+      const updatedAt = mapped.reduce(
+        (latest, source) => (source.polledAt && (!latest || source.polledAt > latest) ? source.polledAt : latest), null,
+      );
       setState((current) => ({
-        sources: sources.map(toSource),
+        sources: mapped,
         industries: names,
         regions,
         myRegion: myFocus?.region_code || DEFAULT_REGION,
         loading: false,
         error: null,
-        loadedAt: new Date(),
+        updatedAt,
         version: current.version + 1,
       }));
+      return updatedAt;
     } catch (error) {
       // экраны все равно пробуют загрузить новости: без справочника отраслей вместо названий будут коды
       setState((current) => ({ ...current, loading: false, error: error.message, version: current.version + 1 }));
+      return null;
     }
   }, []);
 

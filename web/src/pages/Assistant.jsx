@@ -366,10 +366,7 @@ export default function Assistant() {
     <>
       <div className="page-head">
         <div>
-          <div className="title-row">
-            <h1>ИИ-ассистент</h1>
-            <span className="badge beta">beta</span>
-          </div>
+          <h1>ИИ-ассистент</h1>
           <p>Задайте вопрос по собранным статьям. Можно уточнять и расспрашивать о конкретной статье</p>
           {task !== null && (
             <p className="small muted task-note">

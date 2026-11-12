@@ -98,24 +98,47 @@ export default function Sources() {
       <h2 className="source-group">Региональные СМИ</h2>
       <SourceTable sources={regional} regional canHide={Boolean(user)} busy={busy} onToggle={toggleHidden} />
 
-      <p className="small muted chat-note">
-        Сбор. Работает: источник опрашивается вовремя. Задерживается: его давно не удавалось опросить, новые статьи
-        могут прийти позже. Отключен администратором: источник выключен для всех пользователей.
-      </p>
-      <p className="small muted chat-note">
-        {user
-          ? 'Показывать мне. Снимите галочку, чтобы статьи источника не попадали в вашу ленту, на главную и в поиск. '
-            + 'У других пользователей источник останется.'
-          : 'Войдите в кабинет, чтобы скрыть у себя источники, которые вам не нужны.'}
-      </p>
-      <p className="small muted chat-note">
-        Надежность. Официальный: госорган или регулятор, первоисточник решений и цифр. СМИ: издания
-        и информагентства. Прочий: агрегаторы, блоги и каналы. Официальный источник повышает приоритет статьи.
-        В колонке «Выжимки с расхождениями» видно, сколько выжимок ИИ не прошли сверку с текстом статьи.
-      </p>
-      <p className="small muted chat-note">
-        Список источников согласован с заказчиком. Чтобы добавить источник, обратитесь к администратору системы.
-      </p>
+      <section className="card source-legend" aria-labelledby="source-legend-title">
+        <h2 className="h-small" id="source-legend-title">Как читать таблицу</h2>
+        <div className="source-legend-grid">
+          <div>
+            <h3>Сбор</h3>
+            <dl className="legend-list">
+              <dt><span className="priority source-state-ok">{SOURCE_STATE_LABELS.ok}</span></dt>
+              <dd>Источник опрашивается вовремя</dd>
+              <dt><span className="priority source-state-late">{SOURCE_STATE_LABELS.late}</span></dt>
+              <dd>Давно не удавалось опросить, новые статьи придут позже</dd>
+              <dt><span className="priority source-state-disabled">Отключен</span></dt>
+              <dd>Администратор выключил источник для всех</dd>
+            </dl>
+          </div>
+          <div>
+            <h3>Надежность</h3>
+            <dl className="legend-list">
+              <dt>Официальный</dt>
+              <dd>Госорган или регулятор, первоисточник решений и цифр. Повышает важность статьи</dd>
+              <dt>СМИ</dt>
+              <dd>Издания и информагентства</dd>
+              <dt>Прочий</dt>
+              <dd>Агрегаторы, блоги и каналы</dd>
+            </dl>
+          </div>
+          <div>
+            <h3>Другие колонки</h3>
+            <dl className="legend-list">
+              <dt>Выжимки с расхождениями</dt>
+              <dd>Сколько выжимок ИИ не прошли сверку с текстом статьи</dd>
+              <dt>Показывать мне</dt>
+              <dd>
+                {user
+                  ? 'Снимите галочку, и статьи источника пропадут из вашей ленты, с главной и из поиска. '
+                    + 'У других пользователей источник останется'
+                  : <><Link to="/login" state={{ from: '/sources' }}>Войдите</Link>, чтобы скрыть у себя ненужные источники</>}
+              </dd>
+            </dl>
+          </div>
+        </div>
+      </section>
     </>
   );
 }

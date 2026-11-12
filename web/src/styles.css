@@ -132,7 +132,6 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
 .sidebar-status { margin-top: auto; padding: 0 12px; font-size: 0.8125rem; color: var(--muted); }
 .status-line { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; color: var(--text-soft); }
 .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
-.demo-note { margin-top: 10px; }
 
 .main {
   flex: 1;
@@ -226,7 +225,6 @@ button.stat { text-align: left; cursor: pointer; }
 .badge.green { color: var(--green); background: var(--green-bg); }
 .badge.red { color: var(--red); background: var(--red-bg); }
 .badge.purple { color: var(--purple); background: var(--purple-bg); }
-.badge.beta { color: var(--text-soft); background: #dae7f9; font-size: 0.875rem; }
 
 /* Кнопки и поля */
 
@@ -509,7 +507,6 @@ input[type="checkbox"] { width: 18px; height: 18px; margin: 0; accent-color: var
 .sidebar-chats .chats-body { flex: 1; padding: 0 12px; }
 .sidebar-chats .chats-item:hover { background: #e9eff7; }
 .sidebar.with-chats .brand { padding-bottom: 20px; }
-.sidebar.with-chats .demo-note { display: none; }
 .chats-search input { padding-top: 8px; padding-bottom: 8px; }
 /* на странице список только для телефона */
 .assistant-layout > .chats { display: none; }
@@ -593,7 +590,6 @@ input[type="checkbox"] { width: 18px; height: 18px; margin: 0; accent-color: var
 
 /* ИИ-ассистент */
 
-.title-row { display: flex; align-items: center; gap: 12px; }
 .chat { display: flex; flex-direction: column; gap: 24px; margin-bottom: 24px; }
 .msg-line { display: flex; align-items: flex-start; gap: 14px; }
 .msg-line.user { justify-content: flex-end; }
@@ -905,6 +901,17 @@ a.tag:hover { background: var(--accent-bg); }
 .source-state-late, .source-state-waiting { color: var(--orange); background: var(--orange-bg); }
 .source-state-disabled { color: var(--red); background: var(--red-bg); }
 .toggle { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.source-legend { margin-top: 24px; }
+.source-legend-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px 32px; }
+.source-legend h3 { margin-bottom: 12px; }
+.legend-list { display: grid; gap: 4px; margin: 0; font-size: 0.875rem; }
+.legend-list dt { font-weight: 600; color: var(--text); }
+.legend-list dt .priority { margin-top: 2px; }
+.legend-list dd { margin: 0 0 10px; color: var(--muted); }
+.legend-list dd:last-child { margin-bottom: 0; }
+@media (max-width: 1100px) {
+  .source-legend-grid { grid-template-columns: 1fr; }
+}
 .home-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
 @media (max-width: 1100px) {
   .home-columns { grid-template-columns: minmax(0, 1fr); }

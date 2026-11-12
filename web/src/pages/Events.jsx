@@ -219,7 +219,6 @@ export default function Events() {
       <div className="page-head">
         <div>
           <h1>События</h1>
-          <p>Все найденные новости. Сузить список можно кнопками под строкой поиска.</p>
         </div>
       </div>
 
