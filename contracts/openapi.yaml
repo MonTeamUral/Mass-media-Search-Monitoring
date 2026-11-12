@@ -1303,6 +1303,15 @@ components:
         priority_score_local:
           type: [integer, "null"]
           description: Важность 1–10 для регионов статьи, по ней идет «Главное в регионе»; null – еще не посчитана
+        coverage:
+          type: integer
+          description: Резонанс – сколько разных изданий написали о том же событии, вместе с изданием статьи
+        priority_estimated:
+          type: boolean
+          description: Модель статью не разметила (война и политика) – важность по похожим статьям
+        priority_decision:
+          type: [string, "null"]
+          description: Решение властей, которое модель нашла в статье, ее словами; null – решения нет
         my_priority_score:
           type: [integer, "null"]
           description: >-

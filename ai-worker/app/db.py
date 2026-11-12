@@ -1,5 +1,6 @@
 import json
 from dataclasses import dataclass
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 import asyncpg
@@ -23,6 +24,9 @@ class NewsRow:
     source_trust: str = "media"
     # регион источника (sources.region_code); None – всероссийский
     source_region: str | None = None
+    published_at: datetime | None = None
+    # издание источника (sources.publisher): по разным изданиям считается резонанс
+    publisher: str = ""
 
     @property
     def source_label(self) -> str:
@@ -33,6 +37,21 @@ class NewsRow:
 def vector_text(embedding: list[float]) -> str:
     """Вектор текстом вида [0.1,0.2,...]: так не нужен отдельный кодек pgvector."""
     return "[" + ",".join(repr(float(value)) for value in embedding) + "]"
+
+
+# Одно событие у разных изданий: близость векторов EmbeddingsGigaR от 0,88 (на данных VM 12 ноября пересказы
+# одной новости 0,88–0,99, разные события 0,55–0,73), публикации в пределах двух суток. Соседи берутся из
+# ближайших по индексу HNSW, потом отсекаются по близости и дате
+SAME_EVENT_DISTANCE = 0.12
+SAME_EVENT_DAYS = 2
+SAME_EVENT_CANDIDATES = 100
+
+
+async def nearest_by_index(conn: asyncpg.Connection) -> None:
+    """Ближайшие векторы – по индексу HNSW. На 13 тысячах статей планировщик выбирал полный перебор: 186 мс
+    на запрос вместо 23 мс с индексом, соседи те же."""
+    await conn.execute(f"SET LOCAL hnsw.ef_search = {SAME_EVENT_CANDIDATES}")
+    await conn.execute("SET LOCAL enable_seqscan = off")
 
 
 class Repository:
@@ -74,7 +93,8 @@ class Repository:
                        AND (n.summary IS NULL OR n.priority IS NULL OR n.annotation_version < $3)
                        AND n.last_error IS NULL))
             RETURNING n.id, n.title, n.content, old.status AS previous_status,
-                      s.name AS source, s.trust AS source_trust, s.region_code AS source_region
+                      s.name AS source, s.trust AS source_trust, s.region_code AS source_region,
+                      n.published_at, coalesce(s.publisher, '') AS publisher
             """,
             news_id,
             include_unsummarized,
@@ -113,6 +133,7 @@ class Repository:
         assessment: "Assessment | None",
         regions: list[str],
         note: str | None = None,
+        coverage: int | None = None,
     ) -> None:
         """Результат обработки и темы статьи, одной транзакцией."""
         async with self._pool.acquire() as conn, conn.transaction():
@@ -124,7 +145,8 @@ class Repository:
                     priority = $6, priority_reasons = $7, priority_factors = $8,
                     summary_check = $9, summary_issues = $10, regions = $12, abroad = $13,
                     priority_score = $14, priority_score_local = $15, priority_answers = $16::jsonb,
-                    annotation_version = coalesce($17, annotation_version)
+                    annotation_version = coalesce($17, annotation_version), coverage = coalesce($18, coverage),
+                    priority_raw = $19, priority_raw_local = $20, priority_estimated = $21
                 WHERE id = $1
                 """,
                 news_id,
@@ -145,6 +167,10 @@ class Repository:
                 assessment.score_local if assessment else None,
                 json.dumps(assessment.answers, ensure_ascii=False) if assessment else None,
                 assessment.version if assessment else None,
+                coverage,
+                assessment.raw if assessment else None,
+                assessment.raw_local if assessment else None,
+                assessment.estimated if assessment else False,
             )
             if assessment is not None:
                 await conn.execute("DELETE FROM news_topics WHERE news_id = $1", news_id)
@@ -225,6 +251,157 @@ class Repository:
         )
         return [row["id"] for row in rows]
 
+    # --- резонанс и шкала важности (app/rescale.py) ---
+
+    async def event_neighbors(self, news_id: int, published_at: datetime, embedding: list[float] | None,
+                              publisher: str) -> tuple[int, list[int]]:
+        """Резонанс статьи и ее соседи по событию: (число разных изданий вместе с ее собственным, id соседей).
+
+        embedding None – вектор статьи уже в базе, берется оттуда.
+        """
+        vector = "coalesce($1::text::halfvec, (SELECT embedding FROM news WHERE id = $3))"
+        async with self._pool.acquire() as conn, conn.transaction():
+            await nearest_by_index(conn)
+            rows = await conn.fetch(
+                f"""
+                SELECT near.id, coalesce(s.publisher, '') AS publisher
+                FROM (
+                    SELECT id, source_id, published_at, embedding <=> {vector} AS distance
+                    FROM news WHERE embedding IS NOT NULL
+                    ORDER BY embedding <=> {vector}
+                    LIMIT {SAME_EVENT_CANDIDATES}
+                ) near
+                JOIN sources s ON s.id = near.source_id
+                WHERE near.distance < $2 AND near.id <> $3
+                  AND near.published_at BETWEEN $4::timestamptz - make_interval(days => $5)
+                                         AND $4::timestamptz + make_interval(days => $5)
+                """,
+                vector_text(embedding) if embedding is not None else None,
+                SAME_EVENT_DISTANCE,
+                news_id,
+                published_at,
+                SAME_EVENT_DAYS,
+            )
+        publishers = {row["publisher"] for row in rows if row["publisher"] != publisher}
+        return 1 + len(publishers), [row["id"] for row in rows]
+
+    async def raise_coverage(self, ids: list[int], coverage: int) -> None:
+        """У соседей по событию резонанс не меньше, чем у новой статьи: событие то же."""
+        if ids:
+            await self._pool.execute(
+                "UPDATE news SET coverage = greatest(coalesce(coverage, 1), $2) WHERE id = ANY($1::bigint[])",
+                ids,
+                coverage,
+            )
+
+    async def without_coverage(self, days: int, limit: int) -> list[asyncpg.Record]:
+        """Статьи последних days дней с вектором, но без посчитанного резонанса: обработанные до его появления."""
+        return await self._pool.fetch(
+            """
+            SELECT n.id, n.published_at, coalesce(s.publisher, '') AS publisher
+            FROM news n JOIN sources s ON s.id = n.source_id
+            WHERE n.coverage IS NULL AND n.embedding IS NOT NULL
+              AND n.published_at > now() - make_interval(days => $1)
+            ORDER BY n.published_at DESC
+            LIMIT $2
+            """,
+            days,
+            limit,
+        )
+
+    async def set_coverage(self, news_id: int, coverage: int) -> None:
+        await self._pool.execute(
+            "UPDATE news SET coverage = greatest(coalesce(coverage, 1), $2) WHERE id = $1", news_id, coverage
+        )
+
+    async def without_answers(self, days: int, limit: int) -> list[int]:
+        """Обработанные статьи последних days дней с вектором, но без ответов модели: она отказалась отвечать
+        (война и политика) или обращения к ней были на паузе."""
+        rows = await self._pool.fetch(
+            """
+            SELECT id FROM news
+            WHERE status = 'indexed' AND priority_answers IS NULL AND embedding IS NOT NULL
+              AND published_at > now() - make_interval(days => $1)
+            ORDER BY published_at DESC
+            LIMIT $2
+            """,
+            days,
+            limit,
+        )
+        return [row["id"] for row in rows]
+
+    async def answered_neighbors(self, news_id: int, limit: int) -> list[tuple[dict, float]]:
+        """Ответы модели у ближайших по смыслу статей, которые она разметила сама, и близость к ним."""
+        async with self._pool.acquire() as conn, conn.transaction():
+            await nearest_by_index(conn)
+            rows = await conn.fetch(
+                """
+                SELECT priority_answers, 1 - (embedding <=> (SELECT embedding FROM news WHERE id = $1)) AS similarity
+                FROM news
+                WHERE embedding IS NOT NULL AND priority_answers IS NOT NULL AND NOT priority_estimated
+                ORDER BY embedding <=> (SELECT embedding FROM news WHERE id = $1)
+                LIMIT $2
+                """,
+                news_id,
+                limit,
+            )
+        return [(json.loads(row["priority_answers"]), float(row["similarity"])) for row in rows]
+
+    async def save_estimated(self, news_id: int, answers: dict) -> None:
+        """Ответы, взятые у похожих статей; баллы по ним ставит пересчет шкалы."""
+        await self._pool.execute(
+            """
+            UPDATE news SET priority_answers = $2::jsonb, priority_estimated = true,
+                            abroad = coalesce(abroad, $3)
+            WHERE id = $1 AND priority_answers IS NULL
+            """,
+            news_id,
+            json.dumps(answers, ensure_ascii=False),
+            answers.get("abroad"),
+        )
+
+    async def scale_rows(self, days: int) -> list[asyncpg.Record]:
+        """Статьи последних days дней с ответами: по ним считается шкала, им же пересчитываются баллы."""
+        return await self._pool.fetch(
+            """
+            SELECT n.id, n.priority_answers, coalesce(n.coverage, 1) AS coverage, n.regions,
+                   n.priority_estimated, n.priority_score, n.priority_score_local, n.priority_factors,
+                   s.trust AS source_trust
+            FROM news n JOIN sources s ON s.id = n.source_id
+            WHERE n.priority_answers IS NOT NULL AND n.status = 'indexed'
+              AND n.published_at > now() - make_interval(days => $1)
+            """,
+            days,
+        )
+
+    async def save_scores(self, rows: list[tuple]) -> None:
+        """(id, priority, score, score_local, factors, raw, raw_local) для пачки статей."""
+        await self._pool.executemany(
+            """
+            UPDATE news SET priority = $2, priority_score = $3, priority_score_local = $4, priority_factors = $5,
+                            priority_raw = $6, priority_raw_local = $7
+            WHERE id = $1
+            """,
+            rows,
+        )
+
+    async def load_scale(self) -> tuple[list[float], list[float]] | None:
+        row = await self._pool.fetchrow("SELECT general, local FROM priority_scale WHERE id = 1")
+        return (list(row["general"]), list(row["local"])) if row else None
+
+    async def save_scale(self, general: tuple[float, ...], local: tuple[float, ...], articles: int) -> None:
+        await self._pool.execute(
+            """
+            INSERT INTO priority_scale (id, general, local, articles, computed_at) VALUES (1, $1, $2, $3, now())
+            ON CONFLICT (id) DO UPDATE
+            SET general = excluded.general, local = excluded.local, articles = excluded.articles,
+                computed_at = excluded.computed_at
+            """,
+            list(general),
+            list(local),
+            articles,
+        )
+
     # --- пересчет без модели (app/backfill.py) ---
 
     async def backfill_batch(self, after_id: int, limit: int) -> list[asyncpg.Record]:
@@ -232,7 +409,8 @@ class Repository:
         return await self._pool.fetch(
             """
             SELECT n.id, n.title, n.content, n.status, n.annotation_version, n.priority_factors,
-                   n.priority_answers, n.regions, s.region_code AS source_region, s.trust AS source_trust
+                   n.priority_answers, n.regions, s.region_code AS source_region, s.trust AS source_trust,
+                   n.coverage, n.priority_estimated
             FROM news n JOIN sources s ON s.id = n.source_id
             WHERE n.id > $1
             ORDER BY n.id

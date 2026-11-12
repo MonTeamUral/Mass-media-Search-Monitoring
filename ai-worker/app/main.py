@@ -16,6 +16,7 @@ from app.errors import AuthError
 from app.gate import ModelGate
 from app.llm import ANNOTATION_VERSION, GigaChatAnnotator, OpenAICompatibleAnnotator
 from app.processor import Outcome, Processor
+from app.rescale import COVERAGE_BATCH, ESTIMATE_BATCH, Rescaler
 from app.search import SearchAnnotator
 
 logger = logging.getLogger("ai_worker")
@@ -58,6 +59,8 @@ class Worker:
         self._repo = repo
         self._processor = Processor(repo, embedder, annotator, settings, region_names=await repo.regions())
         self._search = SearchAnnotator(repo, embedder, annotator, settings)
+        self._rescaler = Rescaler(repo, settings)
+        self._processor.scale = await self._rescaler.load()
 
         connection = await aio_pika.connect_robust(settings.amqp_url)
         channel = await connection.channel()
@@ -69,7 +72,7 @@ class Worker:
         logger.info("Слушаю очередь %s", settings.queue)
 
         tasks = [asyncio.create_task(self._catchup_loop()), asyncio.create_task(self._stats_loop()),
-                 asyncio.create_task(self._search_loop())]
+                 asyncio.create_task(self._search_loop()), asyncio.create_task(self._rescale_loop())]
         try:
             await self._stopped.wait()
         finally:
@@ -185,6 +188,23 @@ class Worker:
             except Exception:
                 logger.exception("Поисковые запросы: ошибка, попробую в следующий раз")
             await asyncio.sleep(self._settings.search_interval_sec)
+
+    async def _rescale_loop(self) -> None:
+        """Резонанс, оценка статей без ответов модели и шкала важности (app/rescale.py)."""
+        while True:
+            delay = self._settings.rescale_interval_sec
+            try:
+                stats = await self._rescaler.run_once()
+                self._processor.scale = self._rescaler.scale
+                logger.info("Шкала важности: статей недели %s, баллы изменились у %s, резонанс посчитан у %s, "
+                            "оценено по похожим %s, за %.0f с", stats.articles, stats.changed, stats.coverage,
+                            stats.estimated, stats.seconds)
+                # пачка резонанса или оценок была полной (первый запуск после выкладки): следующая сразу
+                if stats.coverage >= COVERAGE_BATCH or stats.estimated >= ESTIMATE_BATCH:
+                    delay = 5
+            except Exception:
+                logger.exception("Шкала важности: ошибка, попробую в следующий раз")
+            await asyncio.sleep(delay)
 
     async def _stats_loop(self) -> None:
         last = Counter()

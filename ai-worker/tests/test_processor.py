@@ -1,6 +1,8 @@
 """Тесты обработки новости на фейковых базе, embedder и модели."""
 
 import json
+from collections import Counter
+from datetime import datetime, timezone
 
 import pytest
 
@@ -8,7 +10,8 @@ from app.config import Settings
 from app.db import NewsRow
 from app.errors import AuthError, BadResponseError, PermanentError, TransientError
 from app.llm import ANNOTATION_VERSION, Annotation, SummaryCheck, clean_topic, parse_annotation, parse_check
-from app.priority import Answers, answers_from_v1, score
+from app.priority import (IMPACT_FACTOR, Answers, Scale, answers_from_v1, coverage_points, estimate, raw_points,
+                          score)
 from app.processor import EMBEDDING_ARTICLE_CHARS, Outcome, Processor
 
 INDUSTRIES = {"finance": "Финансы и банки", "machinery": "Машиностроение", "other": "Прочее"}
@@ -27,6 +30,10 @@ class FakeRepo:
         # темы: название → id; similarity – близость, которую вернет поиск ближайшей темы
         self.topics: dict[str, int] = {}
         self.similarity = similarity
+        # резонанс и соседи по событию, которые вернет поиск соседей
+        self.coverage, self.neighbors = 1, []
+        self.raised = None
+        self.saved_coverage = None
 
     async def claim(self, news_id, include_unsummarized, version=0):
         return self.row
@@ -42,12 +49,19 @@ class FakeRepo:
         self.status, self.reason = "failed", reason
 
     async def save_indexed(self, news_id, summary, industry_codes, embedding, embedding_model, assessment, regions,
-                           note=None):
+                           note=None, coverage=None):
         self.status = "indexed"
+        self.saved_coverage = coverage
         self.saved = {"summary": summary, "codes": industry_codes, "dim": len(embedding), "model": embedding_model}
         self.assessment = assessment
         self.regions = regions
         self.note = note
+
+    async def event_neighbors(self, news_id, published_at, embedding, publisher):
+        return self.coverage, self.neighbors
+
+    async def raise_coverage(self, ids, coverage):
+        self.raised = (ids, coverage)
 
     async def topic_by_name(self, name):
         return self.topics.get(name)
@@ -133,7 +147,8 @@ ISSUES = SummaryCheck(ok=False, issues=["В статье нет суммы 900 �
 def make_row(content=LONG_TEXT, previous_status="new", source_trust="media", title="Льготный лизинг для машиностроения",
              source_region=None) -> NewsRow:
     return NewsRow(id=1, title=title, content=content, previous_status=previous_status,
-                   source="ТАСС", source_trust=source_trust, source_region=source_region)
+                   source="ТАСС", source_trust=source_trust, source_region=source_region,
+                   published_at=datetime(2026, 11, 12, 9, 0, tzinfo=timezone.utc), publisher="tass.ru")
 
 
 def make_processor(repo, embedder, annotator):
@@ -157,7 +172,7 @@ async def test_indexes_news_with_summary_industries_and_vector():
     assert result.tokens == 150 + 50
     assert repo.saved == {"summary": GOOD.summary, "codes": ["machinery"], "dim": 1024, "model": FakeEmbedder.model}
     assert annotator.sources == ["ТАСС (СМИ)"]
-    assert repo.assessment.priority == "high" and repo.assessment.score == 9
+    assert repo.assessment.priority == "high" and repo.assessment.score == 8
     assert repo.assessment.factors == ["authority_federal", "reach_country", "impact_direct"]
     assert repo.assessment.abroad == "no" and repo.assessment.version == ANNOTATION_VERSION
     assert repo.assessment.reasons == GOOD.reasons
@@ -329,7 +344,7 @@ async def test_official_source_adds_point():
     await processor.process(1)
 
     assert "official" in repo.assessment.factors
-    assert repo.assessment.score == score(figures, official=False).general + 1
+    assert repo.assessment.raw == pytest.approx(score(figures, official=False).raw + 1)
 
 
 async def test_places_are_offered_to_model_and_only_confirmed_are_kept():
@@ -425,31 +440,60 @@ async def test_close_topic_is_merged_and_far_topic_is_new():
     assert far.assessment.topic_ids == [far.topics["непогода"]] and far.topics["непогода"] != 7
 
 
-@pytest.mark.parametrize("answers, general, local", [
-    # беседки во дворе: мелочь и для всех, и для своего региона
-    (Answers(reach="object", trivia=True), 1, 2),
-    # решение правительства РФ с прямыми последствиями для людей
-    (Answers(authority="federal", reach="country", impact="direct"), 9, 10),
-    # цены на бензин в городе: важнее для своего региона
-    (Answers(reach="city", impact="direct"), 3, 6),
-    # решение властей региона с прямыми последствиями для людей
-    (Answers(authority="regional", reach="region", impact="direct"), 5, 10),
-    # непогода с разрушениями в городе
-    (Answers(reach="city", impact="indirect"), 2, 5),
-    # показатели США: Россию не касаются
-    (Answers(reach="country", impact="direct", figures=True, abroad="only"), 3, 3),
-    # цены на нефть: за рубежом, но влияют на Россию – не выше 6
-    (Answers(reach="country", impact="direct", abroad="affects_russia"), 6, 6),
-    # иностранные власти и показатели баллов не дают
-    (Answers(authority="federal", reach="country", impact="direct", figures=True, abroad="affects_russia"), 6, 6),
-    # указ без последствий для людей: не выше 4
-    (Answers(authority="federal", reach="country"), 4, 4),
-    # законопроект с возможными последствиями: не выше 6
-    (Answers(authority="federal", reach="country", impact="indirect"), 6, 6),
-])
-def test_scores(answers, general, local):
-    result = score(answers, official=False)
-    assert (result.general, result.local) == (general, local)
+def raw(answers, coverage=1, local=False):
+    return raw_points(answers, False, coverage, local)
+
+
+def test_raw_points_order_events_sensibly():
+    federal = Answers(authority="federal", reach="country", impact="direct")
+    statement = Answers(reach="country", impact="indirect")
+    yard = Answers(reach="object", trivia=True)
+    regional = Answers(authority="regional", reach="region", impact="direct")
+    usa = Answers(reach="country", impact="direct", figures=True, abroad="only")
+    # решение правительства важнее заявления, заявление важнее беседок во дворе
+    assert raw(federal) > raw(statement) > raw(yard)
+    # решение властей региона для самого региона весит как федеральное, для страны – намного меньше
+    assert raw(regional, local=True) >= raw(federal, local=True) - 1 and raw(regional) < raw(federal) - 2
+    # показатели США: решения и цифры чужие, балл мал
+    assert raw(usa) < raw(Answers(reach="country", impact="direct", figures=True)) / 2
+    # «мелочь» считается, только если у события нет последствий для людей: цены в городе – не мелочь
+    prices = Answers(reach="city", impact="direct")
+    assert raw(Answers(reach="city", impact="direct", trivia=True)) == raw(prices)
+
+
+def test_coverage_adds_point_for_each_doubling():
+    statement = Answers(reach="country", impact="direct")
+    # 8 изданий – 3 очка, больше 16 изданий балл не растет
+    assert raw(statement, coverage=8) == pytest.approx(raw(statement) + 3)
+    assert coverage_points(64) == coverage_points(16) == 4
+    assert coverage_points(1) == 0
+
+
+def test_scale_spreads_scores_over_week():
+    raws = [float(value) for value in range(1000)]
+    scale = Scale.calibrate(raws, raws)
+    steps = Counter(Scale.step(value, scale.general) for value in raws)
+    # 10 – верхний 1% недели, 9 – следующие 2%, все ступени заняты
+    assert (steps[10], steps[9]) == (9, 20) and set(steps) == set(range(1, 11))
+
+
+def test_equal_raw_points_on_threshold_go_down():
+    # 60% статей с одинаковым маленьким баллом: все они 1, а не 4
+    raws = [1.0] * 600 + [float(value) for value in range(2, 402)]
+    scale = Scale.calibrate(raws, raws)
+    assert Scale.step(1.0, scale.general) == 1
+
+
+def test_few_articles_use_default_scale():
+    assert Scale.calibrate([1.0] * 10, []) == Scale()
+
+
+def test_answers_estimated_from_similar_articles():
+    federal = Answers(authority="federal", reach="country", impact="direct")
+    yard = Answers(reach="city", trivia=True)
+    estimated = estimate([(federal, 0.9), (federal, 0.8), (yard, 0.95)])
+    assert (estimated.authority, estimated.reach, estimated.trivia) == ("federal", "country", False)
+    assert estimate([]) is None
 
 
 @pytest.mark.parametrize("value, expected", [(10, "high"), (7, "high"), (6, "medium"), (4, "medium"), (3, "low")])
@@ -493,6 +537,38 @@ def test_unknown_industry_is_dropped():
     assert annotation.reasons == ["Решение Банка России."]
     # одинаковые темы в разном написании сводятся в одну
     assert annotation.topics == ["ключевая ставка"] and annotation.regions is None
+
+
+def test_authority_needs_named_decision():
+    statement = json.dumps({"summary": "Мишустин призвал развивать космос.", "industry_codes": ["finance"], **ANSWER,
+                            "decision": " "})
+    assert parse_annotation(statement, INDUSTRIES).answers.authority == "none"
+    # вместо пустой строки модель пишет «none»
+    teacher = json.dumps({"summary": "Педагог победил в конкурсе.", "industry_codes": ["finance"], **ANSWER,
+                          "decision": "none"})
+    assert parse_annotation(teacher, INDUSTRIES).answers.authority == "none"
+
+    decision = json.dumps({"summary": "Ставка сохранена.", "industry_codes": ["finance"], **ANSWER,
+                           "decision": "сохранить ключевую ставку"})
+    annotation = parse_annotation(decision, INDUSTRIES)
+    assert (annotation.answers.authority, annotation.decision) == ("federal", "сохранить ключевую ставку")
+
+
+async def test_coverage_of_event_raises_importance_and_neighbors():
+    statement = Answers(reach="country", impact="indirect")
+    alone = FakeRepo(make_row())
+    processor, _ = make_processor(alone, FakeEmbedder(), FakeAnnotator(annotation(statement)))
+    await processor.process(1)
+
+    # о том же событии написали еще 7 изданий: у статьи балл выше, у соседей резонанс поднимается до 8
+    covered = FakeRepo(make_row())
+    covered.coverage, covered.neighbors = 8, [5, 6]
+    processor, _ = make_processor(covered, FakeEmbedder(), FakeAnnotator(annotation(statement)))
+    await processor.process(1)
+
+    assert covered.saved_coverage == 8 and covered.raised == ([5, 6], 8)
+    assert covered.assessment.raw == pytest.approx(alone.assessment.raw + 3 * IMPACT_FACTOR["indirect"])
+    assert "coverage" in covered.assessment.factors and "coverage" not in alone.assessment.factors
 
 
 def test_regions_are_mapped_from_place_names():

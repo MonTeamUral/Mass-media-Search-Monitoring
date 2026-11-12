@@ -54,6 +54,9 @@ class Settings(BaseSettings):
     topic_similarity: float = 0.945
     # Статьи, размеченные старой версией вопросов модели, переразмечаются только за столько последних дней
     reannotate_days: int = 3
+    # шкала важности (app/rescale.py): по статьям скольких последних дней и как часто пересчитывается
+    scale_days: int = 7
+    rescale_interval_sec: int = 900
 
     # Текст короче этого не обрабатывается: статус skipped
     min_text_length: int = 200

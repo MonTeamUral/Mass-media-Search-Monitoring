@@ -1,6 +1,6 @@
 from datetime import datetime
 from sqlalchemy import BigInteger, Boolean, DateTime, Float, ForeignKey, Integer, SmallInteger, Text, func
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 from pgvector.sqlalchemy import HALFVEC
 
@@ -146,6 +146,12 @@ class News(Base):
     # регионы статьи (коды из regions) и зарубежье: no, affects_russia, only (ai-worker)
     regions: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default="{}")
     abroad: Mapped[str | None] = mapped_column(Text)
-    # приоритет 1–10: общий и для тех, чей регион есть в regions (ai-worker/app/priority.py)
+    # важность 1–10: для страны и для тех, чей регион есть в regions (ai-worker/app/priority.py)
     priority_score: Mapped[int | None] = mapped_column(SmallInteger)
     priority_score_local: Mapped[int | None] = mapped_column(SmallInteger)
+    # сколько разных изданий написали о том же событии (ai-worker/app/rescale.py); null – еще не посчитано
+    coverage: Mapped[int | None] = mapped_column(SmallInteger)
+    # модель на статью не ответила, ответы для важности взяты у похожих статей
+    priority_estimated: Mapped[bool] = mapped_column(Boolean, server_default="false")
+    # ответы модели о новости, из которых считается важность; decision – решение властей ее словами
+    priority_answers: Mapped[dict | None] = mapped_column(JSONB)

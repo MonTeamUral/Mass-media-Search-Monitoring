@@ -17,6 +17,9 @@ export function ForYouBadge({ event }) {
   );
 }
 
+// резонанс показывается рядом с важностью с этого числа изданий (ai-worker, COVERAGE_FACTOR_MIN)
+const COVERAGE_SHOWN = 3;
+
 // region – важность для региона статьи (в «Главное в регионе»), иначе для страны
 export function ImportanceBadge({ event, region = false }) {
   const score = region ? event.localScore ?? event.score : event.score;
@@ -24,11 +27,15 @@ export function ImportanceBadge({ event, region = false }) {
   const filled = Math.ceil(score / 2);
   const label = region ? 'В регионе' : 'Важность';
   return (
-    <span className="importance" title={`${region ? 'Важность для региона' : 'Важность для страны'}: ${score} из 10`}>
+    <span className="importance"
+          title={`${region ? 'Важность для региона' : 'Важность для страны'}: ${score} из 10`
+            + `${event.coverage >= COVERAGE_SHOWN ? `, о событии написали изданий: ${event.coverage}` : ''}`
+            + `${event.estimated ? ', оценено по похожим статьям' : ''}`}>
       <span className="meter" aria-hidden="true">
         {[1, 2, 3, 4, 5].map((step) => <i key={step} className={step <= filled ? 'on' : ''} />)}
       </span>
-      {label} {score}
+      {label} {score}{event.estimated ? '*' : ''}
+      {event.coverage >= COVERAGE_SHOWN && <span className="coverage">· {event.coverage} СМИ</span>}
     </span>
   );
 }
