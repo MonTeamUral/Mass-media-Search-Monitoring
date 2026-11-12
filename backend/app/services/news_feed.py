@@ -6,9 +6,13 @@
 Период задается днями пользователя: date_from и date_to включительно и utc_offset – смещение его часового пояса
 в минутах (кабинет передает свое). Так «сегодня» на сервере совпадает с «сегодня» у пользователя.
 
-Приоритет – баллы 1–10, их считает ai-worker (ai-worker/app/priority.py): общий (priority_score) и для
-региона статьи (priority_score_local). Приоритет для меня – балл для региона, если регион пользователя есть
-среди регионов статьи, иначе общий (#30, п.10).
+Два разных балла 1–10:
+- важность – насколько значимо само событие, одна для всех. Ее считает ai-worker (ai-worker/app/priority.py):
+  для страны (priority_score) и для региона статьи (priority_score_local);
+- для вас (my_priority_score) – насколько статья нужна именно этому пользователю: близость к его задаче,
+  его регион и его сфера, с поправкой на важность. Считается здесь при каждом запросе (my_score).
+Раньше «для меня» было той же важностью, только для статей своего региона, и задачу не учитывало:
+региональные новости не по задаче получали 10.
 
 Текущая задача пользователя из личного кабинета хранится вместе с вектором (user_config.task_embedding).
 Статьи по задаче – статьи периода, близкие к ней по смыслу: на главной они идут отдельным блоком, в сводке ИИ
@@ -19,7 +23,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import Text, any_, case, cast, exists, func, or_, select
+from sqlalchemy import Float, Integer, Numeric, Text, and_, any_, case, cast, exists, false, func, literal, null, or_, select, update
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -40,6 +44,28 @@ ARCHIVE_LOOKBACK_DAYS = 30
 # на задаче о топливном кризисе и атаках на НПЗ: за неделю около 40 статей от 0,70, среди них ограничения
 # «Роснефти» на продажу бензина (0,71); у случайных статей близость около 0,57
 TASK_RELEVANCE_MIN = 0.70
+
+# Шкала близости к задаче своя у каждого пользователя: у задачи «IT-отрасль» 99-й процентиль близости
+# статей недели 0,64, у задачи о НПЗ и беспилотниках – 0,69. Низ шкалы – 90-й процентиль за неделю
+# (случайные статьи ниже), верх – 99,9-й (около 10 статей в неделю точно по задаче).
+TASK_SCALE_DAYS = 7
+TASK_SCALE_LOW_PERCENTILE = 0.9
+TASK_SCALE_HIGH_PERCENTILE = 0.999
+TASK_SCALE_MAX_AGE = timedelta(hours=24)
+# если статей с векторами меньше, процентили ненадежны: шкала по умолчанию, подобрана на задаче о НПЗ
+TASK_SCALE_MIN_ARTICLES = 200
+TASK_SCALE_DEFAULT = (0.60, 0.74)
+TASK_SCALE_LOW_FLOOR = 0.55
+TASK_SCALE_MIN_SPAN = 0.06
+# в блок «По вашей задаче» идут статьи от этой доли шкалы (TASK_RELEVANCE_MIN – прежний общий порог)
+TASK_BLOCK_MIN = 0.6
+# статья «о моем регионе», если регионов у нее не больше трех: обзоры со списком из 10 регионов не о каждом
+MY_REGION_MAX_REGIONS = 3
+# вклад в «для вас»: задача – до 1, свой регион – 0,6, своя сфера – 0,45 (берется наибольший)
+REGION_WEIGHT = 0.6
+SPHERE_WEIGHT = 0.45
+# важность статьи, которую модель не оценила (отказалась отвечать на войну и политику)
+UNKNOWN_IMPORTANCE = 4
 
 # Картинка, которая стоит у многих статей, – заглушка сайта для статей без фото: у URA.RU это логотип на синем
 # фоне, он был у 67 статей из 851. По адресу ее не отличить от фото, поэтому такая картинка не отдается.
@@ -70,6 +96,7 @@ LIST_COLUMNS = (
     func.left(News.content, EXCERPT_CHARS).label("excerpt"),
     News.priority,
     News.priority_score,
+    News.priority_score_local,
     News.priority_reasons,
     News.priority_factors,
     News.regions,
@@ -82,45 +109,149 @@ LIST_COLUMNS = (
 
 @dataclass
 class Viewer:
-    """Кто смотрит: его регион (для приоритета для меня), скрытые им источники и текущая задача с ее вектором."""
+    """Кто смотрит: регион, сфера, скрытые источники и текущая задача с вектором и шкалой близости к ней."""
     region: str
     hidden_sources: list[int] = field(default_factory=list)
     user_id: int | None = None
     task: str = ""
     task_embedding: list[float] | None = None
+    industry: str | None = None
+    task_low: float = TASK_SCALE_DEFAULT[0]
+    task_high: float = TASK_SCALE_DEFAULT[1]
+
+    @property
+    def sphere(self) -> str | None:
+        """Сфера из кабинета; «Прочее» сферой не считается."""
+        return self.industry if self.industry and self.industry != "other" else None
+
+    @property
+    def personalized(self) -> bool:
+        """Есть ли, по чему считать «для вас»: задача или сфера. Без них «для вас» – важность с учетом региона."""
+        return self.task_embedding is not None or self.sphere is not None
+
+
+async def task_scale(db: AsyncSession, task_embedding: list[float]) -> tuple[float, float]:
+    """Шкала близости к задаче по статьям последней недели: (низ, верх)."""
+    similarity = (1 - News.embedding.cosine_distance(task_embedding)).label("similarity")
+    recent = (
+        select(similarity)
+        .where(News.embedding.is_not(None),
+               News.published_at >= datetime.now(timezone.utc) - timedelta(days=TASK_SCALE_DAYS))
+        .subquery()
+    )
+    count, low, high = (
+        await db.execute(
+            select(
+                func.count(),
+                func.percentile_cont(TASK_SCALE_LOW_PERCENTILE).within_group(recent.c.similarity),
+                func.percentile_cont(TASK_SCALE_HIGH_PERCENTILE).within_group(recent.c.similarity),
+            )
+        )
+    ).one()
+    if count < TASK_SCALE_MIN_ARTICLES:
+        return TASK_SCALE_DEFAULT
+    low = max(float(low), TASK_SCALE_LOW_FLOOR)
+    return low, max(float(high), low + TASK_SCALE_MIN_SPAN)
 
 
 async def load_viewer(db: AsyncSession, user_id: int | None) -> Viewer:
     if user_id is None:
         return Viewer(region=settings.default_region)
-    config = (
-        await db.execute(
-            select(UserConfig.region_code, UserConfig.task_text, UserConfig.task_embedding)
-            .where(UserConfig.user_id == user_id)
-        )
-    ).first()
+    config = await db.get(UserConfig, user_id)
     hidden = (await db.scalars(select(UserHiddenSource.source_id).where(UserHiddenSource.user_id == user_id))).all()
-    region, task, task_embedding = config if config else (None, "", None)
-    return Viewer(
-        region=region or settings.default_region,
-        hidden_sources=list(hidden),
-        user_id=user_id,
-        task=task or "",
-        # вектора нет, если при сохранении задачи embedder был недоступен: тогда статей по задаче не будет
-        task_embedding=list(task_embedding) if task_embedding is not None else None,
-    )
+    viewer = Viewer(region=settings.default_region, hidden_sources=list(hidden), user_id=user_id)
+    if config is None:
+        return viewer
+    viewer.region = config.region_code or settings.default_region
+    viewer.task = config.task_text or ""
+    viewer.industry = config.industry_code
+    # вектора нет, если при сохранении задачи embedder был недоступен: тогда статей по задаче не будет
+    if config.task_embedding is not None:
+        viewer.task_embedding = list(config.task_embedding)
+        stale = config.task_sim_at is None or config.task_sim_at < datetime.now(timezone.utc) - TASK_SCALE_MAX_AGE
+        if stale or config.task_sim_low is None or config.task_sim_high is None:
+            low, high = await task_scale(db, viewer.task_embedding)
+            await db.execute(
+                update(UserConfig).where(UserConfig.user_id == user_id)
+                .values(task_sim_low=low, task_sim_high=high, task_sim_at=func.now())
+            )
+            await db.commit()
+        else:
+            low, high = config.task_sim_low, config.task_sim_high
+        viewer.task_low, viewer.task_high = low, high
+    return viewer
 
 
-def my_score(region: str):
-    """Приоритет для меня: балл для региона статьи, если мой регион среди ее регионов, иначе общий."""
+def region_match(region: str):
+    """Статья о регионе: он среди регионов статьи, и их не больше MY_REGION_MAX_REGIONS."""
+    return and_(literal(region) == any_(News.regions), func.cardinality(News.regions) <= MY_REGION_MAX_REGIONS)
+
+
+def regional_importance(region: str):
+    """Важность с учетом региона: для статьи о нем – балл для региона, иначе для страны."""
     return case(
-        (region == any_(News.regions), func.coalesce(News.priority_score_local, News.priority_score)),
+        (region_match(region), func.coalesce(News.priority_score_local, News.priority_score)),
         else_=News.priority_score,
     )
 
 
+def task_match(viewer: Viewer):
+    """Близость статьи к задаче по шкале пользователя, 0..1; null, если задачи нет."""
+    if viewer.task_embedding is None:
+        return null()
+    similarity = 1 - News.embedding.cosine_distance(viewer.task_embedding)
+    share = (similarity - viewer.task_low) / (viewer.task_high - viewer.task_low)
+    return func.least(literal(1.0), func.greatest(literal(0.0), share))
+
+
+def sphere_match(viewer: Viewer):
+    if viewer.sphere is None:
+        return false()
+    return literal(viewer.sphere) == any_(News.industry_codes)
+
+
+def my_score(viewer: Viewer):
+    """«Для вас» 1–10: насколько статья нужна именно этому пользователю.
+
+    Близость к задаче (до 1), свой регион (0,6) или своя сфера (0,45) – берется наибольшее, и умножается
+    на важность: 1 + 9 × нужность × (0,35 + 0,65 × важность / 10). Статья по задаче и важная – 9–10,
+    по задаче, но мелкая – 5–7, о своем регионе не по задаче – 3–6. Ничего общего с пользователем – 1–3,
+    сколько бы ни была важна (1 + 0,2 × важность). Без задачи и сферы – важность с учетом региона, как раньше.
+    """
+    if not viewer.personalized:
+        return regional_importance(viewer.region)
+    in_region = region_match(viewer.region)
+    relevance = func.greatest(
+        func.coalesce(task_match(viewer), literal(0.0)) if viewer.task_embedding is not None else literal(0.0),
+        case((in_region, literal(REGION_WEIGHT)), else_=literal(0.0)),
+        case((sphere_match(viewer), literal(SPHERE_WEIGHT)), else_=literal(0.0)),
+    )
+    importance = cast(
+        func.coalesce(
+            case((in_region, func.coalesce(News.priority_score_local, News.priority_score)), else_=News.priority_score),
+            UNKNOWN_IMPORTANCE,
+        ),
+        Float,
+    )
+    value = func.greatest(
+        1 + 9 * relevance * (0.35 + 0.065 * importance),
+        1 + 0.2 * cast(func.coalesce(News.priority_score, 0), Float),
+    )
+    score = func.least(10, func.greatest(1, cast(func.round(cast(value, Numeric)), Integer)))
+    # еще не обработанная статья: ни вектора, ни важности
+    return case((and_(News.embedding.is_(None), News.priority_score.is_(None)), null()), else_=score)
+
+
 def list_columns(viewer: Viewer) -> tuple:
-    return (*LIST_COLUMNS, my_score(viewer.region).label("my_priority_score"))
+    task = task_match(viewer)
+    return (
+        *LIST_COLUMNS,
+        my_score(viewer).label("my_priority_score"),
+        (cast(func.round(cast(task, Numeric), 2), Float) if viewer.task_embedding is not None
+         else cast(null(), Float)).label("my_task_match"),
+        region_match(viewer.region).label("my_region"),
+        sphere_match(viewer).label("my_sphere"),
+    )
 
 
 class InvalidPeriod(ValueError):
@@ -202,7 +333,7 @@ def apply_filter(stmt, feed: FeedFilter, viewer: Viewer):
     if feed.since:
         stmt = stmt.where(News.collected_at > feed.since)
     if feed.min_score:
-        value = my_score(viewer.region) if feed.score == "mine" else News.priority_score
+        value = my_score(viewer) if feed.score == "mine" else News.priority_score
         stmt = stmt.where(value >= feed.min_score)
     if feed.regions:
         stmt = stmt.where(News.regions.overlap(cast(feed.regions, ARRAY(Text))))
@@ -257,13 +388,15 @@ async def news_page(db: AsyncSession, feed: FeedFilter, viewer: Viewer, limit: i
                     sort: str = "new") -> dict[str, Any]:
     """Страница ленты и сколько всего статей подходит под отбор.
 
-    sort: new – новые сверху; important – сначала больший приоритет (для меня или общий, как feed.score),
-    при равенстве новые.
+    sort: new – новые сверху; mine – сначала больший балл «для вас»; general – сначала важные события;
+    important – как mine или general по feed.score. При равенстве новые.
     """
     total = await db.scalar(apply_filter(select(func.count(News.id)), feed, viewer))
     order = (News.published_at.desc(), News.id.desc())
     if sort == "important":
-        score = my_score(viewer.region) if feed.score == "mine" else News.priority_score
+        sort = feed.score
+    if sort in ("mine", "general"):
+        score = my_score(viewer) if sort == "mine" else News.priority_score
         order = (score.desc().nulls_last(), *order)
     stmt = (
         apply_filter(feed_select(viewer), feed, viewer)
@@ -277,9 +410,9 @@ async def news_page(db: AsyncSession, feed: FeedFilter, viewer: Viewer, limit: i
 async def map_points(db: AsyncSession, feed: FeedFilter, viewer: Viewer, limit: int) -> dict[str, Any]:
     """Статьи периода для карты на главной: только с регионами, сначала больший приоритет.
 
-    Приоритет – для меня или общий, как в отборе (feed.score): по нему же карта рисует числа и цвета точек.
+    Балл – «для вас» или важность, как в отборе (feed.score): по нему же карта рисует числа и цвета точек.
     """
-    score = my_score(viewer.region) if feed.score == "mine" else News.priority_score
+    score = my_score(viewer) if feed.score == "mine" else News.priority_score
     has_regions = News.regions != []
     with_regions, without_region = (
         await db.execute(
@@ -292,7 +425,7 @@ async def map_points(db: AsyncSession, feed: FeedFilter, viewer: Viewer, limit: 
         apply_filter(
             select(
                 News.id, News.title, Source.name.label("source"), News.published_at, News.regions,
-                News.priority_score, my_score(viewer.region).label("my_priority_score"),
+                News.priority_score, my_score(viewer).label("my_priority_score"),
             ).join(Source, Source.id == News.source_id),
             feed,
             viewer,
@@ -306,10 +439,14 @@ async def map_points(db: AsyncSession, feed: FeedFilter, viewer: Viewer, limit: 
 
 async def overview(db: AsyncSession, feed: FeedFilter, viewer: Viewer, key_events: int) -> dict[str, Any]:
     """Сводка для главной: счетчики, главное в моем регионе и по стране, тенденции недели и прошлые дни."""
-    total, high = (
+    total, high, important = (
         await db.execute(
             apply_filter(
-                select(func.count(News.id), func.count(News.id).filter(my_score(viewer.region) >= HIGH_SCORE)),
+                select(
+                    func.count(News.id),
+                    func.count(News.id).filter(my_score(viewer) >= HIGH_SCORE),
+                    func.count(News.id).filter(News.priority_score >= HIGH_SCORE),
+                ),
                 feed,
                 viewer,
             )
@@ -319,6 +456,7 @@ async def overview(db: AsyncSession, feed: FeedFilter, viewer: Viewer, key_event
     return {
         "total": total,
         "high": high,
+        "important": important,
         "region": {"code": region.code, "name": region.name} if region else None,
         "task": viewer.task or None,
         "task_events": await task_news(db, feed, viewer, key_events),
@@ -336,20 +474,26 @@ def local_day(feed: FeedFilter):
 
 
 async def key_news(db: AsyncSession, feed: FeedFilter, viewer: Viewer, limit: int,
-                   only_region: bool = False, general: bool = False) -> list[dict]:
+                   only_region: bool = False, general: bool = False, importance: bool = False) -> list[dict]:
     """Ключевые события периода: сначала больший балл, при равенстве новые.
 
     Если период длиннее дня, сначала идет самое важное из каждого дня, потом второе по важности и так далее.
     Иначе за неделю показывались бы те же свежие важные новости, что и за сегодня (#30, п.2).
-    only_region – только статьи моего региона (главное в регионе); general – по общему баллу, без статей
-    о загранице (главное по стране). Иначе – по моему баллу.
+    only_region – статьи о моем регионе по важности для региона (главное в регионе); general – по важности
+    для страны, без статей о загранице (главное по стране); importance – по важности с учетом моего региона
+    (главное за период в сводке ИИ: статьи по задаче идут в ней отдельным разделом). Иначе – по баллу «для вас».
     """
-    value = func.coalesce(News.priority_score if general else my_score(viewer.region), 0)
+    if only_region:
+        value = func.coalesce(News.priority_score_local, News.priority_score, 0)
+    elif importance:
+        value = func.coalesce(regional_importance(viewer.region), 0)
+    else:
+        value = func.coalesce(News.priority_score if general else my_score(viewer), 0)
     order = (value.desc(), News.published_at.desc(), News.id.desc())
     day_rank = func.row_number().over(partition_by=local_day(feed), order_by=order).label("day_rank")
     stmt = apply_filter(feed_select(viewer, value.label("rank_score"), day_rank), feed, viewer)
     if only_region:
-        stmt = stmt.where(viewer.region == any_(News.regions))
+        stmt = stmt.where(region_match(viewer.region))
     if general:
         stmt = stmt.where(or_(News.abroad.is_(None), News.abroad != "only"))
     ranked = stmt.subquery()
@@ -363,14 +507,16 @@ async def key_news(db: AsyncSession, feed: FeedFilter, viewer: Viewer, limit: in
 
 
 async def task_news(db: AsyncSession, feed: FeedFilter, viewer: Viewer, limit: int) -> list[dict]:
-    """Статьи периода по текущей задаче пользователя: близость к ней от TASK_RELEVANCE_MIN, самые близкие первыми."""
+    """Статьи периода по текущей задаче пользователя: от TASK_BLOCK_MIN по шкале задачи, сначала больший балл
+    «для вас» (близость и важность), при равенстве ближе к задаче."""
     if viewer.task_embedding is None:
         return []
     distance = News.embedding.cosine_distance(viewer.task_embedding)
+    threshold = viewer.task_low + TASK_BLOCK_MIN * (viewer.task_high - viewer.task_low)
     stmt = (
         apply_filter(feed_select(viewer), feed, viewer)
-        .where(News.embedding.is_not(None), distance <= 1 - TASK_RELEVANCE_MIN)
-        .order_by(distance, News.published_at.desc())
+        .where(News.embedding.is_not(None), distance <= 1 - threshold)
+        .order_by(my_score(viewer).desc().nulls_last(), distance, News.published_at.desc())
         .limit(limit)
     )
     return await attach_topics(db, rows(await db.execute(stmt)))
@@ -428,7 +574,7 @@ async def past_days(db: AsyncSession, feed: FeedFilter, viewer: Viewer) -> list[
     today_start = feed.day_start(today)
     day = local_day(feed).label("day")
     stmt = (
-        select(day, func.count(News.id), func.count(News.id).filter(my_score(viewer.region) >= HIGH_SCORE))
+        select(day, func.count(News.id), func.count(News.id).filter(my_score(viewer) >= HIGH_SCORE))
         .where(
             News.published_at < today_start,
             News.published_at >= today_start - timedelta(days=ARCHIVE_LOOKBACK_DAYS),

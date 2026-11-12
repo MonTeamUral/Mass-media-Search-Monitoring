@@ -47,8 +47,9 @@ MAX_REFS = 3
 SCREEN_CONCURRENCY = 4
 
 PROMPT = """Ты аналитик органа власти. Тебе дают текущую задачу пользователя, самые важные статьи за период
-с номерами в квадратных скобках, их приоритет (от 1 до 10) для региона пользователя и для всей страны, и темы,
-по которым статей за неделю стало больше. Напиши аналитическую сводку для руководителя строго по фактам этих статей.
+с номерами в квадратных скобках, их важность (от 1 до 10) для страны и для региона статьи, насколько каждая
+нужна пользователю (тоже от 1 до 10), и темы, по которым статей за неделю стало больше. Напиши аналитическую
+сводку для руководителя строго по фактам этих статей.
 
 Каждый пункт – одно-два предложения: вывод, а не пересказ заголовка. Что произошло и что это значит для страны
 или региона, для бизнеса или жителей. Не добавляй цифры, даты, названия и события, которых нет в статьях.
@@ -91,7 +92,7 @@ async def gather(db: AsyncSession, feed: FeedFilter, viewer: Viewer) -> tuple[li
     """Статьи для сводки (главное, по задаче, мой регион, страна – без повторов), растущие темы и id статей по задаче."""
     task_block = await task_news(db, feed, viewer, TASK_ARTICLES)
     blocks = [
-        await key_news(db, feed, viewer, KEY_ARTICLES),
+        await key_news(db, feed, viewer, KEY_ARTICLES, importance=True),
         task_block,
         await key_news(db, feed, viewer, REGION_ARTICLES, only_region=True),
         await key_news(db, feed, viewer, COUNTRY_ARTICLES, general=True),
@@ -117,8 +118,9 @@ def model_request(articles: list[dict], trends: list[dict], region: str, period:
         for_task = "; по задаче" if item["id"] in task_ids else ""
         text = (item.get("summary") or item.get("excerpt") or "")[:ARTICLE_CHARS]
         parts.append(
-            f"[{n}] {item['title']} ({item['source']}, {item['published_at']:%d.%m.%Y}; приоритет для региона "
-            f"{item.get('my_priority_score') or '–'}, для страны {item.get('priority_score') or '–'}; "
+            f"[{n}] {item['title']} ({item['source']}, {item['published_at']:%d.%m.%Y}; важность для страны "
+            f"{item.get('priority_score') or '–'}, для региона {item.get('priority_score_local') or '–'}; "
+            f"для пользователя {item.get('my_priority_score') or '–'}; "
             f"регионы: {regions}{abroad}{for_task})\n{text}"
         )
     if trends:

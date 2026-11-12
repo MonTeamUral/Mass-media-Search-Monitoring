@@ -10,6 +10,7 @@ from app.errors import UnknownIndustryError, UnknownRegionError, responses
 from app.models import Industry, Region, UserConfig
 from app.schemas import Focus, FocusUpdate
 from app.services.embeddings import Embeddings, EmbeddingsError
+from app.services.news_feed import task_scale
 
 logger = logging.getLogger(__name__)
 
@@ -38,11 +39,18 @@ async def update_focus(data: FocusUpdate, user: CurrentUser, db: DbSession, embe
         except EmbeddingsError:
             logger.warning("Не удалось посчитать вектор задачи для user_id=%s", user.id, exc_info=True)
 
+    # шкала близости статей к новой задаче: по ней считается «для вас»
+    low = high = None
+    if task_embedding is not None:
+        low, high = await task_scale(db, task_embedding)
     values = {
         "industry_code": data.industry_code,
         "task_text": data.task_text,
         "task_embedding": task_embedding,
         "region_code": data.region_code,
+        "task_sim_low": low,
+        "task_sim_high": high,
+        "task_sim_at": func.now() if task_embedding is not None else None,
         "updated_at": func.now(),
     }
     stmt = (

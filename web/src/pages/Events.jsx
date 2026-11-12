@@ -27,8 +27,8 @@ const IMPORTANCE = [
   { id: '7', label: 'Только важные', hint: 'приоритет от 7 из 10' },
 ];
 const IMPORTANCE_FOR = [
-  { id: '', label: 'Для меня', hint: 'новости моего региона важнее' },
-  { id: 'general', label: 'Для всей страны', hint: 'без учета региона' },
+  { id: '', label: 'Для вас', hint: 'по вашей задаче, региону и сфере' },
+  { id: 'general', label: 'Важность события', hint: 'для страны, одна для всех' },
 ];
 const ABROAD = [
   { id: '', label: 'Все новости' },
@@ -42,7 +42,8 @@ const SOURCE_SCOPES = [
 ];
 const SORTS = [
   { id: '', label: 'Сначала новые' },
-  { id: 'important', label: 'Сначала важные' },
+  { id: 'mine', label: 'Сначала важные для вас' },
+  { id: 'general', label: 'Сначала важные события' },
 ];
 
 function daysAgo(n) {
@@ -65,7 +66,8 @@ function readFilter(params) {
     industries: params.getAll('industry'),
     sources: params.getAll('source').map(Number).filter(Boolean),
     scope: params.get('scope') || '',
-    sort: params.get('sort') || '',
+    // прежняя ссылка «сначала важные» сортировала по тому же баллу, что и отбор
+    sort: params.get('sort') === 'important' ? (params.get('score') === 'general' ? 'general' : 'mine') : params.get('sort') || '',
   };
 }
 
@@ -199,7 +201,7 @@ export default function Events() {
   const shownTopics = topics.filter((topic) => topic.name.includes(topicSearch.trim().toLowerCase()));
 
   const importanceValue = filter.min
-    ? `${labelOf(IMPORTANCE, filter.min).toLowerCase()}${filter.general ? ' для страны' : ''}`
+    ? `${labelOf(IMPORTANCE, filter.min).toLowerCase()} ${filter.general ? 'события' : 'для вас'}`
     : '';
   const sourceValue = filter.sources.length
     ? summary(filter.sources.map((id) => sourceNames[id] || `источник ${id}`))

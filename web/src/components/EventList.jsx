@@ -1,18 +1,45 @@
 import { Link } from 'react-router-dom';
-import { formatDate, scoreBand } from '../live.jsx';
+import { forYouReason, formatDate, scoreBand } from '../live.jsx';
 import Icon from './Icon.jsx';
 import RemoteImage from './RemoteImage.jsx';
 
-const BAND_WORDS = { high: 'высокий', medium: 'средний', low: 'низкий' };
+// Два разных балла 1–10. «Для вас» – насколько статья нужна именно вам (задача, регион, сфера): цветной.
+// «Важность» – насколько значимо само событие, одна для всех: серая шкала из пяти делений.
+export function ForYouBadge({ event }) {
+  if (!event.myScore) return null;
+  const reason = forYouReason(event);
+  return (
+    <span className={`for-you for-you-${scoreBand(event.myScore)}`}
+          title={`Для вас ${event.myScore} из 10${reason ? `: ${reason}` : ''}`}>
+      Для вас {event.myScore}
+      {reason && <small>{reason}</small>}
+    </span>
+  );
+}
 
-// Приоритет 1–10: для меня (с учетом моего региона) и, если он другой, общий – во всплывающей подсказке
-export function PriorityBadge({ score, general }) {
+// region – важность для региона статьи (в «Главное в регионе»), иначе для страны
+export function ImportanceBadge({ event, region = false }) {
+  const score = region ? event.localScore ?? event.score : event.score;
   if (!score) return null;
-  const band = scoreBand(score);
-  const hint = general && general !== score
-    ? `Приоритет для вас ${score} из 10, для всех ${general}`
-    : `Приоритет ${score} из 10`;
-  return <span className={`priority priority-${band}`} title={hint}>{score} · {BAND_WORDS[band]}</span>;
+  const filled = Math.ceil(score / 2);
+  const label = region ? 'В регионе' : 'Важность';
+  return (
+    <span className="importance" title={`${region ? 'Важность для региона' : 'Важность для страны'}: ${score} из 10`}>
+      <span className="meter" aria-hidden="true">
+        {[1, 2, 3, 4, 5].map((step) => <i key={step} className={step <= filled ? 'on' : ''} />)}
+      </span>
+      {label} {score}
+    </span>
+  );
+}
+
+export function ScoreBadges({ event, region = false }) {
+  return (
+    <div className="scores">
+      <ForYouBadge event={event} />
+      <ImportanceBadge event={event} region={region} />
+    </div>
+  );
 }
 
 export const ABROAD_LABELS = { only: 'Зарубежье', affects_russia: 'Зарубежье, влияет на Россию' };
@@ -27,7 +54,8 @@ export function Tags({ items, large }) {
 
 const EMPTY_TEXT = 'Ничего не найдено. Измените условия поиска или нажмите «Сбросить всё».';
 
-export default function EventList({ events, emptyText = EMPTY_TEXT }) {
+// importance="region" – рядом с «для вас» важность для региона статьи (блок «Главное в регионе»)
+export default function EventList({ events, emptyText = EMPTY_TEXT, importance = 'country' }) {
   // у статей не за сегодня рядом со временем видна дата
   const today = formatDate(new Date());
   if (!events.length) {
@@ -54,7 +82,7 @@ export default function EventList({ events, emptyText = EMPTY_TEXT }) {
             {event.shortDate && event.date !== today ? `${event.shortDate}, ${event.time}` : event.time}
             <span>{event.source}</span>
           </div>
-          <PriorityBadge score={event.myScore} general={event.score} />
+          <ScoreBadges event={event} region={importance === 'region'} />
           <span className="event-arrow"><Icon name="chevronRight" /></span>
         </Link>
       ))}

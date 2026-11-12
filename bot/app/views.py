@@ -229,10 +229,13 @@ def article(item: dict, regions: dict[str, str], tz: tzinfo, today: date,
              f"{esc(item.get('source'))} · {texts.when(item['published_at'], tz, today)}"]
     mine, general = item.get("my_priority_score"), item.get("priority_score")
     if mine or general:
-        score = f"Приоритет для вас: {mine} из 10" if mine else f"Приоритет: {general} из 10"
-        if mine and general and mine != general:
-            score += f" · для страны: {general}"
-        lines.append(score)
+        # «для вас» – по задаче, региону и сфере пользователя; важность – значимость события, одна для всех
+        scores = []
+        if mine:
+            scores.append(f"Для вас: {mine} из 10")
+        if general:
+            scores.append(f"Важность: {general} из 10")
+        lines.append(" · ".join(scores))
     reasons = item.get("priority_reasons") or []
     if reasons:
         lines.append("<i>Почему: " + esc("; ".join(reasons)) + "</i>")

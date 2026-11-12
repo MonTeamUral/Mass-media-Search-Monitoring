@@ -287,8 +287,8 @@ paths:
       description: |
         Новости по отбору по страницам: новые сверху или сначала важные (`sort`). `total` – сколько всего подходит
         под отбор.
-        Токен необязателен: с ним приоритет для меня считается по региону пользователя, а скрытые им источники
-        не попадают в ответ.
+        Токен необязателен: с ним балл «для вас» считается по задаче, региону и сфере пользователя, а скрытые им
+        источники не попадают в ответ.
       security: []
       parameters:
         - $ref: "#/components/parameters/DateFrom"
@@ -312,8 +312,10 @@ paths:
           schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
         - name: sort
           in: query
-          description: new – новые сверху; important – сначала больший приоритет (мой или общий, параметр score)
-          schema: { type: string, enum: [new, important], default: new }
+          description: >-
+            new – новые сверху; mine – сначала больший балл «для вас»; general – сначала важные события;
+            important – как mine или general по параметру score
+          schema: { type: string, enum: [new, important, mine, general], default: new }
         - name: offset
           in: query
           schema: { type: integer, minimum: 0, default: 0 }
@@ -1208,7 +1210,7 @@ components:
         task_text: { type: string, examples: [Анализ рисков Газпрома по поставкам газа в Европу] }
         region_code:
           type: [string, "null"]
-          description: Мой регион, код из /api/regions – по нему считается приоритет для меня; null – Свердловская область
+          description: Мой регион, код из /api/regions – статьи о нем важнее для меня; null – Свердловская область
           examples: ["66"]
         updated_at: { type: [string, "null"], format: date-time }
 
@@ -1270,7 +1272,8 @@ components:
     NewsItem:
       type: object
       required: [id, title, url, source_id, source, source_trust, published_at, collected_at, status, summary,
-                 industry_codes, excerpt, priority, priority_score, my_priority_score, priority_reasons,
+                 industry_codes, excerpt, priority, priority_score, priority_score_local, my_priority_score,
+                 priority_reasons,
                  priority_factors, regions, abroad, topics, summary_check, summary_issues, image_url]
       properties:
         id: { type: integer }
@@ -1296,10 +1299,20 @@ components:
           description: Полоса общего балла – high от 7, medium от 4; null – еще не посчитан
         priority_score:
           type: [integer, "null"]
-          description: Общий приоритет 1–10, важность для всех; null – еще не посчитан
+          description: Важность 1–10 для страны, одна для всех; null – еще не посчитана
+        priority_score_local:
+          type: [integer, "null"]
+          description: Важность 1–10 для регионов статьи, по ней идет «Главное в регионе»; null – еще не посчитана
         my_priority_score:
           type: [integer, "null"]
-          description: Приоритет для меня 1–10 – с учетом моего региона, если он среди регионов статьи
+          description: >-
+            Для вас 1–10 – близость к моей задаче, мой регион и моя сфера с поправкой на важность. Без задачи
+            и сферы – важность с учетом моего региона; null – статья еще не обработана
+        my_task_match:
+          type: [number, "null"]
+          description: Близость к моей задаче по моей шкале, 0..1, от 0,6 статья идет в «По вашей задаче»; null – задачи нет
+        my_region: { type: boolean, description: Статья о моем регионе (у статьи не больше трех регионов) }
+        my_sphere: { type: boolean, description: Статья из моей сферы }
         priority_reasons:
           type: array
           items: { type: string }
@@ -1346,8 +1359,8 @@ components:
           items: { type: string }
           description: Коды регионов статьи – точка ставится в каждом
           examples: [["66"]]
-        priority_score: { type: [integer, "null"], description: Общий приоритет 1–10 }
-        my_priority_score: { type: [integer, "null"], description: Приоритет для меня 1–10 – число и цвет точки }
+        priority_score: { type: [integer, "null"], description: Важность 1–10 для страны }
+        my_priority_score: { type: [integer, "null"], description: Для вас 1–10 – число и цвет точки при score=mine }
 
     NewsMap:
       type: object
@@ -1444,34 +1457,36 @@ components:
       properties:
         date: { type: string, format: date }
         total: { type: integer }
-        high: { type: integer, description: Из них важных – приоритет для меня от 7 }
+        high: { type: integer, description: Из них важных для меня – «для вас» от 7 }
 
     NewsOverview:
       type: object
-      required: [total, high, region, task, task_events, key_events, region_events, country_events, trends, days]
+      required: [total, high, important, region, task, task_events, key_events, region_events, country_events, trends,
+                 days]
       properties:
         total: { type: integer, description: Статей за период }
-        high: { type: integer, description: Из них важных – приоритет для меня от 7 }
+        high: { type: integer, description: Из них важных для меня – «для вас» от 7 }
+        important: { type: integer, description: Из них важных событий – важность для страны от 7 }
         region:
           anyOf:
             - $ref: "#/components/schemas/RegionRef"
             - type: "null"
-          description: Мой регион, для которого считается приоритет для меня
+          description: Мой регион – статьи о нем идут в «Главное в регионе»
         task:
           type: [string, "null"]
           description: Моя текущая задача из личного кабинета; null – не задана или вход не выполнен
         task_events:
           type: array
           items: { $ref: "#/components/schemas/NewsItem" }
-          description: Статьи периода по моей задаче – близкие к ней по смыслу, самые близкие первыми
+          description: Статьи периода по моей задаче (my_task_match от 0,6), сначала больший балл «для вас»
         key_events:
           type: array
           items: { $ref: "#/components/schemas/NewsItem" }
-          description: По приоритету для меня, при равенстве новые выше
+          description: По баллу «для вас», при равенстве новые выше
         region_events:
           type: array
           items: { $ref: "#/components/schemas/NewsItem" }
-          description: Главное в моем регионе
+          description: Главное в моем регионе – по важности для региона
         country_events:
           type: array
           items: { $ref: "#/components/schemas/NewsItem" }

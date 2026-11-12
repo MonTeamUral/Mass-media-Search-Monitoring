@@ -1,11 +1,26 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../api/client.js';
-import { FACTOR_LABELS, toEvent, useLive } from '../live.jsx';
-import { ABROAD_LABELS, PriorityBadge } from '../components/EventList.jsx';
+import { FACTOR_LABELS, TASK_MATCH_MIN, toEvent, useLive } from '../live.jsx';
+import { ABROAD_LABELS, ForYouBadge, ImportanceBadge } from '../components/EventList.jsx';
 import Icon from '../components/Icon.jsx';
 import RemoteImage from '../components/RemoteImage.jsx';
 import ArticleBody, { hasImages } from '../components/ArticleBody.jsx';
+
+// почему статья важна именно вам: задача, регион и сфера из кабинета
+function forYouText(event, regionNames) {
+  const parts = [];
+  if (event.taskMatch !== null) {
+    if (event.taskMatch >= TASK_MATCH_MIN) parts.push('по вашей задаче');
+    else if (event.taskMatch >= 0.3) parts.push('близко к вашей задаче');
+  }
+  if (event.myRegion) parts.push(`о вашем регионе (${event.regions.map((code) => regionNames[code] || code).join(', ')})`);
+  if (event.mySphere) parts.push('из вашей сферы');
+  const head = `Насколько статья нужна именно вам, ${event.myScore ?? '–'} из 10`;
+  if (parts.length) return `${head}: ${parts.join(', ')}, с поправкой на важность.`;
+  if (event.taskMatch === null) return `${head}. Задача в кабинете не указана, поэтому учитываются только регион и сфера.`;
+  return `${head}: с вашей задачей, регионом и сферой не связана.`;
+}
 
 // надежность источника рядом с его названием
 const SOURCE_TRUST = { official: 'официальный источник', media: 'СМИ', other: 'прочий источник' };
@@ -142,26 +157,29 @@ export default function EventDetail() {
 
         <div>
           <div className="card">
-            <div className="side-head"><PriorityBadge score={event.myScore} general={event.score} /></div>
-            {event.score && (
-              <p className="small muted factors">
-                {event.myScore !== event.score
-                  ? `Приоритет для вас ${event.myScore} из 10: статья о вашем регионе. Для всех ${event.score} из 10.`
-                  : `Приоритет ${event.score} из 10.`}
-              </p>
-            )}
-            {event.factors.length > 0 && (
-              <p className="small muted factors">
-                Приоритет учитывает: {event.factors.map((factor) => FACTOR_LABELS[factor] || factor).join(', ')}.
-              </p>
-            )}
+            <div className="score-block">
+              <ForYouBadge event={event} />
+              <p className="small muted factors">{forYouText(event, regionNames)}</p>
+            </div>
+            <div className="score-block">
+              <ImportanceBadge event={event} />
+              {event.score ? (
+                <p className="small muted factors">
+                  Насколько значимо само событие, одна для всех: {event.score} из 10 для страны
+                  {event.localScore && event.localScore !== event.score ? `, ${event.localScore} для регионов статьи` : ''}.
+                  {event.factors.length > 0 && ` Учитывает: ${event.factors.map((factor) => FACTOR_LABELS[factor] || factor).join(', ')}.`}
+                </p>
+              ) : (
+                <p className="small muted factors">Важность еще не посчитана: модель не разметила статью.</p>
+              )}
+            </div>
             {event.regions.length > 0 && (
               <p className="small muted factors">
                 Регионы: {event.regions.map((code) => regionNames[code] || code).join(', ')}.
               </p>
             )}
             {event.industries.length > 0 && (
-              <p className="small muted factors">Отрасли: {event.industries.join(', ')}.</p>
+              <p className="small muted factors">Сферы: {event.industries.join(', ')}.</p>
             )}
             <h2 className="h-small">Похожие по смыслу</h2>
             {related.length === 0 && <p className="muted">Похожих статей пока нет.</p>}

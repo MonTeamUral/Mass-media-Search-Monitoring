@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
+from sqlalchemy import text
 
 from app.services import digest, raw_pages
 from tests.helpers import add_news, add_source, add_topic, register, set_focus
@@ -143,7 +144,7 @@ async def test_overview_for_home(client, db):
 
     assert response.status_code == 200, response.text
     overview = response.json()
-    assert overview["total"] == 3 and overview["high"] == 1
+    assert overview["total"] == 3 and overview["high"] == 1 and overview["important"] == 1
     assert [item["id"] for item in overview["key_events"]] == [high, medium, low]
     # ключевая ставка: 4 статьи за неделю против 0 неделей ранее; газ – одна статья, и та старше недели
     assert overview["trends"] == [{"id": rate, "name": "ключевая ставка", "now": 4, "before": 0}]
@@ -338,6 +339,82 @@ async def test_my_priority_uses_local_score_for_my_region(client, db):
     mine = await client.get("/api/news", params={**params, "min_score": 5})
     general = await client.get("/api/news", params={**params, "min_score": 5, "score": "general"})
     assert [item["id"] for item in mine.json()["items"]] == [fuel] and general.json()["total"] == 0
+
+
+async def test_for_you_follows_task_region_and_sphere(client, db):
+    source_id = await add_source(db)
+    # по задаче, средняя важность
+    oil = await add_news(db, source_id, "Пожар на нефтебазе", ["oil_gas"], days_ago=0, score=5)
+    # о моем регионе, не по задаче, важное для региона
+    square = await add_news(db, source_id, "Сквер в Екатеринбурге", ["other"], days_ago=0, score=2, score_local=9,
+                            regions=["66"])
+    # очень важное для страны, но с задачей, регионом и сферой не связано
+    rate = await add_news(db, source_id, "Банк сохранил ставку", ["finance"], days_ago=0, score=9)
+    headers = await register(client, "for-you@example.ru")
+    await set_focus(client, headers, None, "Нефть и топливо", region="66")
+    params = {**UTC, "date_from": utc_day(), "date_to": utc_day()}
+
+    page = (await client.get("/api/news", params={**params, "sort": "mine"}, headers=headers)).json()["items"]
+    items = {item["id"]: item for item in page}
+
+    assert (items[oil]["my_priority_score"], items[oil]["my_task_match"]) == (7, 1.0)
+    assert (items[square]["my_priority_score"], items[square]["my_region"]) == (6, True)
+    # важность 9, а «для вас» не выше 3
+    assert (items[rate]["my_priority_score"], items[rate]["priority_score"]) == (3, 9)
+    assert items[rate]["my_task_match"] == 0 and not items[rate]["my_region"] and not items[rate]["my_sphere"]
+    assert [item["id"] for item in page] == [oil, square, rate]
+    general = (await client.get("/api/news", params={**params, "sort": "general"}, headers=headers)).json()["items"]
+    assert [item["id"] for item in general] == [rate, oil, square]
+
+    overview = (await client.get("/api/news/overview", params=params, headers=headers)).json()
+    assert [item["id"] for item in overview["task_events"]] == [oil]
+    # главное в регионе – по важности для региона
+    assert [item["id"] for item in overview["region_events"]] == [square]
+    assert (overview["high"], overview["important"]) == (1, 1)
+
+
+async def test_article_listing_many_regions_is_not_about_my_region(client, db):
+    source_id = await add_source(db)
+    await add_news(db, source_id, "Семейная ипотека переезжает в регионы", ["finance"], days_ago=0, score=4,
+                   score_local=10, regions=["77", "78", "50", "66", "74"])
+    params = {**UTC, "date_from": utc_day(), "date_to": utc_day()}
+
+    item = (await client.get("/api/news", params=params)).json()["items"][0]
+
+    # обзор пяти регионов не о Свердловской области: важность для страны, а не для региона
+    assert (item["my_priority_score"], item["my_region"]) == (4, False)
+    assert (await client.get("/api/news/overview", params=params)).json()["region_events"] == []
+
+
+async def test_sphere_from_cabinet_counts_for_you(client, db):
+    source_id = await add_source(db)
+    plant = await add_news(db, source_id, "Завод расширил производство", ["metals"], days_ago=0, score=6)
+    square = await add_news(db, source_id, "Открыли новый сквер", ["other"], days_ago=0, score=6)
+    headers = await register(client, "sphere@example.ru")
+    await set_focus(client, headers, "metals", "")
+    params = {**UTC, "date_from": utc_day(), "date_to": utc_day()}
+
+    items = {item["id"]: item for item in (await client.get("/api/news", params=params, headers=headers)).json()["items"]}
+
+    assert (items[plant]["my_priority_score"], items[plant]["my_sphere"]) == (4, True)
+    assert (items[square]["my_priority_score"], items[square]["my_sphere"]) == (2, False)
+    assert items[plant]["my_task_match"] is None
+
+
+async def test_task_scale_is_per_user(client, db):
+    source_id = await add_source(db)
+    for n in range(240):
+        await add_news(db, source_id, f"Сквер номер {n}", ["other"], days_ago=0.5)
+    for n in range(10):
+        await add_news(db, source_id, f"Нефть {n}", ["oil_gas"], days_ago=0.5)
+    headers = await register(client, "scale@example.ru")
+
+    await set_focus(client, headers, None, "Нефть и топливо")
+
+    low, high = (await db.execute(text("SELECT task_sim_low, task_sim_high FROM user_config"))).one()
+    # низ шкалы – 90-й процентиль недели (случайные статьи, близость около 0,47), но не ниже 0,55;
+    # верх – статьи о нефти
+    assert low == pytest.approx(0.55) and high == pytest.approx(1.0, abs=0.01)
 
 
 async def test_filters_by_region_abroad_topic_and_source_scope(client, db):
