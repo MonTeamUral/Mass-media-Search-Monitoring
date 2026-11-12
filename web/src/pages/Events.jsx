@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { fetchNews, fetchTopics, useLive } from '../live.jsx';
 import EventList from '../components/EventList.jsx';
 import FilterDropdown, { Choice } from '../components/FilterDropdown.jsx';
@@ -66,6 +66,8 @@ function readFilter(params) {
     industries: params.getAll('industry'),
     sources: params.getAll('source').map(Number).filter(Boolean),
     scope: params.get('scope') || '',
+    // только статьи по задаче из кабинета: «Все» в блоке «По вашей задаче» на главной
+    task: params.get('task') === '1',
     // прежняя ссылка «сначала важные» сортировала по тому же баллу, что и отбор
     sort: params.get('sort') === 'important' ? (params.get('score') === 'general' ? 'general' : 'mine') : params.get('sort') || '',
   };
@@ -83,6 +85,7 @@ function writeFilter(filter) {
   filter.industries.forEach((code) => params.append('industry', code));
   filter.sources.forEach((id) => params.append('source', String(id)));
   if (filter.scope) params.set('scope', filter.scope);
+  if (filter.task) params.set('task', '1');
   if (filter.sort) params.set('sort', filter.sort);
   return params;
 }
@@ -102,6 +105,7 @@ function toQuery(filter, words) {
     industries: filter.industries,
     sourceIds: filter.sources,
     sourceScope: filter.scope || undefined,
+    task: filter.task || undefined,
     sort: filter.sort || undefined,
   };
 }
@@ -208,10 +212,13 @@ export default function Events() {
     : filter.scope ? labelOf(SOURCE_SCOPES, filter.scope) : '';
   const moreCount = filter.industries.length + (filter.abroad ? 1 : 0);
   const anyFilter = Boolean(filter.period || filter.min || filter.general || filter.regions.length || filter.abroad
-    || filter.topics.length || filter.industries.length || filter.sources.length || filter.scope);
+    || filter.topics.length || filter.industries.length || filter.sources.length || filter.scope || filter.task);
 
   function resetFilters() {
-    update({ period: '', min: '', general: false, regions: [], abroad: '', topics: [], industries: [], sources: [], scope: '' });
+    update({
+      period: '', min: '', general: false, regions: [], abroad: '', topics: [], industries: [], sources: [], scope: '',
+      task: false,
+    });
   }
 
   return (
@@ -299,6 +306,18 @@ export default function Events() {
 
         {anyFilter && <button type="button" className="link-btn filter-reset" onClick={resetFilters}>Сбросить все</button>}
       </div>
+
+      {filter.task && (
+        <div className="task-filter">
+          <button type="button" className="chip" onClick={() => update({ task: false })}
+                  aria-label="Показать все новости, не только по задаче">
+            Только по вашей задаче <Icon name="close" />
+          </button>
+          <span className="small muted">
+            Новости о вашем регионе и всероссийские, близкие к задаче. <Link to="/cabinet">Изменить задачу</Link>
+          </span>
+        </div>
+      )}
 
       <div className="list-head">
         <p className="muted found">

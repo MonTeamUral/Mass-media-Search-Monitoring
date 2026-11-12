@@ -56,3 +56,32 @@ export function hiddenReason(item) {
     default: return 'не о заботах жителей';
   }
 }
+
+// «1 тема», «3 темы», «13 тем»: так в кабинете называются запросы жителей, слово «запрос» госслужащему ничего не говорит
+export function topicsWord(count) {
+  const n = Math.abs(count) % 100;
+  const last = n % 10;
+  if (n > 10 && n < 20) return 'тем';
+  if (last === 1) return 'тема';
+  return last >= 2 && last <= 4 ? 'темы' : 'тем';
+}
+
+// Что ищут – словами ИИ (summary), а не сам запрос: «танкер» без пояснения непонятен. Без разбора – запрос в кавычках
+export const queryTitle = (item) => item.summary || `«${item.text}»`;
+
+// Коротко о заботах жителей по данным /api/queries/moods: сколько тем, о чем чаще всего, сколько тревожных.
+// period – «За неделю», «Сегодня»; сферы перечисляются после двоеточия, чтобы не склонять их названия
+export function moodSummary(data, period) {
+  const total = data?.total;
+  if (!total?.queries) return '';
+  const top = data.spheres
+    .filter((sphere) => sphere.id !== null && sphere.queries > 0)
+    .sort((a, b) => b.traffic - a.traffic)
+    .slice(0, 2)
+    .map((sphere) => sphere.name.charAt(0).toLowerCase() + sphere.name.slice(1));
+  const worried = data.spheres.reduce((sum, sphere) => sum + sphere.worried, 0);
+  const parts = [`${period} – ${total.queries} ${topicsWord(total.queries)} о повседневных заботах, ${searches(total.traffic)}.`];
+  if (top.length) parts.push(`Чаще всего ищут: ${top.join(', ')}.`);
+  if (worried) parts.push(`Из них тревожных: ${worried}.`);
+  return parts.join(' ');
+}

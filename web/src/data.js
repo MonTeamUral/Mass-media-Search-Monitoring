@@ -40,6 +40,18 @@ export const PERIODS = [
   { id: 'week', label: 'Неделя', title: 'за неделю', days: WEEK, dates: null, total: 8416, important: 214, tenders: 58 },
 ];
 
+// Период сводки: первый и последний день по часам пользователя. Неделя – сегодня и шесть дней до него
+export function periodRange(id) {
+  const daysAgo = (n) => {
+    const day = new Date();
+    day.setDate(day.getDate() - n);
+    return day;
+  };
+  if (id === 'yesterday') return { from: daysAgo(1), to: daysAgo(1) };
+  if (id === 'week') return { from: daysAgo(6), to: daysAgo(0) };
+  return { from: daysAgo(0), to: daysAgo(0) };
+}
+
 export const EVENTS = [
   {
     id: 1,

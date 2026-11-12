@@ -15,17 +15,19 @@ import {
   fetchQuery,
   fetchStoplist,
   hiddenReason,
-  queriesWord,
+  moodSummary,
+  queryTitle,
   searches,
+  topicsWord,
 } from '../api/queries.js';
 
 // Что ищут жители в поисковике и о чем беспокоятся (#33). Запросы-развлечения и переходы на сайты убирает ИИ,
 // человек может поправить: скрыть запрос, вернуть скрытый или добавить слово-фильтр.
 
 const PERIODS = [
-  { id: 'today', label: 'Сегодня', days: 0, before: 'вчера' },
-  { id: 'week', label: 'За неделю', days: 6, before: 'неделей ранее' },
-  { id: 'month', label: 'За месяц', days: 29, before: 'месяцем ранее' },
+  { id: 'today', label: 'Сегодня', days: 0, before: 'вчера', summary: 'Сегодня' },
+  { id: 'week', label: 'За неделю', days: 6, before: 'неделей ранее', summary: 'За неделю' },
+  { id: 'month', label: 'За месяц', days: 29, before: 'месяцем ранее', summary: 'За месяц' },
 ];
 const LIST_LIMIT = 50;
 
@@ -111,15 +113,20 @@ export default function Queries() {
   }
 
   const data = moods.data;
-  const spheres = (data?.spheres || []).filter((item) => item.queries > 0 || item.prev_queries > 0);
+  // сравнение с прошлым периодом – только если за него что-то собрано: иначе «было 0» у всех сфер сбивает с толку
+  const compare = Boolean(data?.total.prev_queries);
+  const spheres = (data?.spheres || [])
+    .filter((item) => item.queries > 0 || (compare && item.prev_queries > 0))
+    .sort((a, b) => b.traffic - a.traffic || b.queries - a.queries);
   const active = spheres.filter((item) => item.queries > 0);
+  const summary = moodSummary(data, period.summary);
 
   return (
     <>
       <div className="page-head">
         <div>
           <h1>Запросы жителей</h1>
-          <p>Что люди ищут в интернете и о чем беспокоятся.</p>
+          <p>Что жители ищут в интернете о повседневных заботах: цены, ЖКХ, пенсии, работа, дороги.</p>
         </div>
         <div className="updated">
           Обновлено
@@ -151,8 +158,19 @@ export default function Queries() {
         </div>
       )}
 
+      {summary && (
+        <div className="card queries-summary">
+          <p>{summary}</p>
+          <p className="small muted">
+            По данным поисковика Google: тема – то, что люди ищут, словами ИИ; число поисков примерное.
+            Развлечения, спорт и переходы на сайты не учитываются.
+          </p>
+        </div>
+      )}
+
       <div className="section-head">
         <h2>О чем беспокоятся жители</h2>
+        {active.length > 0 && <span className="small muted section-hint">Нажмите на сферу, чтобы увидеть ее темы</span>}
       </div>
       {moods.error && <div className="empty">Не удалось загрузить запросы: {moods.error}</div>}
       {!moods.error && active.length === 0 && (
@@ -167,12 +185,13 @@ export default function Queries() {
         </div>
       )}
       {active.length > 0 && (
-        <div className="mood-grid">
+        <div className="event-list sphere-list">
           {spheres.map((item) => (
-            <MoodCard
+            <SphereRow
               key={item.id ?? 'other'}
               item={item}
-              before={period.before}
+              max={spheres[0].traffic}
+              before={compare ? period.before : null}
               selected={sphere !== null && sphere.id === item.id}
               onSelect={() => setSphere(sphere !== null && sphere.id === item.id ? null : { id: item.id, name: item.name })}
             />
@@ -181,12 +200,12 @@ export default function Queries() {
       )}
       {data?.pending > 0 && (
         <p className="small muted pending-note">
-          Еще не разобрано ИИ: {data.pending} {queriesWord(data.pending)}. Обычно это занимает несколько минут.
+          ИИ еще разбирает {data.pending} {topicsWord(data.pending)}. Обычно это занимает несколько минут.
         </p>
       )}
 
       <div className="section-head">
-        <h2>{sphere ? `Что ищут: ${sphere.name}` : 'Что ищут жители'}</h2>
+        <h2>{sphere ? `Темы: ${sphere.name}` : 'Главные темы'}</h2>
         {sphere && <button type="button" className="chip" onClick={() => setSphere(null)}>Все сферы <Icon name="close" /></button>}
       </div>
       <div className="event-list">
@@ -205,7 +224,8 @@ export default function Queries() {
       <div className="section-head">
         <h2>
           Скрыто{data ? `: ${data.hidden}` : ''}
-          {data?.pending > 0 && <span className="small muted heading-note"> и еще не разобрано: {data.pending}</span>}
+          <span className="small muted heading-note"> развлечения, спорт, переходы на сайты</span>
+          {data?.pending > 0 && <span className="small muted heading-note">; еще не разобрано: {data.pending}</span>}
         </h2>
         <button type="button" className="link-btn" aria-expanded={hidden.open}
                 onClick={() => setHidden((current) => ({ ...current, open: !current.open }))}>
@@ -246,20 +266,20 @@ export default function Queries() {
   );
 }
 
-function MoodCard({ item, before, selected, onSelect }) {
-  const more = item.queries > item.prev_queries;
-  const fewer = item.queries < item.prev_queries;
+// Сфера жизни строкой: полоска – сколько ищут относительно самой частой сферы
+function SphereRow({ item, max, before, selected, onSelect }) {
+  const width = max ? Math.max(2, (item.traffic / max) * 100) : 0;
   return (
-    <button type="button" className="mood-card" aria-pressed={selected} onClick={onSelect}>
-      <span className="mood-name">{item.name}</span>
-      <span className="mood-count">{item.queries} {queriesWord(item.queries)}</span>
-      {item.traffic > 0 && <span className="small muted">{searches(item.traffic)}</span>}
-      <span className={`small mood-change${more ? ' up' : fewer ? ' down' : ''}`}>
-        {more && <Icon name="trend" />}
-        {before}: {item.prev_queries} {queriesWord(item.prev_queries)}
+    <button type="button" className="sphere-row" aria-pressed={selected} onClick={onSelect}>
+      <span className="sphere-name">{item.name}</span>
+      <span className="sphere-bar" aria-hidden="true"><span style={{ width: `${width}%` }} /></span>
+      <span className="sphere-meta">
+        {item.queries} {topicsWord(item.queries)} · {searches(item.traffic)}
+        {before && <span className="muted"> · {before}: {item.prev_queries}</span>}
       </span>
-      {item.worried > 0 && <span className="badge orange">тревожных: {item.worried}</span>}
-      {item.top.length > 0 && <span className="small mood-top">{item.top.map((text) => `«${text}»`).join(', ')}</span>}
+      {item.worried > 0
+        ? <span className="badge orange">тревожных: {item.worried}</span>
+        : <span className="sphere-calm small muted">спокойно</span>}
     </button>
   );
 }
@@ -279,10 +299,9 @@ function QueryRow({ item, region, user, onHide }) {
       <button type="button" className="query-main" aria-expanded={open} onClick={() => setOpen(!open)}>
         <span className={`icon-box small${concern ? ` ${concern.tone}` : ''}`}><Icon name="search" /></span>
         <span className="query-body">
-          <span className="event-title">«{item.text}»</span>
-          {item.summary && <span className="query-summary">{item.summary}</span>}
+          <span className="event-title">{queryTitle(item)}</span>
           <span className="small muted">
-            {item.sphere ? item.sphere.name : 'Другое'} · {searches(item.traffic)} · {daysLabel(item)}
+            {item.sphere ? item.sphere.name : 'Другое'} · искали «{item.text}» · {searches(item.traffic)} · {daysLabel(item)}
           </span>
         </span>
         {concern && <span className={`badge ${concern.tone}`}>{concern.label}</span>}

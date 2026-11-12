@@ -1,10 +1,12 @@
 // Разделы приложения. На компьютере показываются в боковом меню, на телефоне в нижнем.
-// short: короткая подпись для нижнего меню.
+// short: короткая подпись для нижнего меню; mobile: false – не в нижнем меню телефона (туда влезает шесть
+// разделов; источники открываются с плитки «Источники» на главной).
 export const NAV = [
   { to: '/', icon: 'home', label: 'Главная' },
   { to: '/events', icon: 'events', label: 'События' },
+  { to: '/map', icon: 'map', label: 'Карта' },
   { to: '/queries', icon: 'search', label: 'Запросы жителей', short: 'Запросы' },
-  { to: '/sources', icon: 'sources', label: 'Источники' },
+  { to: '/sources', icon: 'sources', label: 'Источники', mobile: false },
   { to: '/assistant', icon: 'assistant', label: 'ИИ-ассистент', short: 'Ассистент' },
   { to: '/cabinet', icon: 'user', label: 'Кабинет' },
 ];
