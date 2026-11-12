@@ -178,7 +178,7 @@ class Service:
     async def trends(self, chat: Chat) -> Screen:
         day = self.today()
         data, _ = await self.with_token(chat, lambda token: self.api.overview(token, **self.period(day, day)))
-        return Screen(*views.trends(data.get("trends") or []))
+        return Screen(*views.trends(data.get("trends") or [], bool(data.get("trends_comparable"))))
 
     async def days(self, chat: Chat) -> Screen:
         day = self.today()

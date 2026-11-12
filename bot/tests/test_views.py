@@ -91,3 +91,14 @@ def test_sources_buttons_only_when_connected():
     assert data_of(markup) == [] and "после подключения" in text
     text, markup = views.sources(items, connected=True)
     assert data_of(markup) == ["s:h:1"] and markup.inline_keyboard[0][0].text == "✗ РБК"
+
+
+def test_trends_show_growth_only_when_weeks_comparable():
+    items = [{"id": 1, "name": "ключевая ставка", "now": 40, "before": 20, "change": 33},
+             {"id": 2, "name": "ипотека", "now": 12, "before": 0, "change": None}]
+    text, markup = views.trends(items, comparable=True)
+    assert "Тенденции недели" in text and "+33%" in text and "новая тема" in text
+    assert data_of(markup) == ["h:t:1", "h:t:2"]
+    # прошлую неделю не сравнить: самые обсуждаемые темы, без роста и без «неделей ранее»
+    text, _ = views.trends(items, comparable=False)
+    assert "Темы недели" in text and "%" not in text and "неделей ранее 20" not in text
