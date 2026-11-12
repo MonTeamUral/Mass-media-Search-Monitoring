@@ -522,6 +522,7 @@ class CountItem(BaseModel):
 
 
 class AdminQuestion(BaseModel):
+    id: int = Field(description="Запись журнала: по ней вопрос можно удалить")
     created_at: datetime
     user_id: int | None
     email: str | None
@@ -574,6 +575,10 @@ class AdminEvent(BaseModel):
 class AdminEventPage(BaseModel):
     total: int
     items: list[AdminEvent]
+
+
+class AdminDeleted(BaseModel):
+    deleted: int = Field(description="Сколько записей журнала удалено")
 
 
 # --- assistant ---

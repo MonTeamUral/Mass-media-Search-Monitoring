@@ -943,6 +943,10 @@ paths:
           in: query
           description: Часть адреса или названия события
           schema: { type: string, maxLength: 200, default: "" }
+        - name: text
+          in: query
+          description: Слова в подробностях – вопрос ассистенту, слова поиска, почта входа
+          schema: { type: string, maxLength: 200, default: "" }
         - name: errors
           in: query
           description: Только ответы с ошибкой (4xx и 5xx)
@@ -962,6 +966,86 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403":
           description: Не администратор (`code` = `forbidden`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+    delete:
+      operationId: deleteAdminEvents
+      tags: [admin]
+      summary: "Аналитика: удалить записи журнала"
+      description: |
+        Удаляет записи по тому же отбору, что у журнала: например, все с неприличным словом или все записи
+        пользователя. Нужен хотя бы один отбор кроме дат, иначе 422.
+      parameters:
+        - name: date_from
+          in: query
+          description: Первый день; без дат – последние 30 дней
+          schema: { type: [string, "null"], format: date }
+        - name: date_to
+          in: query
+          schema: { type: [string, "null"], format: date }
+        - name: utc_offset
+          in: query
+          description: Часовой пояс администратора, минуты от UTC
+          schema: { type: integer, minimum: -720, maximum: 840, default: 180 }
+        - name: user_id
+          in: query
+          schema: { type: [integer, "null"] }
+        - name: client
+          in: query
+          schema: { type: [string, "null"], enum: [web, bot, mcp, api, null] }
+        - name: kind
+          in: query
+          schema: { type: [string, "null"], enum: [request, page, action, tool, null] }
+        - name: name
+          in: query
+          description: Часть адреса или названия события
+          schema: { type: string, maxLength: 200, default: "" }
+        - name: text
+          in: query
+          description: Слова в подробностях – вопрос ассистенту, слова поиска, почта входа
+          schema: { type: string, maxLength: 200, default: "" }
+        - name: errors
+          in: query
+          description: Только ответы с ошибкой (4xx и 5xx)
+          schema: { type: boolean, default: false }
+      responses:
+        "200":
+          description: Сколько удалено
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminDeleted" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: Не администратор (`code` = `forbidden`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationError" }
+
+  /api/admin/events/{id}:
+    delete:
+      operationId: deleteAdminEvent
+      tags: [admin]
+      summary: "Аналитика: удалить запись журнала"
+      description: Одна запись – например, вопрос ассистенту с неприличным словом. Из обзора она тоже пропадает.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, minimum: 1 }
+      responses:
+        "204":
+          description: Запись удалена
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: Не администратор (`code` = `forbidden`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: Записи нет (`code` = `not_found`)
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1892,8 +1976,9 @@ components:
 
     AdminQuestion:
       type: object
-      required: [created_at, user_id, email, client, question]
+      required: [id, created_at, user_id, email, client, question]
       properties:
+        id: { type: integer, description: Запись журнала – по ней вопрос можно удалить }
         created_at: { type: string, format: date-time }
         user_id: { type: [integer, "null"] }
         email: { type: [string, "null"] }
@@ -1966,3 +2051,9 @@ components:
       properties:
         total: { type: integer }
         items: { type: array, items: { $ref: "#/components/schemas/AdminEvent" } }
+
+    AdminDeleted:
+      type: object
+      required: [deleted]
+      properties:
+        deleted: { type: integer, description: Сколько записей журнала удалено }

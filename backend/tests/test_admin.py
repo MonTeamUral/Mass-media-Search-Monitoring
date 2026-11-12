@@ -134,3 +134,32 @@ async def test_admin_analytics(client, db, monkeypatch):
     assert [item["name"] for item in pages["items"]] == ["/"]
     # просмотры самой аналитики в журнал не пишутся
     assert not await logged(db, "name LIKE 'GET /api/admin/%'")
+
+
+async def test_admin_deletes_journal_records(client, db, monkeypatch):
+    monkeypatch.setattr(settings, "admin_emails", "boss@example.ru")
+    boss = await register(client, "boss@example.ru")
+    user = await register(client, "rude@example.ru")
+    await client.post("/api/assistant/chat", headers=user,
+                      json={"messages": [{"role": "user", "content": "Неприличный вопрос"}]})
+    await client.get("/api/news", params={"q": "неприличн"}, headers=user)
+    await client.get("/api/news", params={"q": "бензин"}, headers=user)
+    await flush()
+
+    # одна запись: вопрос пропадает и из журнала, и из обзора
+    question = (await client.get("/api/admin/overview", headers=boss)).json()["questions"][0]
+    assert (await client.delete(f"/api/admin/events/{question['id']}", headers=boss)).status_code == 204
+    assert (await client.get("/api/admin/overview", headers=boss)).json()["questions"] == []
+    assert (await client.delete(f"/api/admin/events/{question['id']}", headers=boss)).status_code == 404
+
+    # по словам в подробностях: найти и удалить все записи с ними
+    found = (await client.get("/api/admin/events", headers=boss, params={"text": "НЕПРИЛИЧН"})).json()
+    assert found["total"] == 1 and found["items"][0]["details"] == {"q": "неприличн"}
+    deleted = await client.delete("/api/admin/events", headers=boss, params={"text": "неприличн"})
+    assert deleted.json() == {"deleted": 1}
+    assert not await logged(db, "details::text ILIKE '%неприличн%'")
+    assert await logged(db, "details->>'q' = 'бензин'")
+
+    # без отбора удалять нельзя, а обычному пользователю – вовсе
+    assert (await client.delete("/api/admin/events", headers=boss)).status_code == 422
+    assert (await client.delete("/api/admin/events", headers=user, params={"text": "бензин"})).status_code == 403
