@@ -37,6 +37,12 @@ HIGH_SCORE = 7
 # тенденция недели: тема, по которой за 7 дней статей не меньше TREND_MIN и больше, чем за 7 дней до того
 TREND_MIN = 2
 TRENDS_LIMIT = 10
+# Тенденция – тема, доля статей о которой за неделю выросла хотя бы в TREND_GROWTH раз. Доля, а не число статей:
+# 9 ноября подключили местные источники всех регионов, статей в день стало в 20 раз больше, и по числу статей
+# «росли» все темы. Недели сравнимы, если неделей ранее статей было не меньше TREND_COMPARABLE от этой недели;
+# иначе вместо тенденций – самые частые темы недели, без сравнения
+TREND_GROWTH = 1.2
+TREND_COMPARABLE = 0.5
 # сколько прошлых дней со статьями показывать в архиве сводок и как далеко назад их искать
 ARCHIVE_DAYS = 3
 ARCHIVE_LOOKBACK_DAYS = 30
@@ -198,6 +204,33 @@ def regional_importance(region: str):
     )
 
 
+def task_scope(viewer: Viewer):
+    """Статья годится для блока «По вашей задаче»: о моем регионе или всероссийская.
+
+    Не годятся местные новости других регионов (статьи их местных источников) и статьи только о загранице:
+    у сервера свой местный источник в каждом регионе, и новость ЛНР о ремонте дороги близка к задаче о дорогах
+    так же, как новость о своем регионе. Новость всероссийского СМИ о другом регионе остается: раз о ней пишут
+    федеральные СМИ, событие заметное.
+    """
+    other_region_sources = select(Source.id).where(Source.region_code.is_not(None), Source.region_code != viewer.region)
+    return or_(
+        region_match(viewer.region),
+        and_(News.source_id.not_in(other_region_sources), or_(News.abroad.is_(None), News.abroad != "only")),
+    )
+
+
+def task_block(viewer: Viewer):
+    """Статья по задаче: от TASK_BLOCK_MIN по шкале задачи и о моем регионе или всероссийская (task_scope)."""
+    if viewer.task_embedding is None:
+        return false()
+    threshold = viewer.task_low + TASK_BLOCK_MIN * (viewer.task_high - viewer.task_low)
+    return and_(
+        News.embedding.is_not(None),
+        News.embedding.cosine_distance(viewer.task_embedding) <= 1 - threshold,
+        task_scope(viewer),
+    )
+
+
 def task_match(viewer: Viewer):
     """Близость статьи к задаче по шкале пользователя, 0..1; null, если задачи нет."""
     if viewer.task_embedding is None:
@@ -286,6 +319,8 @@ class FeedFilter:
     source_scope: str | None = None
     # только статьи, собранные позже этого момента: «новое с прошлого визита»
     since: datetime | None = None
+    # только статьи по моей задаче, как в блоке «По вашей задаче» на главной
+    task: bool = False
 
     def __post_init__(self) -> None:
         if self.date_from and self.date_to and self.date_from > self.date_to:
@@ -335,6 +370,8 @@ def apply_filter(stmt, feed: FeedFilter, viewer: Viewer):
         stmt = stmt.where(News.priority == feed.priority)
     if feed.since:
         stmt = stmt.where(News.collected_at > feed.since)
+    if feed.task:
+        stmt = stmt.where(task_block(viewer))
     if feed.min_score:
         value = my_score(viewer) if feed.score == "mine" else News.priority_score
         stmt = stmt.where(value >= feed.min_score)
@@ -456,6 +493,7 @@ async def overview(db: AsyncSession, feed: FeedFilter, viewer: Viewer, key_event
         )
     ).one()
     region = await db.get(Region, viewer.region)
+    trends, comparable = await weekly_trends(db, viewer)
     return {
         "total": total,
         "high": high,
@@ -466,7 +504,8 @@ async def overview(db: AsyncSession, feed: FeedFilter, viewer: Viewer, key_event
         "key_events": await key_news(db, feed, viewer, key_events),
         "region_events": await key_news(db, feed, viewer, key_events, only_region=True),
         "country_events": await key_news(db, feed, viewer, key_events, general=True),
-        "trends": await weekly_trends(db, viewer),
+        "trends": trends,
+        "trends_comparable": comparable,
         "days": await past_days(db, feed, viewer),
     }
 
@@ -510,15 +549,14 @@ async def key_news(db: AsyncSession, feed: FeedFilter, viewer: Viewer, limit: in
 
 
 async def task_news(db: AsyncSession, feed: FeedFilter, viewer: Viewer, limit: int) -> list[dict]:
-    """Статьи периода по текущей задаче пользователя: от TASK_BLOCK_MIN по шкале задачи, сначала больший балл
-    «для вас» (близость и важность), при равенстве ближе к задаче."""
+    """Статьи периода по текущей задаче пользователя (task_block), сначала больший балл «для вас» (близость
+    и важность), при равенстве ближе к задаче."""
     if viewer.task_embedding is None:
         return []
     distance = News.embedding.cosine_distance(viewer.task_embedding)
-    threshold = viewer.task_low + TASK_BLOCK_MIN * (viewer.task_high - viewer.task_low)
     stmt = (
         apply_filter(feed_select(viewer), feed, viewer)
-        .where(News.embedding.is_not(None), distance <= 1 - threshold)
+        .where(task_block(viewer))
         .order_by(my_score(viewer).desc().nulls_last(), distance, News.published_at.desc())
         .limit(limit)
     )
@@ -544,10 +582,26 @@ async def top_topics(db: AsyncSession, feed: FeedFilter, viewer: Viewer, limit: 
     return rows(await db.execute(stmt))
 
 
-async def weekly_trends(db: AsyncSession, viewer: Viewer) -> list[dict[str, Any]]:
-    """Темы, по которым за последние 7 дней статей больше, чем за 7 дней до того."""
+async def weekly_trends(db: AsyncSession, viewer: Viewer) -> tuple[list[dict[str, Any]], bool]:
+    """Тенденции недели и можно ли сравнивать недели.
+
+    Недели сравнимы (TREND_COMPARABLE) – темы, доля статей о которых за последние 7 дней выросла хотя бы
+    в TREND_GROWTH раз против 7 дней до того; change – рост доли в процентах, null – неделей ранее статей
+    по теме не было. Несравнимы – самые частые темы недели без сравнения, change null.
+    """
     now = datetime.now(timezone.utc)
     week_ago = now - timedelta(days=7)
+    window = and_(News.published_at >= now - timedelta(days=14), News.published_at <= now)
+    hidden = News.source_id.not_in(viewer.hidden_sources) if viewer.hidden_sources else literal(True)
+    total_now, total_before = (
+        await db.execute(
+            select(
+                func.count().filter(News.published_at >= week_ago),
+                func.count().filter(News.published_at < week_ago),
+            ).where(window, hidden)
+        )
+    ).one()
+    comparable = total_now > 0 and total_before >= TREND_COMPARABLE * total_now
     stmt = (
         select(
             Topic.id,
@@ -558,17 +612,22 @@ async def weekly_trends(db: AsyncSession, viewer: Viewer) -> list[dict[str, Any]
         .select_from(NewsTopic)
         .join(Topic, Topic.id == NewsTopic.topic_id)
         .join(News, News.id == NewsTopic.news_id)
-        .where(News.published_at >= now - timedelta(days=14), News.published_at <= now)
+        .where(window, hidden)
         .group_by(Topic.id, Topic.name)
     )
-    if viewer.hidden_sources:
-        stmt = stmt.where(News.source_id.not_in(viewer.hidden_sources))
-    trends = [
-        {"id": topic_id, "name": name, "now": now_count, "before": before_count}
-        for topic_id, name, now_count, before_count in await db.execute(stmt)
-        if now_count >= TREND_MIN and now_count > before_count
-    ]
-    return sorted(trends, key=lambda trend: (-trend["now"], trend["name"]))[:TRENDS_LIMIT]
+    trends = []
+    for topic_id, name, now_count, before_count in await db.execute(stmt):
+        if now_count < TREND_MIN:
+            continue
+        change = None
+        if comparable and before_count:
+            growth = (now_count / total_now) / (before_count / total_before)
+            if growth < TREND_GROWTH:
+                continue
+            change = round((growth - 1) * 100)
+        trends.append({"id": topic_id, "name": name, "now": now_count, "before": before_count, "change": change})
+    trends.sort(key=lambda trend: (-trend["now"], trend["name"]))
+    return trends[:TRENDS_LIMIT], comparable
 
 
 async def past_days(db: AsyncSession, feed: FeedFilter, viewer: Viewer) -> list[dict[str, Any]]:

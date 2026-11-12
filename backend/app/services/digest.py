@@ -103,7 +103,9 @@ async def gather(db: AsyncSession, feed: FeedFilter, viewer: Viewer) -> tuple[li
             if item["id"] not in seen:
                 seen.add(item["id"])
                 articles.append(item)
-    trends = (await weekly_trends(db, viewer))[:TREND_TOPICS]
+    # тенденции – только если недели сравнимы: иначе «рост» значит лишь, что источников стало больше
+    trends, comparable = await weekly_trends(db, viewer)
+    trends = trends[:TREND_TOPICS] if comparable else []
     return articles, trends, {item["id"] for item in task_block}
 
 

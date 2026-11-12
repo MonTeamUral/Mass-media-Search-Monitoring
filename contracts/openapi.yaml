@@ -307,6 +307,7 @@ paths:
         - $ref: "#/components/parameters/SourceIds"
         - $ref: "#/components/parameters/SourceScope"
         - $ref: "#/components/parameters/Since"
+        - $ref: "#/components/parameters/Task"
         - name: limit
           in: query
           schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
@@ -353,6 +354,7 @@ paths:
         - $ref: "#/components/parameters/SourceIds"
         - $ref: "#/components/parameters/SourceScope"
         - $ref: "#/components/parameters/Since"
+        - $ref: "#/components/parameters/Task"
         - name: key_events
           in: query
           schema: { type: integer, minimum: 1, maximum: 50, default: 5 }
@@ -391,6 +393,7 @@ paths:
         - $ref: "#/components/parameters/SourceIds"
         - $ref: "#/components/parameters/SourceScope"
         - $ref: "#/components/parameters/Since"
+        - $ref: "#/components/parameters/Task"
         - name: limit
           in: query
           schema: { type: integer, minimum: 1, maximum: 500, default: 300 }
@@ -429,6 +432,7 @@ paths:
         - $ref: "#/components/parameters/SourceIds"
         - $ref: "#/components/parameters/SourceScope"
         - $ref: "#/components/parameters/Since"
+        - $ref: "#/components/parameters/Task"
       responses:
         "200":
           description: Сводка
@@ -464,6 +468,7 @@ paths:
         - $ref: "#/components/parameters/SourceIds"
         - $ref: "#/components/parameters/SourceScope"
         - $ref: "#/components/parameters/Since"
+        - $ref: "#/components/parameters/Task"
         - name: limit
           in: query
           schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
@@ -1101,6 +1106,13 @@ components:
       in: query
       description: Только статьи, собранные позже этого момента – новое с прошлого визита
       schema: { type: [string, "null"], format: date-time }
+    Task:
+      name: task
+      in: query
+      description: |
+        Только статьи по моей задаче из кабинета, как в блоке «По вашей задаче»: близкие к ней, о моем регионе или
+        всероссийские. Без задачи или без входа – ничего
+      schema: { type: boolean, default: false }
     QueryRegion:
       name: region
       in: query
@@ -1453,12 +1465,17 @@ components:
 
     NewsTrend:
       type: object
-      required: [id, name, now, before]
+      required: [id, name, now, before, change]
       properties:
         id: { type: integer, description: Тема из /api/topics }
         name: { type: string, examples: [цены на топливо] }
         now: { type: integer, description: Статей за последние 7 дней }
         before: { type: integer, description: Статей за 7 дней до того }
+        change:
+          type: [integer, "null"]
+          description: |
+            На сколько процентов выросла доля статей темы против прошлой недели; null – неделей ранее статей по теме
+            не было или недели нельзя сравнить (trends_comparable)
 
     NewsDay:
       type: object
@@ -1471,7 +1488,7 @@ components:
     NewsOverview:
       type: object
       required: [total, high, important, region, task, task_events, key_events, region_events, country_events, trends,
-                 days]
+                 trends_comparable, days]
       properties:
         total: { type: integer, description: Статей за период }
         high: { type: integer, description: Из них важных для меня – «для вас» от 7 }
@@ -1487,7 +1504,9 @@ components:
         task_events:
           type: array
           items: { $ref: "#/components/schemas/NewsItem" }
-          description: Статьи периода по моей задаче (my_task_match от 0,6), сначала больший балл «для вас»
+          description: |
+            Статьи периода по моей задаче (my_task_match от 0,6), о моем регионе или всероссийские – без местных
+            новостей других регионов; сначала больший балл «для вас»
         key_events:
           type: array
           items: { $ref: "#/components/schemas/NewsItem" }
@@ -1503,7 +1522,12 @@ components:
         trends:
           type: array
           items: { $ref: "#/components/schemas/NewsTrend" }
-          description: Темы, по которым за неделю статей больше, чем неделей ранее
+          description: |
+            Тенденции недели: темы, доля статей о которых выросла против прошлой недели. Если недели нельзя сравнить –
+            самые частые темы недели
+        trends_comparable:
+          type: boolean
+          description: Можно ли сравнить с прошлой неделей – неделей ранее собрано не меньше половины статей этой недели
         days:
           type: array
           items: { $ref: "#/components/schemas/NewsDay" }
