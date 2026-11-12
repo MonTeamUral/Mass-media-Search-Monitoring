@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Route, Routes, useLocation } from 'react-router-dom';
+import { Route, Routes, useLocation, useNavigationType } from 'react-router-dom';
 import { AppContext } from './AppContext.jsx';
 import { useChats } from './chatHistory.js';
 import Sidebar from './components/Sidebar.jsx';
@@ -18,6 +18,7 @@ import Connect from './pages/Connect.jsx';
 import Admin from './pages/Admin.jsx';
 import { RequireAuth } from './auth.jsx';
 import { pageName, track } from './api/track.js';
+import { restoreScroll, savePosition, savedPosition } from './remember.js';
 
 const NOTICE_TIME = 5000;
 
@@ -26,7 +27,11 @@ export default function App() {
   // список разговоров с ассистентом, сохраняется в браузере
   const chat = useChats();
   const timer = useRef();
-  const { pathname } = useLocation();
+  const location = useLocation();
+  const { pathname } = location;
+  const navigationType = useNavigationType();
+  // какая страница сейчас показана: на нее не ведут ни смена отбора в адресе, ни «Назад» внутри страницы
+  const shownPath = useRef(null);
   const online = useOnline();
 
   const notify = useCallback((text) => {
@@ -36,12 +41,33 @@ export default function App() {
     timer.current = setTimeout(() => setNotice(''), NOTICE_TIME);
   }, []);
 
+  // Прокрутка запоминается для каждой записи истории браузера. «Назад» и «Вперед» возвращают на то же место
+  // (страница догружает данные, поэтому restoreScroll ждет, пока она станет достаточно длинной), а новая
+  // страница открывается сверху. Смена отбора в адресе (replace) прокрутку не трогает
   useEffect(() => {
-    setNotice('');
-    window.scrollTo(0, 0);
-    // журнал действий: открытая страница
-    track('page', pageName(pathname));
-  }, [pathname]);
+    if ('scrollRestoration' in window.history) window.history.scrollRestoration = 'manual';
+  }, []);
+
+  useEffect(() => {
+    const { key } = location;
+    if (navigationType === 'REPLACE') savePosition(key, window.scrollY);
+    const save = () => savePosition(key, window.scrollY);
+    window.addEventListener('scroll', save, { passive: true });
+    return () => window.removeEventListener('scroll', save);
+  }, [location.key]);
+
+  useEffect(() => {
+    const pageChanged = shownPath.current !== pathname;
+    shownPath.current = pathname;
+    if (pageChanged) {
+      setNotice('');
+      // журнал действий: открытая страница
+      track('page', pageName(pathname));
+    }
+    if (navigationType === 'POP') return restoreScroll(savedPosition(location.key) ?? 0);
+    if (pageChanged) window.scrollTo(0, 0);
+    return undefined;
+  }, [location.key]);
 
   const context = useMemo(
     () => ({ notify, chat }),

@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { useApp } from '../AppContext.jsx';
 import { useAuth } from '../auth.jsx';
 import { fromIsoDate, useLive } from '../live.jsx';
+import { useRemembered } from '../remember.js';
 import FilterDropdown, { Choice } from '../components/FilterDropdown.jsx';
 import Icon from '../components/Icon.jsx';
 import {
@@ -55,10 +56,10 @@ export default function Queries() {
   const live = useLive();
   const { user } = useAuth();
   const { notify } = useApp();
-  const [where, setWhere] = useState('region');
-  const [periodId, setPeriodId] = useState('week');
+  const [where, setWhere] = useRemembered('queries.where', 'region');
+  const [periodId, setPeriodId] = useRemembered('queries.period', 'week');
   // выбранная сфера: {id, name}; id null – «Другое», настроения без сферы
-  const [sphere, setSphere] = useState(null);
+  const [sphere, setSphere] = useRemembered('queries.sphere', null);
   const [moods, setMoods] = useState({ data: null, loading: true, error: null });
   const [list, setList] = useState({ items: [], total: 0, loading: true, error: null });
   const [hidden, setHidden] = useState({ open: false, items: [], total: 0, loading: false });

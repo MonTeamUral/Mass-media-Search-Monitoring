@@ -4,6 +4,7 @@ import { api } from '../api/client.js';
 import { FACTOR_LABELS, TASK_MATCH_MIN, toEvent, useLive } from '../live.jsx';
 import { ABROAD_LABELS, ForYouBadge, ImportanceBadge } from '../components/EventList.jsx';
 import Icon from '../components/Icon.jsx';
+import BackLink from '../components/BackLink.jsx';
 import RemoteImage from '../components/RemoteImage.jsx';
 import ArticleBody, { hasImages } from '../components/ArticleBody.jsx';
 
@@ -68,7 +69,7 @@ export default function EventDetail() {
   if (!event) {
     return (
       <>
-        <Link className="back-link" to="/events"><Icon name="arrowLeft" /> Назад к списку</Link>
+        <BackLink fallback="/events" fallbackLabel="К списку событий" />
         <div className="card">{state.loading ? 'Загружаем статью...' : 'Статья не найдена.'}</div>
       </>
     );
@@ -76,7 +77,7 @@ export default function EventDetail() {
 
   return (
     <>
-      <Link className="back-link" to="/events"><Icon name="arrowLeft" /> Назад к списку</Link>
+      <BackLink fallback="/events" fallbackLabel="К списку событий" />
       <div className="detail">
         <div>
           <h1>{event.title}</h1>
