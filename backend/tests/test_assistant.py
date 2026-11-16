@@ -239,3 +239,45 @@ async def test_more_than_three_marked_articles_is_422(client):
     response = await ask(client, {**question("Что общего?"), "article_ids": [1, 2, 3, 4]})
 
     assert response.status_code == 422
+
+
+BUDGET = {"error": {"message": "Budget has been exceeded! Current cost: 50.3, Max budget: 50.0",
+                    "type": "budget_exceeded", "code": "422"}}
+
+
+async def test_model_budget_exceeded_is_explained(client, monkeypatch):
+    def handler(request):
+        return httpx.Response(422, json=BUDGET)
+
+    async def no_search(request, articles, profile=None):
+        return ""
+
+    monkeypatch.setattr(assistant, "plan_search", no_search)
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        assistant.httpx, "AsyncClient", lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs)
+    )
+    response = await ask(client, question("Что нового?"))
+    errors = [data for name, data in parse_events(response.text) if name == "error"]
+    assert errors and errors[0]["message"].startswith("Дневной лимит обращений к ИИ исчерпан")
+
+
+async def test_embeddings_budget_exceeded_is_503_model_limit(client, app, fake_embeddings):
+    from app.services.embeddings import EmbeddingsClient, get_embeddings
+
+    def handler(request):
+        return httpx.Response(422, json=BUDGET)
+
+    embeddings = EmbeddingsClient(httpx.AsyncClient(transport=httpx.MockTransport(handler)), "http://gate/v1/embeddings",
+                                  "EmbeddingsGigaR", 2560)
+    app.dependency_overrides[get_embeddings] = lambda: embeddings
+    try:
+        response = await ask(client, question("Что со ставкой?"))
+        search = await client.get("/api/search", params={"q": "ставка"})
+    finally:
+        app.dependency_overrides[get_embeddings] = lambda: fake_embeddings
+    for answer in (response, search):
+        assert answer.status_code == 503
+        error = answer.json()["error"]
+        assert error["code"] == "model_limit" and "в течение суток" in error["message"]

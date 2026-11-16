@@ -1238,7 +1238,7 @@ components:
               type: string
               enum: [validation_error, email_taken, invalid_credentials, unauthorized, not_found, unknown_industry,
                      unknown_region, embedder_unavailable, storage_unavailable, invite_required,
-                     too_many_requests, forbidden]
+                     too_many_requests, forbidden, model_limit]
             message:
               type: string
               description: Текст для человека, на русском
@@ -1515,6 +1515,9 @@ components:
           type: [string, "null"]
           description: Моя текущая задача, для которой написан раздел task_points; null – не задана
         available: { type: boolean, description: Модель составила выводы; false – не ответила, есть только статьи }
+        note:
+          type: [string, "null"]
+          description: Почему выводов нет, если причина известна – например, исчерпан дневной лимит ИИ
         articles:
           type: array
           items: { $ref: "#/components/schemas/DigestArticle" }
