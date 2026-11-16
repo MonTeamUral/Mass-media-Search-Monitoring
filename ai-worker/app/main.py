@@ -40,7 +40,7 @@ class Worker:
         # общий ограничитель обращений к модели: шлюз GigaChat банит по IP за частые запросы
         self._gate = ModelGate(
             settings.llm_rpm, settings.llm_daily_limit, settings.llm_pause_rate_sec, settings.llm_pause_denied_sec,
-            settings.llm_denied_to_pause, settings.llm_failures_to_pause,
+            settings.llm_denied_to_pause, settings.llm_failures_to_pause, settings.llm_pause_budget_sec,
         )
         annotator = None
         if settings.llm_provider == "openai":
@@ -57,7 +57,8 @@ class Worker:
             logger.warning("GIGACHAT_CREDENTIALS не задан: режим «только векторы», без выжимки и отраслей. "
                            "Когда ключ появится, воркер сам допишет выжимки к уже обработанным новостям")
         self._repo = repo
-        self._processor = Processor(repo, embedder, annotator, settings, region_names=await repo.regions())
+        self._processor = Processor(repo, embedder, annotator, settings, region_names=await repo.regions(),
+                                    gate=self._gate)
         self._search = SearchAnnotator(repo, embedder, annotator, settings)
         self._rescaler = Rescaler(repo, settings)
         self._processor.scale = await self._rescaler.load()
@@ -121,6 +122,8 @@ class Worker:
         else:
             if result.outcome is Outcome.SKIPPED:
                 logger.info("Новость %s: skipped, %s", news_id, result.reason)
+            elif result.outcome is Outcome.DEFERRED:
+                logger.info("Новость %s: отложена, %s", news_id, result.reason)
             await message.ack()
 
     async def _stop_consuming_on_auth(self) -> None:
@@ -141,7 +144,8 @@ class Worker:
             await asyncio.sleep(settings.catchup_interval_sec)
 
     async def _catchup(self) -> None:
-        if self._auth_failed:
+        # бюджет шлюза исчерпан: статьи ждут его обновления, в очередь их ставить незачем
+        if self._auth_failed or self._gate.paused_by_budget:
             return
         # пока очередь не разобрана, новые сообщения не добавляем, иначе архив задвоится
         queue = await self._channel.declare_queue(self._settings.queue, passive=True)

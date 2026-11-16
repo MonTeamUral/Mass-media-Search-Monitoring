@@ -1,6 +1,6 @@
 import httpx
 
-from app.errors import PermanentError, TransientError
+from app.errors import BudgetExceeded, PermanentError, TransientError, is_budget_exceeded
 
 # Больше 16 текстов за раз в embedder не отправляем
 BATCH_SIZE = 16
@@ -34,6 +34,9 @@ class EmbeddingsClient:
 
         if response.status_code == 429 or response.status_code >= 500:
             raise TransientError(f"embedder ответил {response.status_code}")
+        # у эмбеддингов тот же шлюз и тот же бюджет, что у модели
+        if is_budget_exceeded(response.status_code, response.text):
+            raise BudgetExceeded(f"шлюз исчерпал бюджет расходов ({response.status_code})")
         if response.status_code >= 400:
             raise PermanentError(f"embedder ответил {response.status_code}: {response.text[:300]}")
 

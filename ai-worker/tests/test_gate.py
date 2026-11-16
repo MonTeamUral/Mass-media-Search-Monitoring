@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from app.config import Settings
-from app.errors import ModelPaused, PermanentError, TransientError
+from app.errors import BudgetExceeded, ModelPaused, PermanentError, TransientError
 from app.gate import ModelGate
 from app.llm import OpenAICompatibleAnnotator
 from app.processor import Outcome, Processor
@@ -224,3 +224,45 @@ async def test_search_queries_wait_during_pause():
     # первая пачка наткнулась на паузу – остальные не трогаются и попытки не тратятся
     assert annotator.calls == 1
     assert stats["failed"] == 0 and not repo.failed and not repo.saved
+
+
+# --- бюджет шлюза исчерпан ---
+
+BUDGET = {"error": {"message": "Budget has been exceeded! Current cost: 50.3, Max budget: 50.0",
+                    "type": "budget_exceeded", "code": "422"}}
+
+
+async def test_budget_exceeded_pauses_gate_until_reset():
+    clock = Clock()
+    g = gate(clock, pause_budget_sec=1800)
+    annotator, _ = annotator_with([httpx.Response(422, json=BUDGET)], g)
+    with pytest.raises(BudgetExceeded):
+        await annotator.verify("З", "т", "в")
+    assert g.paused and g.paused_by_budget
+    with pytest.raises(ModelPaused):
+        await g.acquire()
+    clock.now += 1801
+    assert not g.paused and not g.paused_by_budget
+
+
+async def test_budget_exceeded_defers_article_instead_of_failing():
+    clock = Clock()
+    g = gate(clock)
+    repo = FakeRepo(make_row())
+    settings = Settings(database_url="postgresql://x", amqp_url="amqp://x", gigachat_credentials="key")
+
+    async def no_sleep(delay):
+        pass
+
+    # эмбеддинги идут через тот же шлюз: бюджет кончился посреди обработки статьи
+    embedder = FakeEmbedder([BudgetExceeded("шлюз исчерпал бюджет расходов (422)")])
+    processor = Processor(repo, embedder, FakeAnnotator(GOOD), settings, sleep=no_sleep, gate=g)
+    result = await processor.process(1)
+    # статья возвращена как была, без отметки о неудаче; обращения на паузе
+    assert result.outcome is Outcome.DEFERRED
+    assert repo.released and repo.status == "new" and repo.reason is None
+    assert g.paused_by_budget
+    # пока пауза, следующие статьи не трогаются вовсе
+    repo.released = False
+    assert (await processor.process(2)).outcome is Outcome.DEFERRED
+    assert not repo.released and repo.saved is None

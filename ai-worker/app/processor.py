@@ -9,7 +9,8 @@ from typing import Protocol, TypeVar
 
 from app.config import Settings
 from app.db import NewsRow
-from app.errors import AuthError, BadResponseError, ModelPaused, PermanentError, TransientError
+from app.errors import AuthError, BadResponseError, BudgetExceeded, ModelPaused, PermanentError, TransientError
+from app.gate import ModelGate
 from app.llm import ANNOTATION_VERSION, Annotation, SummaryCheck
 from app.priority import OFFICIAL, Scale, score
 from app.regions import article_regions, candidates
@@ -58,6 +59,8 @@ class Outcome(enum.Enum):
     FAILED = "failed"
     # новость уже обработана или не найдена: GigaChat не вызывался
     ALREADY_DONE = "already_done"
+    # бюджет шлюза исчерпан: новость осталась как была и будет обработана после его обновления
+    DEFERRED = "deferred"
 
 
 @dataclass
@@ -104,8 +107,11 @@ class Processor:
         settings: Settings,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         region_names: dict[str, str] | None = None,
+        gate: ModelGate | None = None,
     ) -> None:
         self._repo = repo
+        # ограничитель обращений к модели (app/gate.py): по нему видно, что бюджет шлюза исчерпан
+        self._gate = gate
         self._embedder = embedder
         # None: модели нет, считаются только векторы и регионы по справочнику мест
         self._annotator = annotator
@@ -117,6 +123,10 @@ class Processor:
         self.scale = Scale()
 
     async def process(self, news_id: int) -> Result:
+        # бюджет шлюза исчерпан: ни модель, ни эмбеддинги не ответят. Новость не трогаем, ее поставит
+        # в очередь догонялка, когда пауза кончится
+        if self._gate is not None and self._gate.paused_by_budget:
+            return Result(Outcome.DEFERRED, "бюджет шлюза исчерпан")
         row = await self._repo.claim(news_id, include_unsummarized=self._annotator is not None,
                                      version=ANNOTATION_VERSION)
         if row is None:
@@ -176,6 +186,13 @@ class Processor:
             # ключ неверный: новость ни при чём, возвращаем её как было
             await self._repo.release(row)
             raise
+        except BudgetExceeded as exc:
+            # бюджет шлюза исчерпан (ответила модель или эмбеддинги): новость возвращается как была, без отметки
+            # о неудаче, обращения встают на паузу. Раньше такие статьи помечались failed и оставались без вектора
+            await self._repo.release(row)
+            if self._gate is not None:
+                self._gate.budget_exceeded()
+            return Result(Outcome.DEFERRED, str(exc))
         except (TransientError, PermanentError, BadResponseError) as exc:
             reason = str(exc)
             await self._repo.mark_failed(row.id, reason)

@@ -32,3 +32,13 @@ class AuthError(Exception):
 class ModelPaused(Exception):
     """Обращения к модели приостановлены (app/gate.py): шлюз ограничил запросы, отказал в доступе
     или исчерпан дневной лимит. Статья сохраняется без выжимки, догонялка разметит ее после паузы."""
+
+
+class BudgetExceeded(Exception):
+    """Шлюз исчерпал бюджет расходов (LiteLLM budget_exceeded): дневной лимит команды или ключа. Статья ни при чем:
+    она возвращается как была, без отметки о неудаче, а обращения к модели встают на паузу до сброса бюджета."""
+
+
+def is_budget_exceeded(status: int, text: str) -> bool:
+    """Ответ шлюза «бюджет исчерпан»: LiteLLM отвечает 4xx (422 или 400) с budget_exceeded в теле."""
+    return 400 <= status < 500 and "budget" in text.lower()
