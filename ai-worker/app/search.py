@@ -13,7 +13,7 @@ import re
 from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
-from app.errors import AuthError, BadResponseError, ModelPaused, PermanentError, TransientError
+from app.errors import AuthError, BadResponseError, BudgetExceeded, ModelPaused, PermanentError, TransientError
 
 logger = logging.getLogger(__name__)
 
@@ -234,8 +234,9 @@ class SearchAnnotator:
                 await self._save(batch, labels)
             except AuthError:
                 raise
-            except ModelPaused as exc:
-                # обращения к модели на паузе: остальные запросы подождут следующего прохода, попытки не тратятся
+            except (ModelPaused, BudgetExceeded) as exc:
+                # обращения к модели на паузе или бюджет шлюза исчерпан: остальные запросы подождут следующего
+                # прохода, попытки не тратятся
                 logger.info("Поисковые запросы ждут: %s", exc)
                 break
             except (TransientError, PermanentError, BadResponseError) as exc:

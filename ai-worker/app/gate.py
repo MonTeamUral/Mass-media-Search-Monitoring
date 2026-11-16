@@ -9,7 +9,9 @@
 - отказ доступа (403) llm_denied_to_pause раз подряд: пауза на llm_pause_denied_sec;
 - сбои подряд (5xx, таймауты, обрыв связи) llm_failures_to_pause раз: пауза на llm_pause_rate_sec –
   шлюз недоступен, незачем долбить его каждой статьей;
-- дневной лимит llm_daily_limit запросов (сутки по UTC); 0 – без лимита.
+- дневной лимит llm_daily_limit запросов (сутки по UTC); 0 – без лимита;
+- шлюз исчерпал бюджет расходов (budget_exceeded): пауза llm_pause_budget_sec, статьи ждут в очереди
+  (app/processor.py), а не бракуются. После паузы – одна проба: бюджет мог уже обновиться.
 Во время паузы acquire сразу отвечает ModelPaused: статьи сохраняются с вектором, без выжимки, а догонялка
 разметит их, когда пауза закончится.
 """
@@ -40,6 +42,7 @@ class ModelGate:
         pause_denied_sec: float = 1800,
         denied_to_pause: int = 2,
         failures_to_pause: int = 5,
+        pause_budget_sec: float = 1800,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         today: Callable[[], date] = utc_today,
@@ -50,6 +53,9 @@ class ModelGate:
         self._pause_denied = pause_denied_sec
         self._denied_to_pause = denied_to_pause
         self._failures_to_pause = failures_to_pause
+        self._pause_budget = pause_budget_sec
+        # до какого момента пауза из-за бюджета: тогда статьи не обрабатываются вовсе
+        self._budget_until = 0.0
         self._clock = clock
         self._sleep = sleep
         self._today = today
@@ -71,6 +77,11 @@ class ModelGate:
     def paused(self) -> bool:
         self._roll_day()
         return self._clock() < self._paused_until or bool(self._daily_limit and self.used_today >= self._daily_limit)
+
+    @property
+    def paused_by_budget(self) -> bool:
+        """Пауза из-за исчерпанного бюджета шлюза: ни модель, ни эмбеддинги сейчас не ответят."""
+        return self._clock() < self._budget_until
 
     def status(self) -> str:
         """Для журнала: сколько запросов сегодня и есть ли пауза."""
@@ -114,6 +125,10 @@ class ModelGate:
         if self._failures >= self._failures_to_pause:
             what = f"ответ {status}" if status else "нет ответа"
             self._pause(self._pause_rate, f"модель недоступна {self._failures} раз подряд ({what})")
+
+    def budget_exceeded(self) -> None:
+        self._pause(self._pause_budget, "шлюз исчерпал бюджет расходов, ждем его обновления")
+        self._budget_until = max(self._budget_until, self._clock() + self._pause_budget)
 
     def _pause(self, seconds: float, reason: str) -> None:
         until = self._clock() + seconds

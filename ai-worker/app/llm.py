@@ -27,7 +27,7 @@ from gigachat.exceptions import (
 )
 
 from app.config import Settings
-from app.errors import AuthError, BadResponseError, PermanentError, TransientError
+from app.errors import AuthError, BadResponseError, BudgetExceeded, PermanentError, TransientError, is_budget_exceeded
 from app.gate import DENIED_STATUSES, ModelGate
 from app.priority import ABROAD, AUTHORITY, IMPACT, REACH, Answers
 
@@ -341,6 +341,10 @@ class BaseAnnotator:
             if gate is not None and exc.status in DENIED_STATUSES:
                 gate.denied(exc.status)
             raise
+        except BudgetExceeded:
+            if gate is not None:
+                gate.budget_exceeded()
+            raise
         if gate is not None:
             gate.success()
         return result
@@ -435,6 +439,8 @@ class OpenAICompatibleAnnotator(BaseAnnotator):
                                  retry_after(response.headers.get("Retry-After")), 429)
         if response.status_code >= 500:
             raise TransientError(f"модель ответила {response.status_code}", status=response.status_code)
+        if is_budget_exceeded(response.status_code, response.text):
+            raise BudgetExceeded(f"шлюз исчерпал бюджет расходов ({response.status_code})")
         if response.status_code >= 400:
             raise PermanentError(f"модель отклонила запрос ({response.status_code}): {response.text[:200]}",
                                  response.status_code)

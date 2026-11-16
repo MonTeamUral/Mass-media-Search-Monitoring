@@ -37,6 +37,8 @@ class Settings(BaseSettings):
     llm_pause_denied_sec: int = 1800
     llm_denied_to_pause: int = 2
     llm_failures_to_pause: int = 5
+    # бюджет шлюза исчерпан (дневной лимит расходов команды): пауза и проба раз в llm_pause_budget_sec
+    llm_pause_budget_sec: int = 1800
     # Сверка выжимки со статьей – отдельный запрос к модели. Выключить – запросов почти вдвое меньше
     summary_check: bool = True
 
