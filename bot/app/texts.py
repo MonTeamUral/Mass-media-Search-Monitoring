@@ -168,7 +168,9 @@ def digest(data: dict, period: str, cabinet_url: str = "", note: str = "") -> st
         parts.append("За этот период важных статей нет.")
         return "\n\n".join(parts)
     if not data.get("available"):
-        parts.append("ИИ сейчас не составил выводы. Ниже – самые важные статьи периода.")
+        # причина, если она известна (например, исчерпан дневной лимит ИИ), иначе общая фраза
+        parts.append(f"{data['note']} Ниже – самые важные статьи периода." if data.get("note")
+                     else "ИИ сейчас не составил выводы. Ниже – самые важные статьи периода.")
     region = (data.get("region") or {}).get("name")
     for key, title in DIGEST_SECTIONS:
         points = data.get(key) or []

@@ -63,6 +63,10 @@ def test_digest_sections_refs_and_articles():
 
 def test_digest_without_model_or_articles():
     assert "ИИ сейчас не составил выводы" in texts.digest(DIGEST | {"available": False, "main": []}, "7 ноября")
+    # причина известна: исчерпан дневной лимит ИИ на шлюзе
+    limited = texts.digest(DIGEST | {"available": False, "main": [], "note": "Дневной лимит обращений к ИИ исчерпан."},
+                           "7 ноября")
+    assert "Дневной лимит обращений к ИИ исчерпан." in limited and "не составил" not in limited
     assert "важных статей нет" in texts.digest({"available": False, "articles": []}, "7 ноября")
 
 
