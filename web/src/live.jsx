@@ -214,6 +214,8 @@ export async function fetchDigest(filter) {
   const points = (list) => list.map((point) => ({ text: point.text, refs: point.refs.map((n) => byNumber[n]).filter(Boolean) }));
   return {
     available: data.available,
+    // почему выводов нет, если причина известна: например, исчерпан дневной лимит ИИ
+    note: data.note ?? null,
     generatedAt: new Date(data.generated_at),
     region: data.region,
     task: data.task,

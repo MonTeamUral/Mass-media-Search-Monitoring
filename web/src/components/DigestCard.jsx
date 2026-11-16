@@ -37,9 +37,10 @@ export default function DigestCard({ digest, loading, error, locked }) {
   } else if (!digest.available) {
     body = (
       <p className="muted">
-        {digest.articles.length
-          ? 'Сейчас ИИ не смог составить выводы. Выше ключевые события, выводы появятся при следующем обновлении.'
-          : 'За выбранный период статей нет.'}
+        {digest.note
+          || (digest.articles.length
+            ? 'Сейчас ИИ не смог составить выводы. Выше ключевые события, выводы появятся при следующем обновлении.'
+            : 'За выбранный период статей нет.')}
       </p>
     );
   } else {
