@@ -3,9 +3,15 @@ from typing import Annotated
 import httpx
 from fastapi import Depends, Request
 
+from app.services.model_limit import ModelLimitReached, limit_message
+
 
 class EmbeddingsError(Exception):
     """Сервис эмбеддингов недоступен или ответил не так, как ожидалось."""
+
+
+class EmbeddingsLimitReached(EmbeddingsError, ModelLimitReached):
+    """Шлюз отказал по лимиту (бюджет, частые запросы): эмбеддинги идут через тот же шлюз, что и модель."""
 
 
 class EmbeddingsClient:
@@ -21,6 +27,11 @@ class EmbeddingsClient:
             response = await self.http.post(self.url, json={"input": texts, "model": self.model}, headers=self.headers)
             response.raise_for_status()
             items = sorted(response.json()["data"], key=lambda item: item["index"])
+        except httpx.HTTPStatusError as exc:
+            message = limit_message(exc.response.status_code, exc.response.text)
+            if message:
+                raise EmbeddingsLimitReached(message) from exc
+            raise EmbeddingsError(f"embedder: {exc!r}") from exc
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
             raise EmbeddingsError(f"embedder: {exc!r}") from exc
 

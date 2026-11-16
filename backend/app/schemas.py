@@ -269,6 +269,9 @@ class NewsDigest(BaseModel):
     region: RegionRef | None = Field(description="Мой регион, для которого написан раздел region")
     task: str | None = Field(description="Моя текущая задача, для которой написан раздел task_points; null – не задана")
     available: bool = Field(description="Модель составила выводы; false – не ответила, есть только статьи")
+    note: str | None = Field(
+        None, description="Почему выводов нет, если причина известна: например, исчерпан дневной лимит ИИ"
+    )
     articles: list[DigestArticle] = Field(description="Статьи, по которым написана сводка")
     main: list[DigestPoint] = Field(description="Главные выводы периода, самые важные первыми")
     task_points: list[DigestPoint] = Field(description="Что в статьях периода важно для моей текущей задачи")
@@ -610,6 +613,7 @@ class ChatRequest(BaseModel):
 ErrorCode = Literal[
     "validation_error", "email_taken", "invalid_credentials", "unauthorized", "not_found", "unknown_industry",
     "embedder_unavailable", "storage_unavailable", "invite_required", "too_many_requests", "forbidden",
+    "model_limit",
 ]
 
 

@@ -21,6 +21,7 @@ from app.deps import CurrentUser, OptionalUser
 from app.errors import (
     EmbedderUnavailableError,
     InvalidPeriodError,
+    ModelLimitError,
     NotFoundError,
     StorageUnavailableError,
     responses,
@@ -40,6 +41,7 @@ from app.schemas import (
 )
 from app.services import digest, feed_item, news_feed, raw_pages
 from app.services.embeddings import Embeddings, EmbeddingsError
+from app.services.model_limit import ModelLimitReached
 from app.services.news_feed import HIGH_SCORE, FeedFilter, Viewer, attach_topics, feed_select, load_viewer
 
 router = APIRouter(prefix="/api", tags=["news"])
@@ -365,6 +367,8 @@ async def search(
 ):
     try:
         vector = await embeddings.embed_one(q.strip())
+    except ModelLimitReached as exc:
+        raise ModelLimitError(exc.message)
     except EmbeddingsError:
         raise EmbedderUnavailableError()
     distance = News.embedding.cosine_distance(vector)

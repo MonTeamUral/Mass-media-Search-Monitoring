@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.models import Region
 from app.services.assistant import SCREEN_MAX_TOKENS, is_refusal
+from app.services.model_limit import ModelLimitReached, limit_message
 from app.services.news_feed import FeedFilter, Viewer, key_news, task_news, weekly_trends
 
 logger = logging.getLogger(__name__)
@@ -158,6 +159,13 @@ async def call_model(payload: dict) -> str | None:
             )
             response.raise_for_status()
             return response.json()["choices"][0]["message"]["content"] or ""
+    except httpx.HTTPStatusError as exc:
+        message = limit_message(exc.response.status_code, exc.response.text)
+        if message:
+            # лимит шлюза: ждать и повторять незачем, пользователь узнает причину (note)
+            raise ModelLimitReached(message) from exc
+        logger.warning("Сводка: модель не ответила: %r", exc)
+        return None
     except (httpx.HTTPError, KeyError, IndexError, ValueError) as exc:
         logger.warning("Сводка: модель не ответила: %r", exc)
         return None
@@ -224,6 +232,33 @@ async def build(db: AsyncSession, feed: FeedFilter, viewer: Viewer) -> dict[str,
         return model_request(items, trends, region_name, period_label(feed), names, viewer.task, task_ids)
 
     points = None
+    note = None
+    try:
+        points = await ask_points(articles, region_name, request, task_ids)
+    except ModelLimitReached as exc:
+        note = exc.message
+    empty = {name: [] for name in LIMITS}
+    renamed = {"region": "region_points", "task": "task_points"}
+    return {
+        "generated_at": datetime.now(timezone.utc),
+        "region": {"code": region.code, "name": region.name} if region else None,
+        "task": viewer.task or None,
+        "available": points is not None,
+        "note": note,
+        "articles": [
+            {"n": n, "id": item["id"], "title": item["title"], "source": item["source"], "url": item["url"],
+             "published_at": item["published_at"], "priority_score": item["priority_score"],
+             "my_priority_score": item["my_priority_score"]}
+            for n, item in enumerate(articles, 1)
+        ],
+        **{renamed.get(name, name): value for name, value in (points or empty).items()},
+    }
+
+
+async def ask_points(articles: list[dict], region_name: str, request, task_ids) -> dict | None:
+    """Выводы модели по статьям; при шаблонном отказе – без статей, на которые она отказывается отвечать.
+    Лимит шлюза – ModelLimitReached."""
+    points = None
     if articles:
         raw, refused = await ask_model(request(articles), region_name)
         if refused:
@@ -234,24 +269,10 @@ async def build(db: AsyncSession, feed: FeedFilter, viewer: Viewer) -> dict[str,
             logger.info("Сводка: модель отказалась, без %s статей из %s", len(dropped), len(articles))
             kept = [item for item in articles if item["id"] not in dropped]
             if kept and dropped:
-                articles = kept
+                articles[:] = kept
                 raw, _ = await ask_model(request(articles), region_name)
         points = clean(raw, len(articles))
-    empty = {name: [] for name in LIMITS}
-    renamed = {"region": "region_points", "task": "task_points"}
-    return {
-        "generated_at": datetime.now(timezone.utc),
-        "region": {"code": region.code, "name": region.name} if region else None,
-        "task": viewer.task or None,
-        "available": points is not None,
-        "articles": [
-            {"n": n, "id": item["id"], "title": item["title"], "source": item["source"], "url": item["url"],
-             "published_at": item["published_at"], "priority_score": item["priority_score"],
-             "my_priority_score": item["my_priority_score"]}
-            for n, item in enumerate(articles, 1)
-        ],
-        **{renamed.get(name, name): value for name, value in (points or empty).items()},
-    }
+    return points
 
 
 async def digest(db: AsyncSession, feed: FeedFilter, viewer: Viewer) -> dict[str, Any]:

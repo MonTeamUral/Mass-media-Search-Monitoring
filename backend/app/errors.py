@@ -100,6 +100,12 @@ class NothingToDeleteError(AppError):
     default_message = "Выберите, какие записи удалить: пользователя, слова или другой отбор."
 
 
+class ModelLimitError(AppError):
+    status_code = 503
+    code = "model_limit"
+    default_message = "Дневной лимит обращений к ИИ исчерпан. Попробуйте позже."
+
+
 class EmbedderUnavailableError(AppError):
     status_code = 503
     code = "embedder_unavailable"

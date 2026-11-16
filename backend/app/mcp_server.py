@@ -30,6 +30,7 @@ from app.errors import error_response
 from app.deps import user_id_by_api_token
 from app.services import events
 from app.services.embeddings import EmbeddingsClient, EmbeddingsError
+from app.services.model_limit import ModelLimitReached
 from app.services import news_search
 from app.services.news_search import SearchInputError, get_article, important_news, load_focus
 
@@ -140,6 +141,8 @@ async def search_news(
             result = await news_search.search_news(db, _embeddings, focus, query, date_from, date_to, limit)
         except SearchInputError as exc:
             raise ToolError(str(exc)) from exc
+        except ModelLimitReached as exc:
+            raise ToolError(exc.message) from exc
         except EmbeddingsError as exc:
             logger.warning("MCP: embedder недоступен", exc_info=True)
             raise ToolError("Сервис поиска временно недоступен. Повторите запрос через минуту.") from exc

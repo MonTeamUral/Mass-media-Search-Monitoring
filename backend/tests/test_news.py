@@ -716,3 +716,23 @@ async def test_important_first_sorting(client, db):
     by_score = (await client.get("/api/news", params={**params, "sort": "important"})).json()["items"]
     assert [item["id"] for item in by_date] == [newer, older]
     assert [item["id"] for item in by_score] == [older, newer]
+
+
+async def test_digest_explains_model_budget_exceeded(client, db, monkeypatch):
+    source_id = await add_source(db)
+    await add_news(db, source_id, "Решение по ставке", ["finance"], days_ago=0, score=9, score_local=9)
+    headers = await register(client, "limit@example.ru")
+
+    def handler(request):
+        return httpx.Response(422, json={"error": {"message": "Budget has been exceeded!", "type": "budget_exceeded"}})
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(digest.httpx, "AsyncClient",
+                        lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs))
+    digest._cache.clear()
+    data = (await client.get("/api/news/digest", params={**UTC, "date_from": utc_day(), "date_to": utc_day()},
+                             headers=headers)).json()
+    # статьи на месте, выводов нет, и понятно почему
+    assert data["available"] is False and len(data["articles"]) == 1
+    assert data["note"].startswith("Дневной лимит обращений к ИИ исчерпан")
+    digest._cache.clear()

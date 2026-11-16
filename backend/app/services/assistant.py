@@ -34,11 +34,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.errors import EmbedderUnavailableError, NotFoundError
+from app.errors import EmbedderUnavailableError, ModelLimitError, NotFoundError
 from app.models import News, Region, Source
 from app.schemas import ChatRequest
 from app.services import web_search
 from app.services.embeddings import EmbeddingsClient, EmbeddingsError
+from app.services.model_limit import ModelLimitReached, limit_message
 from app.services.news_feed import load_viewer
 
 logger = logging.getLogger(__name__)
@@ -244,6 +245,8 @@ async def find_articles(db: AsyncSession, embeddings: EmbeddingsClient, request:
         questions = [profile.task, questions[-1]]
     try:
         vector = await embeddings.embed_one("\n".join(questions))
+    except ModelLimitReached as exc:
+        raise ModelLimitError(exc.message)
     except EmbeddingsError:
         raise EmbedderUnavailableError("Поиск по статьям сейчас недоступен. Попробуйте через минуту.")
     distance = News.embedding.cosine_distance(vector)
@@ -413,7 +416,10 @@ async def stream_model(messages: list[dict]) -> AsyncIterator[str]:
                     headers={"Authorization": f"Bearer {settings.llm_api_key}"},
                 ) as response:
                     if response.status_code != 200:
-                        yield event("error", {"message": f"Модель ответила ошибкой {response.status_code}. Попробуйте еще раз."})
+                        # лимит шлюза (бюджет на сутки, частые запросы) – понятными словами, остальное – код ответа
+                        body = (await response.aread()).decode("utf-8", errors="replace")
+                        message = limit_message(response.status_code, body)
+                        yield event("error", {"message": message or f"Модель ответила ошибкой {response.status_code}. Попробуйте еще раз."})
                         return
                     async for line in response.aiter_lines():
                         if not line.startswith("data: "):
